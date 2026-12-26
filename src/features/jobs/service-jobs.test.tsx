@@ -108,10 +108,10 @@ describe("the metadata service's jobs", () => {
     await renderApp("/admin/metadata?tab=jobs");
     expect(await screen.findByRole("heading", { name: "Providers" })).toBeInTheDocument();
     expect(within(card("Rebuild the search index")).getByText(/by the metadata service/)).toBeInTheDocument();
-    expect(within(card("Look for duplicates")).getByText("Failed")).toBeInTheDocument();
+    expect(within(card("Find duplicates")).getByText("Failed")).toBeInTheDocument();
     // Its schedules are cron, in words.
     expect(within(card("Example Provider: full sync")).getByText(/Runs daily at 03:00 UTC/)).toBeInTheDocument();
-    expect(within(card("Look for duplicates")).getByText(/Runs every Monday at 04:30 UTC/)).toBeInTheDocument();
+    expect(within(card("Find duplicates")).getByText(/Runs every Monday at 04:30 UTC/)).toBeInTheDocument();
   });
 
   it("run with parameters and filter runs by status from the URL", async () => {
@@ -123,7 +123,7 @@ describe("the metadata service's jobs", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Run now" }));
     await waitFor(() => expect(db().metaJobs.runs[0]?.params).toEqual({ force: "true" }));
 
-    await router.navigate({ to: "/admin/metadata", search: { tab: "jobs", job: "duplicates-scan", status: "failed" } });
+    await router.navigate({ to: "/admin/metadata", search: { tab: "jobs", job: "duplicates", status: "failed" } });
     expect(await screen.findByText("The judge didn't answer")).toBeInTheDocument();
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Status" }), "succeeded");
     expect(await screen.findByText("No runs with this status")).toBeInTheDocument();

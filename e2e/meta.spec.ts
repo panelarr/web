@@ -38,6 +38,28 @@ test("a suspected duplicate reviewed and merged; the decision model tested", asy
   await expect(judge.getByRole("status")).toContainText("It answered: same work");
 });
 
+test("rated pairs checked, then merged; duplicates looked for", async ({ page }) => {
+  await page.goto("/admin/metadata?tab=duplicates&mock=ready");
+  await page.getByRole("button", { name: "Merge rated pairs…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Merge rated pairs" });
+  await expect(dialog).toContainText("Merging can't be undone");
+  await expect(dialog.getByRole("button", { name: "Merge entries" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Check" }).click();
+  await expect(dialog).toContainText("1 entry would be merged", { timeout: 20_000 });
+  await dialog.getByRole("button", { name: "Merge 1 entry" }).click();
+  await expect(dialog).toContainText("Merged 1 entry.", { timeout: 20_000 });
+  await expect(dialog).toContainText("Library works were refreshed", { timeout: 20_000 });
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("list", { name: "Pairs" }).getByRole("link")).toHaveCount(3);
+
+  await page.getByRole("button", { name: "Find duplicates" }).click();
+  const find = page.getByRole("dialog", { name: "Find duplicates" });
+  await find.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("region", { name: "Finding duplicates" })).toContainText("Search succeeded", {
+    timeout: 20_000,
+  });
+});
+
 test("the search index rebuilt through the service's job, up to date after", async ({ page }) => {
   await page.goto("/admin/metadata?tab=search&mock=ready");
   await expect(page.getByText(/1,022 changes/)).toBeVisible();

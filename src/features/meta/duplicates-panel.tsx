@@ -3,7 +3,7 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, type LinkOptions, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, ChevronRight, Copy, Loader2, Merge, RotateCcw, Split } from "lucide-react";
-import { useId, useState } from "react";
+import { lazy, Suspense, useId, useState } from "react";
 import { toast } from "sonner";
 import { $api, api } from "@/api/client";
 import type { components } from "@/api/schema.gen";
@@ -28,6 +28,9 @@ import { label, TYPE_LABELS } from "@/features/catalog/labels";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { JudgeCard } from "./judge-settings";
+
+// Loaded with the tab: the first visit's download has a budget.
+const DuplicateJobs = lazy(() => import("./duplicate-jobs").then((m) => ({ default: m.DuplicateJobs })));
 
 type Pair = components["schemas"]["DuplicatePair"];
 type Entry = components["schemas"]["CatalogEntrySummary"];
@@ -120,6 +123,9 @@ function PairList({
   return (
     <div className="grid gap-4">
       <JudgeCard />
+      <Suspense>
+        <DuplicateJobs />
+      </Suspense>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="w-44">
           <NativeSelect
