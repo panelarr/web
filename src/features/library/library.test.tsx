@@ -3,8 +3,9 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "@/api/schema.gen";
+import { SAVE_DELAY_MS, SAVE_TIMEOUT_MS } from "@/features/library/use-library-views";
 import { unifiedChapters } from "@/mocks/chapters";
 import { db, type MockLibraryView, newId } from "@/mocks/db";
 import { emit } from "@/mocks/events";
@@ -495,39 +496,206 @@ describe("a view's filters, sort and display", () => {
     await waitFor(() => expect(within(sheet).getByRole("checkbox", { name: "Started (1)" })).not.toBeChecked());
   });
 
-  it("keeps a newer change on screen when an earlier save fails, and saves it", async () => {
-    seedViews({ name: "Library" });
-    let first = true;
+  /**
+   * Holds the first save of a view until `release` is called, then answers it with `answer`
+   * (nothing: the mock server takes it, late). `sent` counts the saves that arrived.
+   */
+  const holdFirstSave = (answer?: () => Response) => {
+    const held = { sent: 0, first: undefined as Definition | undefined, release: () => {} };
+    const released = new Promise<void>((resolve) => {
+      held.release = resolve;
+    });
     server.use(
-      http.patch(mockUrl("/me/library-views/{id}"), async () => {
-        if (!first) return undefined;
-        first = false;
-        // Slow enough for the next change to come in while it's on its way.
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        return HttpResponse.json(
-          { type: "about:blank", title: "Unavailable", status: 503, code: "unavailable" },
-          { status: 503, headers: { "Content-Type": "application/problem+json" } },
-        );
+      http.patch(mockUrl("/me/library-views/{id}"), async ({ request }) => {
+        held.sent += 1;
+        if (held.sent > 1) return undefined;
+        held.first = ((await request.clone().json()) as { definition: Definition }).definition;
+        await released;
+        return answer?.();
       }),
     );
+    return held;
+  };
+  /** Changes the filters, and once that save is on its way, the layout too. */
+  const changeTwice = async (held: { sent: number }) => {
     await renderApp("/");
     await screen.findByText("3 works");
     const sheet = await openSheet();
     await userEvent.click(within(sheet).getByRole("checkbox", { name: "Started (1)" }));
-    // The first save is on its way (after the pause): change something else.
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    await waitFor(() => expect(held.sent).toBe(1));
     await userEvent.click(within(sheet).getByRole("tab", { name: "Display" }));
     await userEvent.click(within(sheet).getByRole("radio", { name: "List" }));
+    // Past the pause: the second save is due while the first is still on its way. It waits
+    // its turn, or the first could arrive after it and undo it.
+    await new Promise((resolve) => setTimeout(resolve, SAVE_DELAY_MS + 100));
+    expect(held.sent).toBe(1);
+    return sheet;
+  };
+  const both = { filters: { started: "include" }, display: { layout: "list" } };
+
+  it("keeps a newer change on screen when an earlier save fails, and saves it", async () => {
+    seedViews({ name: "Library" });
+    const held = holdFirstSave(() =>
+      HttpResponse.json(
+        { type: "about:blank", title: "Unavailable", status: 503, code: "unavailable" },
+        { status: 503, headers: { "Content-Type": "application/problem+json" } },
+      ),
+    );
+    const sheet = await changeTwice(held);
+    held.release();
     expect(await screen.findByText(/The view wasn't saved/)).toBeInTheDocument();
     // Still shown, then saved with both changes.
     expect(within(sheet).getByRole("radio", { name: "List" })).toBeChecked();
+    await waitFor(() => expect(savedView("Library")?.definition).toMatchObject(both));
+    expect(within(sheet).getByRole("radio", { name: "List" })).toBeChecked();
+  });
+
+  it("doesn't let a slow earlier save undo a newer change", async () => {
+    seedViews({ name: "Library" });
+    const held = holdFirstSave();
+    const sheet = await changeTwice(held);
+    held.release();
+    await waitFor(() => expect(held.sent).toBe(2));
+    await waitFor(() => expect(savedView("Library")?.definition).toMatchObject(both));
+    expect(within(sheet).getByRole("radio", { name: "List" })).toBeChecked();
+  });
+
+  it("keeps the saves in order when the page is left during one", async () => {
+    seedViews({ name: "Library" });
+    const held = holdFirstSave();
+    const { router } = await renderApp("/");
+    await screen.findByText("3 works");
+    const sheet = await openSheet();
+    await userEvent.click(within(sheet).getByRole("checkbox", { name: "Started (1)" }));
+    await waitFor(() => expect(held.sent).toBe(1));
+    await userEvent.click(within(sheet).getByRole("tab", { name: "Display" }));
+    await userEvent.click(within(sheet).getByRole("radio", { name: "List" }));
+    await router.navigate({ to: "/browse" });
+    held.release();
+    await waitFor(() => expect(savedView("Library")?.definition).toMatchObject(both));
+    expect(held.sent).toBe(2);
+  });
+
+  const unavailable = () =>
+    HttpResponse.json(
+      { type: "about:blank", title: "Unavailable", status: 503, code: "unavailable" },
+      { status: 503, headers: { "Content-Type": "application/problem+json" } },
+    );
+  /** Past the pause before a save. */
+  const pause = () => new Promise((resolve) => setTimeout(resolve, SAVE_DELAY_MS + 100));
+  /** The save's time limit, cut short: 3 s is still well after the pause of the next one. */
+  const shortTimeout = () => {
+    const real = AbortSignal.timeout.bind(AbortSignal);
+    return vi.spyOn(AbortSignal, "timeout").mockImplementation(() => real(3_000));
+  };
+
+  it("gives up on a save that is never answered, says so, and sends the newer one", async () => {
+    seedViews({ name: "Library" });
+    const limit = shortTimeout();
+    const held = holdFirstSave();
+    const sheet = await changeTwice(held);
+    expect(limit).toHaveBeenCalledWith(SAVE_TIMEOUT_MS);
+    expect(await screen.findByText(/The view wasn't saved/)).toBeInTheDocument();
+    await waitFor(() => expect(savedView("Library")?.definition).toMatchObject(both));
+    expect(within(sheet).getByRole("radio", { name: "List" })).toBeChecked();
+  });
+
+  it("sends only the newest of the changes that waited", async () => {
+    seedViews({ name: "Library" });
+    const held = holdFirstSave();
+    const sheet = await changeTwice(held);
+    await userEvent.click(within(sheet).getByRole("radio", { name: "Compact grid" }));
+    await pause();
+    held.release();
+    await waitFor(() => expect(savedView("Library")?.definition.display?.layout).toBe("compact"));
+    await pause();
+    expect(held.sent).toBe(2);
+  });
+
+  it("shows unsaved changes on coming back during a slow save, and builds on them", async () => {
+    seedViews({ name: "Library" });
+    const held = holdFirstSave();
+    const { router } = await renderApp("/");
+    await screen.findByText("3 works");
+    let sheet = await openSheet();
+    await userEvent.click(within(sheet).getByRole("checkbox", { name: "Started (1)" }));
+    await waitFor(() => expect(held.sent).toBe(1));
+    await userEvent.click(within(sheet).getByRole("tab", { name: "Display" }));
+    await userEvent.click(within(sheet).getByRole("radio", { name: "List" }));
+    await router.navigate({ to: "/browse" });
+    await router.navigate({ to: "/" });
+    await screen.findByRole("button", { name: /^Filter, sort and display/ });
+    sheet = await openSheet();
+    await userEvent.click(within(sheet).getByRole("tab", { name: "Display" }));
+    expect(within(sheet).getByRole("radio", { name: "List" })).toBeChecked();
+    await userEvent.click(within(sheet).getByRole("checkbox", { name: "Unread chapters" }));
+    await pause();
+    held.release();
     await waitFor(() =>
       expect(savedView("Library")?.definition).toMatchObject({
         filters: { started: "include" },
-        display: { layout: "list" },
+        display: { layout: "list", unread_badges: false },
       }),
     );
-    expect(within(sheet).getByRole("radio", { name: "List" })).toBeChecked();
+  });
+
+  it("says when a save fails after the page was left, and doesn't show it as saved", async () => {
+    seedViews({ name: "Library" });
+    const held = holdFirstSave(unavailable);
+    const { router } = await renderApp("/");
+    await screen.findByText("3 works");
+    let sheet = await openSheet();
+    await userEvent.click(within(sheet).getByRole("checkbox", { name: "Started (1)" }));
+    await waitFor(() => expect(held.sent).toBe(1));
+    await router.navigate({ to: "/browse" });
+    held.release();
+    expect(await screen.findByText(/The view wasn't saved/)).toBeInTheDocument();
+    await router.navigate({ to: "/" });
+    await screen.findByText("3 works");
+    sheet = await openSheet();
+    expect(within(sheet).getByRole("checkbox", { name: "Started (1)" })).not.toBeChecked();
+  });
+
+  it("drops unsaved changes on signing out", async () => {
+    seedViews({ name: "Library" });
+    const held = holdFirstSave(unavailable);
+    const { router, queryClient } = await renderApp("/");
+    await screen.findByText("3 works");
+    const sheet = await openSheet();
+    await userEvent.click(within(sheet).getByRole("checkbox", { name: "Started (1)" }));
+    await waitFor(() => expect(held.sent).toBe(1));
+    await userEvent.click(within(sheet).getByRole("tab", { name: "Display" }));
+    await userEvent.click(within(sheet).getByRole("radio", { name: "List" }));
+    await pause();
+    // What signing out and signing in do.
+    await router.navigate({ to: "/browse" });
+    queryClient.clear();
+    held.release();
+    await pause();
+    expect(held.sent).toBe(1);
+    expect(screen.queryByText(/The view wasn't saved/)).not.toBeInTheDocument();
+  });
+
+  it("sends the newest again when an unanswered save lands after it, and leaves other changes", async () => {
+    const [view] = seedViews({ name: "Library" });
+    if (!view) throw new Error("no view");
+    shortTimeout();
+    const held = holdFirstSave();
+    await changeTwice(held);
+    await waitFor(() => expect(savedView("Library")?.definition).toMatchObject(both), { timeout: 8_000 });
+    /** As another request reaching the server does: the view changes and every page hears of it. */
+    const arrive = (definition: Definition) => {
+      const stored = savedView("Library");
+      if (stored) stored.definition = definition;
+      emit("library_views.changed", { view_id: view.id });
+    };
+    arrive(held.first ?? {});
+    await waitFor(() => expect(savedView("Library")?.definition).toMatchObject(both));
+    expect(held.sent).toBe(3);
+    arrive({ sort: "title", display: { layout: "compact" } });
+    await waitFor(() => expect(screen.queryAllByRole("radio", { name: "List", checked: true })).toHaveLength(0));
+    await pause();
+    expect(held.sent).toBe(3);
   });
 
   it("saves the last change when the page is left before the pause ends", async () => {

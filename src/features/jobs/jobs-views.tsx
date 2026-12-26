@@ -11,11 +11,10 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { formatDateTime, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { defaultsText, duration, type Job, RUN_STATUS, type RunStatus, scheduleText, triggerText } from "./jobs";
+import { type JobsSearch, RUN_STATUSES } from "./jobs-search";
 import { CancelRunButton, RunJobButton } from "./run-job";
 import { ProgressLine, RunStatusBadge } from "./run-status";
 import { useJob, useJobList, useJobRuns, useJobsHost, useRun } from "./use-jobs";
-
-export const RUN_STATUSES = Object.keys(RUN_STATUS) as RunStatus[];
 
 /** Every job of the host's service, by group, each with its schedule, last run and Run now. */
 export function JobList() {
@@ -371,21 +370,6 @@ function KeyValues({
       )}
     </div>
   );
-}
-
-/** A job and a run picked in a host page's search (a tab's own pages: ?job=…&run=…&status=…). */
-export interface JobsSearch {
-  job?: string;
-  run?: string;
-  status?: RunStatus;
-}
-
-export function jobsSearch(search: Record<string, unknown>): JobsSearch {
-  const out: JobsSearch = {};
-  if (typeof search.job === "string" && search.job) out.job = search.job;
-  if (out.job && typeof search.run === "string" && search.run) out.run = search.run;
-  if (RUN_STATUSES.includes(search.status as RunStatus)) out.status = search.status as RunStatus;
-  return out;
 }
 
 /** The jobs of a service inside another page: the list, one job's runs, or one run. */

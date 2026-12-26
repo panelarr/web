@@ -116,8 +116,9 @@ export function initialDuplicates(): DuplicatesState {
     ],
     judge: {
       enabled: false,
-      kind: "openai-compatible",
-      url: "http://models.local:8080/v1",
+      kind: "openai",
+      // A base URL: the service adds /v1 and the rest of the path.
+      url: "http://models.local:8080",
       model: "example-model-small",
       has_api_key: false,
       covers: false,

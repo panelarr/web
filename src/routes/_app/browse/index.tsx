@@ -13,8 +13,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useCatalogSearch } from "@/features/catalog/catalog-search";
 import { EntryCard, EntryGrid } from "@/features/catalog/entry-card";
-import { CatalogFilters, type CatalogSearch, countFilters, validateCatalogSearch } from "@/features/catalog/filters";
+import { CatalogFilters, countFilters } from "@/features/catalog/filters";
 import { label, STATUS_LABELS, TYPE_LABELS } from "@/features/catalog/labels";
+import { type CatalogSearch, validateCatalogSearch } from "@/features/catalog/search-params";
 
 export const Route = createFileRoute("/_app/browse/")({
   validateSearch: validateCatalogSearch,

@@ -17,6 +17,7 @@ import { RunStatusBadge } from "@/features/jobs/run-status";
 import { POLL } from "@/features/jobs/use-jobs";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import type { ProvidersSearch } from "./providers-search";
 
 type Provider = components["schemas"]["MetaProviderDetail"];
 type SyncRun = components["schemas"]["MetaSyncRun"];
@@ -26,19 +27,6 @@ const OWNER = "the metadata service";
 const KINDS: Record<string, string> = { dump: "Full sync", delta: "Changes" };
 const kindLabel = (kind: string) => KINDS[kind] ?? kind;
 const isKind = (kind: string): kind is SyncKind => kind === "dump" || kind === "delta";
-
-/** A provider and a sync run picked in the page's search (?tab=providers&provider=…&sync=…). */
-export interface ProvidersSearch {
-  provider?: string;
-  sync?: string;
-}
-
-export function providersSearch(search: Record<string, unknown>): ProvidersSearch {
-  const out: ProvidersSearch = {};
-  if (typeof search.provider === "string" && search.provider) out.provider = search.provider;
-  if (typeof search.sync === "string" && search.sync) out.sync = search.sync;
-  return out;
-}
 
 const to = "/admin/metadata" as const;
 const providersLink: LinkOptions = { to, search: { tab: "providers" } };

@@ -20,10 +20,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { HealthBadge } from "@/features/admin/health-badge";
 import { ExtensionsPanel, type ExtensionsSearch } from "@/features/extensions/extensions-panel";
 import { pluginJobsHost } from "@/features/jobs/hosts";
-import { type JobsSearch, JobsSection, jobsSearch } from "@/features/jobs/jobs-views";
+import { type JobsSearch, jobsSearch } from "@/features/jobs/jobs-search";
+import { JobsSection } from "@/features/jobs/jobs-views";
 import { JobsContext } from "@/features/jobs/use-jobs";
 import { PluginNetwork } from "@/features/network/plugin-network";
-import { SourcesHealthPanel, type SourcesHealthSearch, sourcesHealthSearch } from "@/features/sources/source-health";
+import { type SourcesHealthSearch, sourcesHealthSearch } from "@/features/sources/health-search";
+import { SourcesHealthPanel } from "@/features/sources/source-health";
 import { formatRelative } from "@/lib/format";
 import { formatVersion } from "@/lib/version";
 
