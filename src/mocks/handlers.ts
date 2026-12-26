@@ -2799,15 +2799,19 @@ async function runJob(
   if (job.disabled_reason) {
     return problem(409, "job_disabled", "Job disabled", `${job.id} is disabled: ${job.disabled_reason}`);
   }
-  if (job.running) {
+  // meta's duplicates jobs never run together: the other one's run is named.
+  const together = ["duplicates", "merge_duplicates"];
+  const busy = together.includes(job.id) ? store.jobs.find((j) => together.includes(j.id) && j.running) : undefined;
+  const current = job.running ? job.current_run_id : busy?.current_run_id;
+  if (job.running || busy) {
     return HttpResponse.json(
       {
         type: "about:blank",
         title: "Already running",
         status: 409,
         code: "already_running",
-        detail: `the job is running as ${job.current_run_id}`,
-        ...(job.current_run_id ? { [runField]: job.current_run_id } : {}),
+        detail: `the job is running as ${current}`,
+        ...(current ? { [runField]: current } : {}),
       },
       { status: 409, headers: { "Content-Type": "application/problem+json" } },
     );

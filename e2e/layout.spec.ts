@@ -165,6 +165,10 @@ test("fields side by side line up, and tab strips only scroll sideways", async (
   await page.getByRole("button", { name: "Settings" }).click();
   await check(page, "decision model", found);
   await page.keyboard.press("Escape");
+  await open("/admin/metadata?tab=duplicates");
+  await page.getByRole("button", { name: "Merge rated pairs…" }).click();
+  await check(page, "merge rated pairs", found);
+  await page.keyboard.press("Escape");
   await open("/admin/metadata?tab=duplicates&pair=1");
   await page.getByRole("button", { name: "Merge" }).click();
   await check(page, "merge a pair", found);

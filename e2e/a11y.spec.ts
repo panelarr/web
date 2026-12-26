@@ -30,7 +30,7 @@ const PAGES = [
   "/history",
   "/updates",
   "/admin/metadata?tab=jobs",
-  "/admin/metadata?tab=jobs&job=duplicates-scan",
+  "/admin/metadata?tab=jobs&job=duplicates",
   "/admin/plugins/stores?tab=jobs",
   "/admin/plugins/stores?tab=sources",
   "/admin/queue",

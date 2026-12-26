@@ -70,6 +70,26 @@ export function initialJobs(): S["Job"][] {
       params: [],
     },
     {
+      id: "works.refresh",
+      name: "Refresh works from the catalogue",
+      description:
+        "Copies the latest titles, covers, statuses and ratings of followed works from the metadata service.",
+      group: "Library",
+      schedule: { interval_seconds: 86_400, enabled: true, source: "built in" },
+      running: false,
+      next_run_at: minutesFromNow(600),
+      cancellable: false,
+      params: [
+        {
+          name: "limit",
+          type: "int",
+          description: "Works per run, least recently refreshed first.",
+          required: false,
+          default: "1000",
+        },
+      ],
+    },
+    {
       id: "cleanup",
       name: "Clean up",
       description: "Removes expired sessions, used invites and old job runs.",
@@ -200,6 +220,8 @@ export interface JobsState extends JobStore {
   searchEngine: S["MetaSearchEngine"];
   pausedKinds: string[];
   metaJobs: JobStore;
+  /** For meta's duplicates jobs, which decide pairs. */
+  duplicates: S["DuplicatePair"][];
   /** By plugin ID, for plugins with the `jobs` capability. */
   pluginJobs: Record<string, JobStore>;
 }
@@ -272,6 +294,12 @@ export function tickJobs(state: JobsState): boolean {
             "succeeded",
             `${checked.length} checked, ${checked.filter(failing).length} failing`,
           );
+        } else if (store === state.metaJobs && current.summary.job_id === "merge_duplicates") {
+          mergeRated(state.duplicates, current);
+          finishRun(store, current, "succeeded", "Done");
+        } else if (current.summary.job_id === "works.refresh") {
+          current.summary.counts = { updated: 12, merged_entries: 0 };
+          finishRun(store, current, "succeeded", "Updated 12 works");
         } else if (store === state.metaJobs && current.summary.job_id === "search-rebuild") {
           searchRebuilt(state.searchEngine);
           current.summary.counts = { entries: 48_210 };
@@ -292,6 +320,33 @@ export function tickJobs(state: JobsState): boolean {
     }
   }
   return changed;
+}
+
+/** As meta does: the open pairs rated the same work at `min_same` or more; a dry run changes nothing. */
+export function mergeRated(pairs: S["DuplicatePair"][], current: S["JobRun"]): void {
+  const min = Number(current.params.min_same ?? 95) / 100;
+  const rated = pairs.filter(
+    (p) => p.status === "open" && p.verdict?.choice === "same_work" && (p.verdict.same ?? 0) >= min,
+  );
+  const merging = rated.filter((p) => !p.signals.same_provider);
+  const skipped = rated.length - merging.length;
+  current.summary.counts = {
+    pairs: rated.length,
+    groups: rated.length,
+    merged_groups: merging.length,
+    merged: merging.length,
+    failed: 0,
+    ...(skipped ? { skipped_same_provider: skipped } : {}),
+  };
+  if (current.params.dry_run !== "false") return;
+  for (const p of merging) {
+    Object.assign(p, {
+      status: "confirmed",
+      decided_at: new Date().toISOString(),
+      decided_by: "automatic (merge_duplicates)",
+      note: `rated ${Math.round((p.verdict?.same ?? 0) * 100)}% the same work`,
+    });
+  }
 }
 
 const failing = (source: S["SourceInfo"]) => source.health.status === "failing";
@@ -366,21 +421,60 @@ export function initialMetaJobs(): JobStore {
         params: [],
       },
       {
-        id: "duplicates-scan",
-        name: "Look for duplicates",
+        id: "duplicates",
+        name: "Find duplicates",
         description: "Pairs up entries that look like the same work, for review.",
-        group: "Maintenance",
-        schedule: { cron: "30 4 * * 1", time_zone: "UTC", enabled: true, source: "META_DUPLICATES_SCHEDULE" },
+        group: "Catalogue",
+        schedule: { cron: "30 4 * * 1", time_zone: "UTC", enabled: true, source: "duplicates.schedule" },
         running: false,
         next_run_at: minutesFromNow(600),
-        cancellable: false,
+        cancellable: true,
         params: [
           {
-            name: "min_score",
-            type: "int",
-            description: "Only pairs scoring at least this (0–100).",
+            name: "full",
+            type: "bool",
+            description: "Compare every entry, not only those changed since the last run",
             required: false,
-            default: "70",
+            default: "false",
+          },
+          {
+            name: "max_pairs",
+            type: "int",
+            description: "Most pairs the decision model rates in this run",
+            required: false,
+            default: "200",
+          },
+          {
+            name: "max_tokens",
+            type: "int",
+            description: "Input tokens after which the decision model stops rating in this run",
+            required: false,
+            default: "500000",
+          },
+        ],
+      },
+      {
+        id: "merge_duplicates",
+        name: "Merge rated duplicates",
+        description: "Merges the pairs the decision model rated as the same work. A merge can't be undone.",
+        group: "Catalogue",
+        schedule: { enabled: false },
+        running: false,
+        cancellable: true,
+        params: [
+          {
+            name: "min_same",
+            type: "int",
+            description: "Lowest rating to merge, in percent (50 to 100)",
+            required: false,
+            default: "95",
+          },
+          {
+            name: "dry_run",
+            type: "bool",
+            description: "Only count what would be merged; change nothing",
+            required: false,
+            default: "true",
           },
         ],
       },
@@ -395,7 +489,7 @@ export function initialMetaJobs(): JobStore {
         merges: 1_022,
       }),
       run("search-rebuild", "succeeded", "system", 2 * 1440, "Indexed 48210 entries", { entries: 48_210 }),
-      run("duplicates-scan", "failed", "schedule", 840, "The judge didn't answer", { pairs: 0 }, [
+      run("duplicates", "failed", "schedule", 840, "The judge didn't answer", { pairs: 0 }, [
         { at: minutesAgo(839), level: "error", message: "Judge timed out after 30 s", ref: "" },
       ]),
     ],

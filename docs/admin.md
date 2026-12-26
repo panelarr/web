@@ -99,6 +99,22 @@ its verdict. **Merge** can't be undone (the other entry's records move over and 
 the one that stays), so it asks first and lets the admin pick which stays; **Different works**
 keeps them apart, with a note, and can be taken back.
 
+The tab also starts two of the service's jobs, each only when the service has it, with progress,
+Cancel and a link to the run. A run found going is picked up again.
+
+- **Find duplicates** runs `duplicates`. When the job takes `max_pairs` and `max_tokens`, it asks
+  how many pairs the model rates; a changed number is sent with a token limit of about 1,000 a
+  pair (at least 500,000), an unchanged one leaves the service's limits.
+- **Merge rated pairs…** runs `merge_duplicates` with "at least X % sure" (`min_same`, 95 by
+  default). **Check** is a dry run and shows what would be merged and what is left for a person;
+  only a finished check of the same percentage enables **Merge N entries**. Merging can't be undone,
+  and goes on when the page is closed.
+
+After a merge that merged something (also one that failed or was cancelled part way), the app
+starts the server's `works.refresh` job over every work, so library works move to the entries that
+stayed. The browser does this: if the page was closed, it happens the next time an admin opens
+the tab, up to a week after the merge (the job's daily schedule moves them in time anyway).
+
 The decision model's settings (on or off, the kind of service, URL, model, API key, covers) are
 saved in the metadata service and win over its configuration until reset. The key is write-only:
 the form says a key is saved and an empty field keeps it. "Test" asks the model about a made-up
