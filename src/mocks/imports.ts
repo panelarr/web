@@ -499,7 +499,14 @@ function listItem(given: S["ImportListItem"], idx: number): S["ImportItem"] {
   if (outcome === "needs_choice") {
     item.message = "two works have this title: choose one";
     item.candidates = [
-      { entry_id: "ent_1003", title: "Paper Kites Over Harbor Town", authors: ["Yuna Seo"], year: 2015, type: "manga", score: 0.82 },
+      {
+        entry_id: "ent_1003",
+        title: "Paper Kites Over Harbor Town",
+        authors: ["Yuna Seo"],
+        year: 2015,
+        type: "manga",
+        score: 0.82,
+      },
       { entry_id: "ent_1014", title: "Glass Sea", year: 2012, type: "manhwa", score: 0.64, in_library: true },
     ];
   }

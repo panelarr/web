@@ -219,6 +219,14 @@ describe("a list's titles", () => {
     await waitFor(() => expect(state()).toHaveTextContent("Ready to review"));
   });
 
+  it("counts what apply brings in, whatever was skipped before", async () => {
+    const created = seedList(db(), adminId());
+    const skipped = db().imports[0]?.items[1];
+    if (skipped) skipped.result = "skipped";
+    await renderApp(`/settings/imports/${created.id}`);
+    expect(await screen.findByText("Apply this import to bring 8 titles into your library.")).toBeInTheDocument();
+  });
+
   it("applies, shows what was added and waits, and says what deleting gives up", async () => {
     const created = seedList(db(), adminId());
     await renderApp(`/settings/imports/${created.id}?outcome=ready`);

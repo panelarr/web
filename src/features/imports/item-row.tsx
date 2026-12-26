@@ -188,7 +188,12 @@ function Answers({
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
             {c.title}
             <span className="block text-xs text-muted-foreground">
-              {[c.authors?.join(", "), c.year, c.type ? label(TYPE_LABELS, c.type) : "", c.authors_match ? "same author" : ""]
+              {[
+                c.authors?.join(", "),
+                c.year,
+                c.type ? label(TYPE_LABELS, c.type) : "",
+                c.authors_match ? "same author" : "",
+              ]
                 .filter(Boolean)
                 .join(" · ")}
             </span>

@@ -333,7 +333,8 @@ function ApplyPanel({ item }: { item: Import }) {
   const list = isList(item);
   const counts = new Map(item.outcomes.map((o) => [o.outcome, o.series]));
   // Applied again after matching again, only what's new goes in.
-  const done = item.results.reduce((n, r) => n + r.series, 0);
+  // (A skipped one isn't among the matched, so it isn't taken off.)
+  const done = item.results.reduce((n, r) => (r.result === "skipped" ? n : n + r.series), 0);
   const matched = (counts.get("ready") ?? 0) + (counts.get("in_library") ?? 0) + (counts.get("source_missing") ?? 0);
   const going = Math.max(0, matched - done);
   const open = (counts.get("needs_choice") ?? 0) + (counts.get("not_found") ?? 0);
