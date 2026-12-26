@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { $api } from "@/api/client";
 import type { components } from "@/api/schema.gen";
 import { Field } from "@/components/form";
+import { NativeSelect } from "@/components/native-select";
 import { ErrorAlert } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -25,6 +26,39 @@ import { Switch } from "@/components/ui/switch";
 type Judge = components["schemas"]["DuplicateJudge"];
 type Settings = components["schemas"]["DuplicateJudgeSettings"];
 
+/** The providers the metadata service documents; it may know more, shown by their own name. */
+const providers = new Map<string, { name: string; urlHint: string; defaultModel: string; covers: boolean }>([
+  [
+    "openai",
+    {
+      name: "OpenAI Decisions",
+      urlHint: "Empty: the provider's API. Otherwise a base URL, without /v1.",
+      defaultModel: "gpt-6-luna",
+      covers: true,
+    },
+  ],
+  [
+    "typesafe",
+    {
+      name: "TypeSafe",
+      urlHint: "Empty: the provider's API. Also for services that speak the same API, with their URL (without /v1).",
+      defaultModel: "jev-latest",
+      covers: false,
+    },
+  ],
+  [
+    "clef",
+    {
+      name: "Cloudflare Workers AI (Clef)",
+      urlHint: "The model's run URL: …/accounts/<account>/ai/run/@cf/cloudflare/clef",
+      defaultModel: "clef",
+      covers: true,
+    },
+  ],
+]);
+
+const providerName = (kind: string) => providers.get(kind)?.name ?? kind;
+
 const judgeKey = () => $api.queryOptions("get", "/system/meta/duplicate-judge").queryKey;
 
 /** The decision model that rates suspected duplicates: whether it's on, which one, and its settings. */
@@ -39,7 +73,7 @@ export function JudgeCard() {
         <CardDescription className="[overflow-wrap:anywhere]">
           {data
             ? data.enabled
-              ? `On: ${[data.kind, data.model].filter(Boolean).join(" · ")} rates each pair. ${origin(data)}`
+              ? `On: ${[providerName(data.kind), data.model].filter(Boolean).join(" · ")} rates each pair. ${origin(data)}`
               : `Off: nothing is sent to a model. ${origin(data)}`
             : "A model can rate each suspected pair, to help you decide."}
         </CardDescription>
@@ -78,21 +112,24 @@ function JudgeDialog({
   const coversId = useId();
   const [form, setForm] = useState<Settings>({
     enabled: judge.enabled,
-    kind: judge.kind,
+    kind: judge.kind || "openai",
     url: judge.url ?? "",
     model: judge.model ?? "",
     api_key: "",
     covers: judge.covers,
   });
   const set = (change: Partial<Settings>) => setForm({ ...form, ...change });
+  const provider = providers.get(form.kind);
+  // The service keeps the stored key only for the same provider and URL.
+  const keyStored = judge.has_api_key && form.kind === judge.kind && (form.url ?? "").trim() === (judge.url ?? "");
   // An empty key keeps the stored one; empty texts are left out.
   const body = (): Settings => ({
     enabled: form.enabled,
-    kind: form.kind.trim(),
+    kind: form.kind,
     ...(form.url?.trim() ? { url: form.url.trim() } : {}),
     ...(form.model?.trim() ? { model: form.model.trim() } : {}),
     ...(form.api_key ? { api_key: form.api_key } : {}),
-    covers: form.covers ?? false,
+    covers: provider?.covers === false ? false : (form.covers ?? false),
   });
   const stored = (saved: Judge) => queryClient.setQueryData(judgeKey(), saved);
   const save = $api.useMutation("put", "/system/meta/duplicate-judge", {
@@ -133,26 +170,36 @@ function JudgeDialog({
             <Label htmlFor={enabledId}>Use the model</Label>
             <Switch id={enabledId} checked={form.enabled} onCheckedChange={(enabled) => set({ enabled })} />
           </div>
-          <Field label="Kind of service" hint="As the metadata service names it.">
-            {(aria) => <Input {...aria} required value={form.kind} onChange={(e) => set({ kind: e.target.value })} />}
+          <Field label="Provider">
+            {(aria) => (
+              <NativeSelect {...aria} value={form.kind} onChange={(e) => set({ kind: e.target.value })}>
+                {[...providers].map(([value, { name }]) => (
+                  <option key={value} value={value}>
+                    {name}
+                  </option>
+                ))}
+                {judge.kind && !providers.has(judge.kind) ? <option value={judge.kind}>{judge.kind}</option> : null}
+              </NativeSelect>
+            )}
           </Field>
-          <Field label="URL">
+          <Field label="URL" hint={provider?.urlHint}>
             {(aria) => (
               <Input
                 {...aria}
                 type="url"
                 inputMode="url"
+                required={form.kind === "clef"}
                 value={form.url ?? ""}
                 onChange={(e) => set({ url: e.target.value })}
               />
             )}
           </Field>
-          <Field label="Model">
+          <Field label="Model" hint={provider ? `Empty: ${provider.defaultModel}.` : undefined}>
             {(aria) => <Input {...aria} value={form.model ?? ""} onChange={(e) => set({ model: e.target.value })} />}
           </Field>
           <Field
             label="API key"
-            hint={judge.has_api_key ? "A key is saved: leave empty to keep it." : "If the service needs one."}
+            hint={keyStored ? "A key is saved: leave empty to keep it." : "Stored encrypted; never shown again."}
           >
             {(aria) => (
               <Input
@@ -164,10 +211,12 @@ function JudgeDialog({
               />
             )}
           </Field>
-          <div className="flex items-center justify-between gap-4">
-            <Label htmlFor={coversId}>Send covers too (to models that read images)</Label>
-            <Switch id={coversId} checked={form.covers ?? false} onCheckedChange={(covers) => set({ covers })} />
-          </div>
+          {provider?.covers ? (
+            <div className="flex items-center justify-between gap-4">
+              <Label htmlFor={coversId}>Send cover images too (they count as input tokens)</Label>
+              <Switch id={coversId} checked={form.covers ?? false} onCheckedChange={(covers) => set({ covers })} />
+            </div>
+          ) : null}
           <div className="grid gap-2 rounded-md border p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm">Ask it about a made-up pair, without saving.</p>
@@ -175,7 +224,7 @@ function JudgeDialog({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={test.isPending || !form.kind.trim()}
+                disabled={test.isPending}
                 onClick={() => test.mutate({ body: body() })}
               >
                 {test.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <FlaskConical aria-hidden />}
