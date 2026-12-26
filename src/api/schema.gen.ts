@@ -4547,7 +4547,10 @@ export interface components {
             waiting?: components["schemas"]["ImportWaiting"];
         };
         ImportApplyRequest: {
-            /** @description The `revision` of the import you looked at. */
+            /**
+             * @description The `revision` of the import you looked at. Leave it out to apply
+             *     without a comparison; an empty one is refused.
+             */
             revision?: string;
         };
         /**
