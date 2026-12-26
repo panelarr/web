@@ -26,6 +26,7 @@ import { VirtualList } from "@/components/virtual-list";
 import { HealthBadge } from "@/features/admin/health-badge";
 import { type Job, perSourceJobs, SOURCE_IDS_PARAM } from "@/features/jobs/jobs";
 import { JobsContext, type JobsHost, useJobList, useJobsHost, useRun } from "@/features/jobs/use-jobs";
+import { WebviewHint } from "@/features/sources/webview-hint";
 import { formatDateTime, formatRelative } from "@/lib/format";
 
 type Source = components["schemas"]["SourceInfo"];
@@ -182,6 +183,7 @@ function SourceRow({ source, first, pluginId }: { source: Source; first: boolean
             {[health.message, health.reason ? `(${health.reason})` : undefined].filter(Boolean).join(" ")}
           </p>
         ) : null}
+        <WebviewHint source={source} className="mt-2" />
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <ScheduledChecks source={source} pluginId={pluginId} />

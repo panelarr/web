@@ -24,6 +24,7 @@ import {
 } from "@/features/sources/filters";
 import { SourceFiltersSheet } from "@/features/sources/filters-sheet";
 import { hasSettings, SourceSettingsButton } from "@/features/sources/source-settings";
+import { WebviewHint } from "@/features/sources/webview-hint";
 import { cn } from "@/lib/utils";
 
 type Series = components["schemas"]["SourceSeries"];
@@ -130,6 +131,7 @@ function SourcePage() {
           <SourceSettingsButton source={source} settings={hasSettings(source)} variant="button" />
         </div>
       </header>
+      <WebviewHint source={source} className="mb-4" />
     </>
   );
   // A source its plugin no longer lists (or of a plugin turned off) can't be browsed; one that's

@@ -206,6 +206,8 @@ function SourceRow({ source }: { source: Source }) {
           <Badge variant="outline" className="uppercase">
             {source.lang}
           </Badge>
+          {/* Admins only: the plugin needs the optional browser service for some or all of its calls. */}
+          {source.capabilities.includes("needs_webview") ? <Badge variant="secondary">Needs a browser</Badge> : null}
           {source.content_rating === "nsfw" || source.content_rating === "mixed" ? (
             <Badge variant="secondary">{source.content_rating}</Badge>
           ) : null}
