@@ -227,6 +227,8 @@ test("AC9: choose the work of a series, before and after apply, or skip it", asy
   ).toBeVisible();
   await noSidewaysScroll(page);
   if (!isMobile) {
+    // Contrast is measured on the dialog as it stays, not while it fades in over the dark backdrop.
+    await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
     const results = await new AxeBuilder({ page })
       .include('[role="dialog"]')
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
