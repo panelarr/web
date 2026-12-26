@@ -44,9 +44,6 @@
       },
       "suspicious": {
         "noArrayIndexKey": "off"
-      },
-      "nursery": {
-        "useSortedClasses": "off"
       }
     }
   },
