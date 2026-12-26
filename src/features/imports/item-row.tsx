@@ -6,8 +6,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { label, TYPE_LABELS } from "@/features/catalog/labels";
 import { formatDate, formatNumber } from "@/lib/format";
+import { type AnswerStore, type Choice, choiceOf, type Pick } from "./answers";
 import { ChooseDialog } from "./choose-dialog";
 import {
+  appliesAtOnce,
   canChoose,
   type Import,
   type ImportItem,
@@ -17,11 +19,7 @@ import {
   plural,
   RESULT_LABELS,
 } from "./imports";
-
-/** A picked answer: the catalogue entry, or none to skip it. */
-export interface Answer {
-  entryId?: string;
-}
+import { Match } from "./match";
 
 const muted = "mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]";
 
@@ -32,23 +30,32 @@ export function ItemRow({
   item,
   row,
   askable,
-  answer,
-  refused,
+  pick,
   onAnswer,
+  store,
 }: {
   item: Import;
   row: ImportItem;
   /** Whether this list of rows takes answers. */
   askable: boolean;
-  answer: Answer | undefined;
-  refused: string | undefined;
-  onAnswer: (answer: Answer | undefined) => void;
+  pick: Pick | undefined;
+  onAnswer: (answer: Choice | undefined) => void;
+  store: AnswerStore;
 }) {
   const [choosing, setChoosing] = useState(false);
   const list = isList(item);
   const details = row.list;
-  const choosable = canChoose(row) && !isRunning(item.state);
+  const running = isRunning(item.state);
+  const choosable = canChoose(row) && !running;
   const answerable = askable && choosable && !row.result;
+  // What the title gets as far as the page knows: a saved answer is newer than the row.
+  const now = pick && pick.status !== "failed" ? pick.want : (pick?.had ?? choiceOf(row));
+  const skipped = now !== undefined && !now.entryId;
+  // A matched title (also a skipped one) shows its work, and can be changed until it's applied.
+  const matched = row.outcome === "ready" || row.outcome === "in_library" || row.outcome === "source_missing";
+  const entryId = matched ? (now?.entryId ?? row.entry_id) : undefined;
+  const changeable = matched && !running && (!row.result || row.result === "skipped");
+  const unfinished = isUnfinishedList(item);
   const summary = [
     ...(list
       ? [
@@ -64,6 +71,7 @@ export function ItemRow({
       : "",
   ].filter(Boolean);
   const applied = row.result === "applied" || row.result === "already_imported";
+  const result = skipped ? "skipped" : row.result === "skipped" ? undefined : row.result;
   const readThrough = details?.read_through;
   const reading = [
     readThrough !== undefined ? `Read up to ${formatNumber(readThrough)}` : "",
@@ -90,9 +98,9 @@ export function ItemRow({
         <div className="min-w-0 flex-1">
           <p className="font-medium [overflow-wrap:anywhere]">
             {row.title}
-            {row.result ? (
-              <Badge variant={row.result === "skipped" ? "outline" : "secondary"} className="ml-2 align-middle">
-                {RESULT_LABELS[row.result]}
+            {result ? (
+              <Badge variant={result === "skipped" ? "outline" : "secondary"} className="ml-2 align-middle">
+                {RESULT_LABELS[result]}
               </Badge>
             ) : null}
             {row.added ? (
@@ -119,7 +127,7 @@ export function ItemRow({
           ) : null}
           {row.message ? <p className="mt-1 text-xs [overflow-wrap:anywhere]">{row.message}</p> : null}
         </div>
-        {choosable ? (
+        {choosable && !matched ? (
           <Button
             variant="outline"
             size="sm"
@@ -131,13 +139,56 @@ export function ItemRow({
           </Button>
         ) : null}
       </div>
-      {answerable ? <Answers row={row} skipOnly={isUnfinishedList(item)} answer={answer} onAnswer={onAnswer} /> : null}
-      {refused ? (
-        <p role="alert" className="text-xs text-destructive [overflow-wrap:anywhere]">
-          {refused}
-        </p>
+      {entryId ? (
+        <Match row={row} entryId={entryId} lead={skipped ? "Was going to" : applied ? "Went to" : "Goes to"} />
       ) : null}
-      {choosing ? <ChooseDialog item={item} row={row} open={choosing} onOpenChange={setChoosing} /> : null}
+      {changeable ? (
+        <div className="flex flex-wrap gap-2">
+          {!unfinished ? (
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={`Change the work for ${row.title}`}
+              onClick={() => setChoosing(true)}
+            >
+              Change
+            </Button>
+          ) : null}
+          {!skipped ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={pick?.status === "saving"}
+              aria-label={`Don't import ${row.title}`}
+              onClick={() => store.answer(row, {}, true)}
+            >
+              Don't import
+            </Button>
+          ) : entryId && !unfinished ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={pick?.status === "saving"}
+              aria-label={`Import ${row.title} after all`}
+              onClick={() => store.answer(row, { entryId }, true)}
+            >
+              {appliesAtOnce(item) ? "Add it to your library now" : "Import it after all"}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {answerable ? <Answers row={row} skipOnly={unfinished} pick={pick} onAnswer={onAnswer} /> : null}
+      {pick ? <SaveState pick={pick} onRetry={() => store.answer(row, pick.want, !appliesAtOnce(item))} /> : null}
+      {choosing ? (
+        <ChooseDialog
+          item={item}
+          row={row}
+          had={pick ? pick.had : choiceOf(row)}
+          onChanged={() => store.discard([row.idx])}
+          open={choosing}
+          onOpenChange={setChoosing}
+        />
+      ) : null}
     </div>
   );
 }
@@ -145,20 +196,44 @@ export function ItemRow({
 const option =
   "flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-3 py-1.5 has-checked:border-primary";
 
+/** Whether the server has the answer picked on a row. */
+function SaveState({ pick, onRetry }: { pick: Pick; onRetry: () => void }) {
+  if (pick.status === "failed") {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <p role="alert" className="min-w-0 text-xs text-destructive [overflow-wrap:anywhere]">
+          Not saved: {pick.error}
+        </p>
+        <Button variant="outline" size="sm" onClick={onRetry}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <p role="status" className="text-xs text-muted-foreground">
+      {pick.status === "saving" ? "Saving…" : pick.status === "saved" ? "Saved" : "Not saved yet"}
+    </p>
+  );
+}
+
 /** The candidates to pick from on the row, or skipping it. Native controls, so keys work as usual. */
 function Answers({
   row,
   skipOnly,
-  answer,
+  pick,
   onAnswer,
 }: {
   row: ImportItem;
   skipOnly: boolean;
-  answer: Answer | undefined;
-  onAnswer: (answer: Answer | undefined) => void;
+  pick: Pick | undefined;
+  onAnswer: (answer: Choice | undefined) => void;
 }) {
   const name = useId();
+  const answer = pick?.want;
   const skipped = answer !== undefined && answer.entryId === undefined;
+  // An answer the server has can be changed, not taken back.
+  const sent = pick !== undefined && (pick.had !== undefined || pick.status === "saving");
   if (skipOnly || row.candidates.length === 0) {
     return (
       <label className={`${option} justify-self-start`}>
@@ -166,6 +241,7 @@ function Answers({
           type="checkbox"
           className="size-4 accent-primary"
           checked={skipped}
+          disabled={skipped && sent}
           onChange={(event) => onAnswer(event.target.checked ? {} : undefined)}
           aria-label={`Skip ${row.title}`}
         />
@@ -212,16 +288,18 @@ function Answers({
           />
           Skip
         </label>
-        <label className={option}>
-          <input
-            type="radio"
-            name={name}
-            className="size-4 accent-primary"
-            checked={answer === undefined}
-            onChange={() => onAnswer(undefined)}
-          />
-          Decide later
-        </label>
+        {sent ? null : (
+          <label className={option}>
+            <input
+              type="radio"
+              name={name}
+              className="size-4 accent-primary"
+              checked={answer === undefined}
+              onChange={() => onAnswer(undefined)}
+            />
+            Decide later
+          </label>
+        )}
       </div>
     </fieldset>
   );

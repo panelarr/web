@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useDebouncedValue } from "@tanstack/react-pacer";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { $api } from "@/api/client";
 import { ApiError, errorMessage, isApiError } from "@/api/errors";
 import { escapeClearsSearchFirst, SearchInput } from "@/components/search-input";
 import { ErrorAlert } from "@/components/states";
@@ -23,7 +22,8 @@ import {
 import { useCatalogSearch } from "@/features/catalog/catalog-search";
 import { Cover } from "@/features/catalog/cover";
 import { label, TYPE_LABELS } from "@/features/catalog/labels";
-import { type Import, type ImportItem, invalidateImports, isList } from "./imports";
+import { type Choice, changeChoice } from "./answers";
+import { appliesAtOnce, type Import, type ImportItem, invalidateImports, isList } from "./imports";
 
 const PAGE_SIZE = 20;
 
@@ -35,11 +35,16 @@ const PAGE_SIZE = 20;
 export function ChooseDialog({
   item,
   row,
+  had,
+  onChanged,
   open,
   onOpenChange,
 }: {
   item: Import;
   row: ImportItem;
+  /** What the server has for this title now. */
+  had: Choice | undefined;
+  onChanged: () => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -49,25 +54,30 @@ export function ChooseDialog({
   const results = useCatalogSearch({ q, page_size: PAGE_SIZE }, { enabled: open && q !== "" });
   const hits = results.data?.pages.flatMap((page) => page.hits) ?? [];
 
-  const resolve = $api.useMutation("post", "/me/imports/{id}/items/{idx}/resolve", {
-    onSuccess: (resolved, variables) => {
-      // The series may move to another tab, and the import's counts change.
-      void invalidateImports(queryClient);
+  const resolve = useMutation({
+    mutationFn: async (want: Choice) => {
+      const { item: resolved, error } = await changeChoice(item.id, row.idx, had, want, item.state === "preview");
+      if (error) throw error;
+      return resolved;
+    },
+    // The series may move to another tab, and the import's counts change.
+    onSettled: () => void invalidateImports(queryClient),
+    onSuccess: (resolved, want) => {
+      onChanged();
       toast.success(
-        variables.body.skip
+        !want.entryId
           ? `Skipped ${row.title}.`
-          : resolved.result === "applied" || resolved.result === "already_imported"
+          : resolved?.result === "applied" || resolved?.result === "already_imported"
             ? `Imported ${row.title}.`
             : `Chosen: ${row.title} is imported with the rest.`,
       );
       onOpenChange(false);
     },
   });
-  const choose = (entryId: string) =>
-    resolve.mutate({ params: { path: { id: item.id, idx: row.idx } }, body: { entry_id: entryId } });
-  const skip = () => resolve.mutate({ params: { path: { id: item.id, idx: row.idx } }, body: { skip: true } });
+  const choose = (entryId: string) => resolve.mutate({ entryId });
+  const skip = () => resolve.mutate({});
   const busy = resolve.isPending;
-  const pickedId = busy && !resolve.variables?.body.skip ? resolve.variables?.body.entry_id : undefined;
+  const pickedId = busy ? resolve.variables?.entryId : undefined;
 
   return (
     <Dialog
@@ -88,6 +98,9 @@ export function ChooseDialog({
                 : ""
               : `${row.author ? ` by ${row.author}` : ""}, from ${row.source_name || "an unknown source"} in the backup`}
             .
+            {appliesAtOnce(item)
+              ? " This import was applied already: choosing a work adds it to your library at once."
+              : ""}
           </DialogDescription>
         </DialogHeader>
         {resolve.error ? <ResolveError error={resolve.error} /> : null}
@@ -196,9 +209,9 @@ export function ChooseDialog({
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          {!row.result ? (
+          {(!row.result || row.result === "skipped") && !(had && !had.entryId) ? (
             <Button variant="outline" disabled={busy} onClick={skip}>
-              {busy && resolve.variables?.body.skip ? <Loader2 className="animate-spin" aria-hidden /> : null}
+              {busy && !resolve.variables?.entryId ? <Loader2 className="animate-spin" aria-hidden /> : null}
               Skip this {isList(item) ? "title" : "series"}
             </Button>
           ) : null}

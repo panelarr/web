@@ -28,7 +28,8 @@ export const OUTCOMES: Record<OutcomeTab, { label: string; hint: string; listHin
   needs_choice: {
     label: "Needs a choice",
     hint: "Several catalogue entries could be these: choose the right one for each, or skip it.",
-    listHint: "Something speaks against every match of these: choose the right work for each, or skip it.",
+    listHint:
+      "Panelarr can't tell which work these are (two may share the title, or something speaks against the match): choose the right one for each, or skip it.",
   },
   not_found: {
     label: "Not found",
@@ -83,6 +84,12 @@ export function originLabel(item: Import): string {
 /** Series or titles the preview hasn't matched yet. */
 export function unmatched(item: Import): number {
   return item.outcomes.find((o) => o.outcome === "pending")?.series ?? 0;
+}
+
+/** Whether choosing a title's work now adds it to the library at once: the import was applied, or stopped applying. */
+export function appliesAtOnce(item: Import): boolean {
+  const applied = item.state === "done" || item.state === "failed" || item.state === "cancelled";
+  return applied && unmatched(item) === 0;
 }
 
 /** A list whose matching stopped early: it takes no choices until it was matched again. */

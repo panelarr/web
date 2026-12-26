@@ -14,9 +14,10 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { $api } from "@/api/client";
-import { ApiError, errorMessage } from "@/api/errors";
+import { ApiError, errorMessage, isApiError } from "@/api/errors";
 import { useIsAdmin } from "@/auth/session";
 import { ScrollStrip } from "@/components/scroll-strip";
 import { ErrorAlert, Loading, PageHeader } from "@/components/states";
@@ -37,6 +38,8 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatDateTime, formatNumber } from "@/lib/format";
+import { type AnswerStore, forgetAnswers, useAnswers } from "./answers";
+import { AnswersBar, LeaveGuard } from "./answers-bar";
 import {
   applyAction,
   countItems,
@@ -72,6 +75,7 @@ export function ImportPreview({
   onOutcome: (outcome: OutcomeTab) => void;
 }) {
   const query = useQuery(importQuery(importId));
+  const { store, picks } = useAnswers(importId);
   if (query.error) {
     return (
       <>
@@ -113,7 +117,7 @@ export function ImportPreview({
         ) : null}
         {isRunning(item.state) ? <Running item={item} /> : null}
         <PreviewPanel item={item} />
-        <ApplyPanel item={item} />
+        <ApplyPanel item={item} store={store} />
         <Report item={item} />
         <Waiting item={item} />
         {draft ? null : <Totals item={item} />}
@@ -121,7 +125,14 @@ export function ImportPreview({
         <CategoriesNote item={item} />
         <UnusedFields item={item} />
         {draft ? (
-          <ItemList item={item} outcome={undefined} total={item.summary.series} label="Titles" />
+          <ItemList
+            item={item}
+            outcome={undefined}
+            total={item.summary.series}
+            label="Titles"
+            store={store}
+            picks={picks}
+          />
         ) : item.state !== "previewing" ? (
           <Tabs value={tab} onValueChange={(value) => onOutcome(value as OutcomeTab)}>
             <ScrollStrip>
@@ -145,17 +156,26 @@ export function ImportPreview({
                         {(list && OUTCOMES[id].listHint) || OUTCOMES[id].hint}
                       </p>
                       {(id === "needs_choice" || id === "not_found") && (counts.get(id) ?? 0) > 0 ? (
-                        <Rematch item={item} outcome={id} />
+                        <Rematch item={item} outcome={id} store={store} />
                       ) : null}
                     </div>
-                    <ItemList item={item} outcome={id} total={counts.get(id) ?? 0} label={list ? "Titles" : "Series"} />
+                    <ItemList
+                      item={item}
+                      outcome={id}
+                      total={counts.get(id) ?? 0}
+                      label={list ? "Titles" : "Series"}
+                      store={store}
+                      picks={picks}
+                    />
                   </>
                 ) : null}
               </TabsContent>
             ))}
           </Tabs>
         ) : null}
+        {isRunning(item.state) ? null : <AnswersBar item={item} store={store} picks={picks} />}
       </div>
+      <LeaveGuard store={store} />
     </>
   );
 }
@@ -202,8 +222,17 @@ function PreviewPanel({ item }: { item: Import }) {
 }
 
 /** Matching a list's open titles once more, e.g. after the catalogue changed. */
-function Rematch({ item, outcome }: { item: Import; outcome: "needs_choice" | "not_found" }) {
+function Rematch({
+  item,
+  outcome,
+  store,
+}: {
+  item: Import;
+  outcome: "needs_choice" | "not_found";
+  store: AnswerStore;
+}) {
   const queryClient = useQueryClient();
+  const [asking, setAsking] = useState(false);
   const rematch = $api.useMutation("post", "/me/imports/{id}/rematch", {
     onSuccess: (previewing) => {
       queryClient.setQueryData(importQuery(item.id).queryKey, previewing);
@@ -215,16 +244,34 @@ function Rematch({ item, outcome }: { item: Import; outcome: "needs_choice" | "n
     },
   });
   if (!isList(item) || isRunning(item.state) || isUnfinishedList(item)) return null;
+  const run = () => rematch.mutate({ params: { path: { id: item.id } }, body: { outcomes: [outcome] } });
   return (
-    <Button
-      variant="outline"
-      size="sm"
-      disabled={rematch.isPending}
-      onClick={() => rematch.mutate({ params: { path: { id: item.id } }, body: { outcomes: [outcome] } })}
-    >
-      {rematch.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
-      Match again
-    </Button>
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={rematch.isPending}
+        onClick={() => (store.unsent() > 0 ? setAsking(true) : run())}
+      >
+        {rematch.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
+        Match again
+      </Button>
+      <AlertDialog open={asking} onOpenChange={setAsking}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Match again with unsaved answers?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Titles you chose or skipped and saved stay as they are. {plural(store.unsent(), "answer")}{" "}
+              {store.unsent() === 1 ? "isn't" : "aren't"} saved, and may no longer fit what matching finds.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Not yet</AlertDialogCancel>
+            <AlertDialogAction onClick={run}>Match again</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }
 
@@ -319,7 +366,7 @@ function Running({ item }: { item: Import }) {
 }
 
 /** Apply a finished preview, or resume a cancelled or failed apply. */
-function ApplyPanel({ item }: { item: Import }) {
+function ApplyPanel({ item, store }: { item: Import; store: AnswerStore }) {
   const queryClient = useQueryClient();
   const action = applyAction(item);
   const apply = $api.useMutation("post", "/me/imports/{id}/apply", {
@@ -327,25 +374,29 @@ function ApplyPanel({ item }: { item: Import }) {
       queryClient.setQueryData(importQuery(item.id).queryKey, applying);
       void queryClient.invalidateQueries({ queryKey: importsQuery().queryKey });
     },
-    onError: () => void queryClient.invalidateQueries({ queryKey: importsQuery().queryKey }),
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: importsQuery().queryKey });
+      void queryClient.invalidateQueries({ queryKey: importQuery(item.id).queryKey });
+    },
   });
   if (!action) return null;
   const list = isList(item);
-  const counts = new Map(item.outcomes.map((o) => [o.outcome, o.series]));
-  // Applied again after matching again, only what's new goes in.
-  // (A skipped one isn't among the matched, so it isn't taken off.)
-  const done = item.results.reduce((n, r) => (r.result === "skipped" ? n : n + r.series), 0);
-  const matched = (counts.get("ready") ?? 0) + (counts.get("in_library") ?? 0) + (counts.get("source_missing") ?? 0);
-  const going = Math.max(0, matched - done);
-  const open = (counts.get("needs_choice") ?? 0) + (counts.get("not_found") ?? 0);
-  const run = () => apply.mutate({ params: { path: { id: item.id } } });
+  const { going, open } = applyCounts(item);
+  const unsent = store.unsent();
+  // Always the revision of the numbers on screen: never more than was shown.
+  const run = (revision: string | undefined) =>
+    apply.mutateAsync({ params: { path: { id: item.id } }, body: revision ? { revision } : {} });
   return (
     <div className="grid gap-3 rounded-xl border bg-card p-4">
       <div className="flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-1 basis-60 text-sm">
           {action === "apply" ? (
             <>
-              <p className="font-medium">Apply this import to bring {countItems(item, going)} into your library.</p>
+              <p className="font-medium">
+                {going > 0
+                  ? `Apply this import to bring ${countItems(item, going)} into your library.`
+                  : "Nothing in this import can be added yet."}
+              </p>
               <p className="text-muted-foreground">
                 {list
                   ? "Chapters you read are marked, also those that appear later, and newer reading in Panelarr always wins."
@@ -363,37 +414,137 @@ function ApplyPanel({ item }: { item: Import }) {
           )}
         </div>
         {action === "apply" ? (
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button disabled={apply.isPending}>
-                {apply.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Play aria-hidden />}
-                Apply import
-              </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Apply this import?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  {countItems(item, going)} {going === 1 ? "goes" : "go"} into your library with their read chapters and
-                  bookmarks. Nothing you read in Panelarr is undone. Deleting the import later doesn't take them out
-                  again: use Remove and Mark unread for that.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>Not yet</AlertDialogCancel>
-                <AlertDialogAction onClick={run}>Apply</AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+          <ApplyQuestion
+            item={item}
+            store={store}
+            apply={{ pending: apply.isPending, error: apply.error, run, reset: apply.reset }}
+          />
         ) : (
-          <Button disabled={apply.isPending} onClick={run}>
+          <Button disabled={apply.isPending || unsent > 0} onClick={() => void run(item.revision).catch(() => {})}>
             {apply.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Play aria-hidden />}
             Resume import
           </Button>
         )}
       </div>
-      {apply.error ? <StartError error={apply.error} title="The import didn't start" /> : null}
+      {action === "resume" && unsent > 0 ? (
+        <p className="text-sm text-muted-foreground">Save or discard your unsaved answers first.</p>
+      ) : null}
+      {action === "resume" && apply.error ? <StartError error={apply.error} title="The import didn't start" /> : null}
     </div>
+  );
+}
+
+/**
+ * What apply would bring in now, and what still needs an answer. Skipped titles count for
+ * neither, and applied again after matching again, only what's new goes in.
+ */
+function applyCounts(item: Import): { going: number; open: number } {
+  const left = (...outcomes: string[]) =>
+    item.outcomes.reduce((n, o) => (outcomes.includes(o.outcome) ? n + o.series - (o.skipped ?? 0) : n), 0);
+  const done = item.results.reduce((n, r) => (r.result === "skipped" ? n : n + r.series), 0);
+  return {
+    going: Math.max(0, left("ready", "in_library", "source_missing") - done),
+    open: left("needs_choice", "not_found"),
+  };
+}
+
+/** How often the open question reads the import again: nothing announces another client's choices. */
+const RECHECK_MS = 3000;
+
+/**
+ * The question before applying. Assistants and other devices change imports without an event,
+ * so it reads the import when it opens and while it's open. Applying names the revision whose
+ * numbers it showed; the server refuses when the import changed since, and it asks again.
+ */
+function ApplyQuestion({
+  item,
+  store,
+  apply,
+}: {
+  item: Import;
+  store: AnswerStore;
+  apply: {
+    pending: boolean;
+    error: unknown;
+    run: (revision: string | undefined) => Promise<unknown>;
+    reset: () => void;
+  };
+}) {
+  const [open, setOpen] = useState(false);
+  /** The revision the question first showed, once the import was read for it. */
+  const [first, setFirst] = useState<string>();
+  const fresh = useQuery({ ...importQuery(item.id), enabled: open, refetchInterval: open ? RECHECK_MS : false });
+  const saving = [...store.snapshot().values()].filter((p) => p.status === "saving").length;
+  const unsent = store.unsent();
+  const { going, open: unanswered } = applyCounts(item);
+  const change = (next: boolean) => {
+    setOpen(next);
+    setFirst(undefined);
+    apply.reset();
+    if (next) {
+      void fresh.refetch().then(({ data, isError }) => {
+        if (data && !isError) setFirst(data.revision);
+      });
+    }
+  };
+  const answer = () => {
+    apply.run(item.revision).then(
+      () => change(false),
+      // Refused: the question stays, with the import read again and the reason.
+      () => void fresh.refetch(),
+    );
+  };
+  const changed = isApiError(apply.error, "import_changed") || (first !== undefined && first !== item.revision);
+  return (
+    <AlertDialog open={open} onOpenChange={change}>
+      <AlertDialogTrigger asChild>
+        <Button disabled={apply.pending}>
+          {apply.pending ? <Loader2 className="animate-spin" aria-hidden /> : <Play aria-hidden />}
+          Apply import
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Apply this import?</AlertDialogTitle>
+          <AlertDialogDescription>
+            {first === undefined ? (
+              "Checking what would be imported…"
+            ) : (
+              <>
+                {countItems(item, going)} {going === 1 ? "goes" : "go"} into your library with their read chapters and
+                bookmarks. Nothing you read in Panelarr is undone. Deleting the import later doesn't take them out
+                again: use Remove and Mark unread for that.
+                {unanswered > 0
+                  ? ` ${countItems(item, unanswered)} still ${unanswered === 1 ? "needs" : "need"} an answer.`
+                  : ""}
+              </>
+            )}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <div role="status" className="grid gap-1 text-sm empty:hidden">
+          {changed ? (
+            <p className="font-medium">The import changed while you were looking: these are the numbers now.</p>
+          ) : null}
+          {saving > 0 ? <p>Waiting for {plural(saving, "answer")} to be saved…</p> : null}
+          {unsent > 0 ? (
+            <p className="font-medium">
+              {plural(unsent, "answer")} {unsent === 1 ? "isn't" : "aren't"} saved and won't be part of this.
+            </p>
+          ) : null}
+        </div>
+        {fresh.isError ? <ErrorAlert error={fresh.error} title="Couldn't check the import" /> : null}
+        {apply.error && !isApiError(apply.error, "import_changed") ? (
+          <StartError error={apply.error} title="The import didn't start" />
+        ) : null}
+        <AlertDialogFooter>
+          <AlertDialogCancel>Not yet</AlertDialogCancel>
+          <Button disabled={first === undefined || apply.pending || saving > 0} onClick={answer}>
+            {apply.pending ? <Loader2 className="animate-spin" aria-hidden /> : null}
+            Apply
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
@@ -417,6 +568,14 @@ function StartError({ error, title }: { error: unknown; title: string }) {
             </Link>
           ) : null}
         </AlertDescription>
+      </Alert>
+    );
+  }
+  if (code === "import_changed") {
+    return (
+      <Alert>
+        <AlertTitle>The import changed</AlertTitle>
+        <AlertDescription>Nothing was applied. Look at what it holds now, then try again.</AlertDescription>
       </Alert>
     );
   }
@@ -581,6 +740,7 @@ function DeleteImport({ item }: { item: Import }) {
     onSuccess: async (deleted) => {
       queryClient.removeQueries({ queryKey: importQuery(item.id).queryKey });
       void queryClient.invalidateQueries({ queryKey: importsQuery().queryKey });
+      forgetAnswers(queryClient, item.id);
       // 200 says what was still waiting and is given up now; 204 that nothing was.
       const given = deleted?.waiting.series;
       toast.success(

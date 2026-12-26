@@ -3,14 +3,16 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { CATALOG } from "@/mocks/catalog";
 import { currentUser, db } from "@/mocks/db";
 import { listTitle, receiveList, seedList, tickImports } from "@/mocks/imports";
 import { mockUrl } from "@/mocks/op";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
 import { SpecValidator } from "@/test/spec-validator";
-import { choiceBatches } from "./item-list";
+import { choiceBatches } from "./answers";
+import type { OutcomeTab } from "./imports-search";
 
 // Lists of titles on the import page: the upload, a draft, the hints and questions on each
 // title, answering several at once, waiting reading, and long lists.
@@ -28,10 +30,36 @@ const titles = () => screen.findByRole("list", { name: "Titles" });
 const state = () => screen.getByTestId("import-state");
 const tab = (name: RegExp) => screen.findByRole("tab", { name });
 
+const stored = (idx: number) => db().imports[0]?.items[idx];
+const rowOf = (title: string) =>
+  within(screen.getByRole("list", { name: "Titles" }))
+    .getAllByRole("listitem")
+    .find((li) => li.querySelector("p")?.textContent?.startsWith(title)) as HTMLElement;
+
+function chosenElsewhere(idx: number) {
+  const item = stored(idx);
+  if (item) Object.assign(item, { outcome: "ready", entry_id: `ent_${1000 + idx}` });
+}
+
+/** Whether the browser would be asked before a reload. */
+function warnsBeforeReload(): boolean {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+async function goTo(router: Awaited<ReturnType<typeof renderApp>>["router"], importId: string, outcome: OutcomeTab) {
+  await act(() => router.navigate({ to: "/settings/imports/$importId", params: { importId }, search: { outcome } }));
+}
+
 async function apply() {
   await userEvent.click(await screen.findByRole("button", { name: "Apply import" }));
   const dialog = await screen.findByRole("alertdialog");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+  await userEvent.click(
+    await within(dialog)
+      .findByText(/into your library with/)
+      .then(() => within(dialog).getByRole("button", { name: "Apply" })),
+  );
   await screen.findByText(/Importing titles/);
   finish();
   await waitFor(() => expect(state()).toHaveTextContent("Imported"));
@@ -131,44 +159,123 @@ describe("a list's titles", () => {
     expect(within(group).getByRole("radio", { name: /Glass Sea.*2012 · Manhwa.*In library/ })).toBeInTheDocument();
   });
 
-  it("answers several at once and keeps what the server refuses", async () => {
+  it("saves each answer as it is picked, and another tab or a second thought loses nothing", async () => {
     const created = seedList(db(), adminId());
-    const sent = vi.fn();
-    server.events.on("request:start", ({ request }) => {
-      if (request.url.endsWith("/items/resolve")) void request.clone().json().then(sent);
-    });
-    await renderApp(`/settings/imports/${created.id}?outcome=needs_choice`);
+    const { router } = await renderApp(`/settings/imports/${created.id}?outcome=needs_choice`);
     const group = await screen.findByRole("group", { name: "Your answer for Pocket Knight" });
+    await userEvent.click(within(group).getByRole("radio", { name: /Paper Kites/ }));
+    await within(rowOf("Pocket Knight")).findByText("Saved");
+    expect(stored(1)).toMatchObject({ outcome: "ready", entry_id: "ent_1003" });
+    // The row stays to be looked at: another pick replaces the saved one.
     await userEvent.click(within(group).getByRole("radio", { name: /Glass Sea/ }));
+    await waitFor(() => expect(stored(1)?.entry_id).toBe("ent_1014"));
+    expect(within(group).queryByRole("radio", { name: "Decide later" })).not.toBeInTheDocument();
     const second = screen.getByRole("group", { name: "Your answer for Seventh Lighthouse" });
     await userEvent.click(within(second).getByRole("radio", { name: "Skip" }));
-    expect(screen.getByText("2 answers picked")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Save answers" }));
-    expect(await screen.findByText("Chose 1 title, skipped 1.")).toBeInTheDocument();
-    expect(sent).toHaveBeenCalledWith({
-      choices: [
-        { idx: 1, entry_id: "ent_1014" },
-        { idx: 6, skip: true },
-      ],
-    });
-    await waitFor(() => expect(screen.queryByText("2 answers picked")).not.toBeInTheDocument());
+    await waitFor(() => expect(stored(6)?.result).toBe("skipped"));
+    expect(screen.queryByRole("region", { name: "Your answers" })).not.toBeInTheDocument();
 
+    await goTo(router, created.id, "ready");
+    await goTo(router, created.id, "needs_choice");
+    await screen.findByRole("group", { name: "Your answer for Ash Garden" });
+    await waitFor(() =>
+      expect(screen.queryByRole("group", { name: "Your answer for Pocket Knight" })).not.toBeInTheDocument(),
+    );
+    expect(warnsBeforeReload()).toBe(false);
+  });
+
+  it("keeps a refused answer, shows why on every tab, and warns before it's lost", async () => {
+    const created = seedList(db(), adminId());
     server.use(
-      http.post(mockUrl("/me/imports/{id}/items/resolve"), () =>
-        HttpResponse.json({
-          results: [{ idx: 11, status: "refused", code: "not_allowed", message: "your account may not add works" }],
-          resolved: 0,
-          skipped: 0,
-          refused: 1,
-        }),
+      http.post(mockUrl("/me/imports/{id}/items/{idx}/resolve"), () =>
+        HttpResponse.json(
+          {
+            type: "about:blank",
+            title: "No",
+            status: 422,
+            code: "not_allowed",
+            detail: "your account may not add works",
+          },
+          { status: 422, headers: { "Content-Type": "application/problem+json" } },
+        ),
       ),
     );
-    const [third] = await screen.findAllByRole("group", { name: /Your answer for/ });
-    if (!third) throw new Error("nothing left to answer");
-    await userEvent.click(within(third).getByRole("radio", { name: /Paper Kites/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Save answers" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("your account may not add works");
-    expect(screen.getByText("1 answer picked")).toBeInTheDocument();
+    const { router } = await renderApp(`/settings/imports/${created.id}?outcome=needs_choice`);
+    const group = await screen.findByRole("group", { name: "Your answer for Pocket Knight" });
+    await userEvent.click(within(group).getByRole("radio", { name: /Glass Sea/ }));
+    const bar = await screen.findByRole("region", { name: "Your answers" });
+    expect(bar).toHaveTextContent("1 answer couldn't be saved");
+    expect(bar).toHaveTextContent("Pocket Knight: your account may not add works");
+    expect(warnsBeforeReload()).toBe(true);
+
+    await goTo(router, created.id, "ready");
+    expect(screen.getByRole("region", { name: "Your answers" })).toHaveTextContent("Pocket Knight");
+    // Leaving the import asks first, and coming back still has the answer.
+    act(() => void router.navigate({ to: "/settings", search: { tab: "import" } }));
+    const question = await screen.findByRole("alertdialog");
+    expect(question).toHaveTextContent("1 answer of this import isn't saved");
+    await userEvent.click(within(question).getByRole("button", { name: "Leave" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/settings"));
+    expect(warnsBeforeReload()).toBe(true);
+    await goTo(router, created.id, "needs_choice");
+    const again = await screen.findByRole("region", { name: "Your answers" });
+    await userEvent.click(within(again).getByRole("button", { name: "Discard" }));
+    expect(screen.queryByRole("region", { name: "Your answers" })).not.toBeInTheDocument();
+    expect(warnsBeforeReload()).toBe(false);
+  });
+
+  it("shows which work a ready title goes to, and lets it be changed or left out", async () => {
+    const created = seedList(db(), adminId());
+    await renderApp(`/settings/imports/${created.id}?outcome=ready`);
+    await titles();
+    const row = () => rowOf("Harbor Lights");
+    const work = CATALOG.find((e) => e.id === "ent_1000");
+    if (!work) throw new Error("no entry");
+    expect(await within(row()).findByRole("link", { name: work.title })).toBeInTheDocument();
+    expect(row()).toHaveTextContent(`Goes to ${work.title}`);
+    expect(row()).toHaveTextContent(String(work.year));
+
+    await userEvent.click(within(row()).getByRole("button", { name: "Don't import Harbor Lights" }));
+    await within(row()).findByText("Saved");
+    expect(stored(0)?.result).toBe("skipped");
+    expect(row()).toHaveTextContent("Was going to");
+    await userEvent.click(within(row()).getByRole("button", { name: "Import Harbor Lights after all" }));
+    await waitFor(() => expect(stored(0)?.result).toBeUndefined());
+
+    await userEvent.click(within(row()).getByRole("button", { name: "Change the work for Harbor Lights" }));
+    const dialog = await screen.findByRole("dialog");
+    const other = await within(dialog).findByRole("searchbox");
+    await userEvent.clear(other);
+    await userEvent.type(other, "Glass Sea");
+    await userEvent.click(await within(dialog).findByRole("button", { name: "Choose Glass Sea" }));
+    await waitFor(() => expect(stored(0)?.entry_id).toBe(CATALOG.find((e) => e.title === "Glass Sea")?.id));
+  });
+
+  it("says after apply that saving adds works, and adds none before", async () => {
+    const created = seedList(db(), adminId());
+    const { router } = await renderApp(`/settings/imports/${created.id}?outcome=needs_choice`);
+    await apply();
+    const group = await screen.findByRole("group", { name: "Your answer for Pocket Knight" });
+    await userEvent.click(within(group).getByRole("radio", { name: /Paper Kites/ }));
+    const second = screen.getByRole("group", { name: "Your answer for Seventh Lighthouse" });
+    await userEvent.click(within(second).getByRole("radio", { name: "Skip" }));
+    const bar = screen.getByRole("region", { name: "Your answers" });
+    expect(bar).toHaveTextContent("saving brings 1 title into your library at once, with no undo");
+    expect(bar).toHaveTextContent("2 answers not saved yet");
+    expect(stored(1)?.result).toBeUndefined();
+    expect(warnsBeforeReload()).toBe(true);
+
+    await goTo(router, created.id, "not_found");
+    await userEvent.click(await screen.findByRole("button", { name: "Match again" }));
+    const question = await screen.findByRole("alertdialog");
+    expect(question).toHaveTextContent("2 answers aren't saved");
+    await userEvent.click(within(question).getByRole("button", { name: "Not yet" }));
+    expect(state()).toHaveTextContent("Imported");
+
+    await userEvent.click(screen.getByRole("button", { name: "Add 1 title to library" }));
+    expect(await screen.findByText("Imported 1 title into your library, skipped 1.")).toBeInTheDocument();
+    expect(stored(1)?.result).toBe("applied");
+    expect(warnsBeforeReload()).toBe(false);
   });
 
   it("sends at most 100 answers in a call", () => {
@@ -225,6 +332,50 @@ describe("a list's titles", () => {
     if (skipped) skipped.result = "skipped";
     await renderApp(`/settings/imports/${created.id}`);
     expect(await screen.findByText("Apply this import to bring 8 titles into your library.")).toBeInTheDocument();
+  });
+
+  it("asks with the numbers of now, and applies only what it showed", async () => {
+    const created = seedList(db(), adminId());
+    await renderApp(`/settings/imports/${created.id}`);
+    await screen.findByText("Apply this import to bring 8 titles into your library.");
+    // An assistant chooses, which no event announces.
+    chosenElsewhere(1);
+    await userEvent.click(screen.getByRole("button", { name: "Apply import" }));
+    const question = await screen.findByRole("alertdialog");
+    await within(question).findByText(/9 titles go into your library/);
+
+    chosenElsewhere(6);
+    await userEvent.click(within(question).getByRole("button", { name: "Apply" }));
+    await within(question).findByText(/10 titles go into your library/);
+    expect(question).toHaveTextContent("The import changed while you were looking");
+    expect(db().imports[0]?.import.state).toBe("preview");
+    await userEvent.click(within(question).getByRole("button", { name: "Apply" }));
+    await screen.findByText(/Importing titles/);
+  });
+
+  it("shows the server's refusal of an import changed at the last moment, and doesn't retry", async () => {
+    const created = seedList(db(), adminId());
+    await renderApp(`/settings/imports/${created.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Apply import" }));
+    const question = await screen.findByRole("alertdialog");
+    await within(question).findByText(/8 titles go into your library/);
+    // Changed between the question's last read and the answer.
+    chosenElsewhere(1);
+    await userEvent.click(within(question).getByRole("button", { name: "Apply" }));
+    await within(question).findByText(/9 titles go into your library/);
+    expect(question).toHaveTextContent("The import changed while you were looking");
+    expect(db().imports[0]?.import.state).toBe("preview");
+  });
+
+  it("applies only what is new after matching again", async () => {
+    const created = seedList(db(), adminId());
+    const { router } = await renderApp(`/settings/imports/${created.id}?outcome=not_found`);
+    await apply();
+    await goTo(router, created.id, "not_found");
+    await userEvent.click(await screen.findByRole("button", { name: "Match again" }));
+    await screen.findByRole("progressbar", { name: "Matching titles" });
+    finish();
+    expect(await screen.findByText("Apply this import to bring 1 title into your library.")).toBeInTheDocument();
   });
 
   it("applies, shows what was added and waits, and says what deleting gives up", async () => {

@@ -62,7 +62,14 @@ another device shows the same:
 ## Apply
 
 A finished preview has **Apply import**, which asks first: deleting the import later doesn't
-take out what it brought in (Remove and Mark unread do). `POST …/apply` answers with the import
+take out what it brought in (Remove and Mark unread do).
+
+Assistants and other devices change imports without an event, so the question reads the import
+when it opens and every few seconds while it is open. Its numbers leave out skipped titles
+(`outcomes[].skipped`). `POST …/apply` sends the `revision` of the numbers on screen: when the
+import changed since, the server applies nothing (`409 import_changed`), and the page reads it
+again, shows the new numbers and asks again. It never retries by itself. **Resume** sends the
+revision too. `POST …/apply` answers with the import
 `applying`; from then on it works like matching:
 
 - **Progress:** a bar fed by `import.progress` (series applied out of all of them), the same
@@ -94,21 +101,31 @@ While applied reading waits for chapters (`Import.waiting`), a note says how muc
 
 ## Choosing the work of a series
 
-In **Needs a choice** and **Not found**, answers can be picked on the rows themselves: a
-candidate (with its year, type and "In library"), Skip, or Decide later. **Save answers** sends
-them together (`POST …/items/resolve`, 100 a call), also those picked on other pages of the tab;
-refused ones stay picked, with the reason on their row. For a list, **Match again**
+In **Needs a choice** and **Not found**, answers are picked on the rows themselves: a candidate
+(with its year, type and "In library"), Skip, or Decide later. For a list, **Match again**
 (`POST …/rematch`) matches the tab's titles once more; apply again to import what it found.
+Titles chosen or skipped on the server stay as they are.
 
-Series that need a choice or weren't found, and skipped ones, also have **Choose** (not while the
-import runs). The dialog lists the server's candidates with how alike they are, and searches the
-catalogue with the same search as adding a work from Browse (`useCatalogSearch`), starting from
-the series' title. Picking one sends `{entry_id}`; series that weren't applied can be skipped
-instead (`{skip: true}`).
+**Before apply** each answer is saved as it is picked (`POST …/items/{idx}/resolve`), and the
+row says Saving, Saved, or why it wasn't, with **Try again**. The row stays on screen until the
+tab or page is left, so another pick can replace the answer. The server only takes another work
+for a title that was skipped, so a change skips and then chooses.
 
-Before apply, the choice waits for apply and the series moves to the tab the server gives it
-(Ready, Already in library or Source missing). After apply, the server imports the series right
-away, without uploading the backup again. `422 not_allowed` shows its reason in the dialog.
+**After apply** choosing adds the work to the library at once, so picks wait in a bar that says
+so and how many: **Add N titles to library** (`POST …/items/resolve`, 100 a call).
+
+Answers the server doesn't have are kept for as long as the app runs (`answers.ts`), across
+tabs and pages; a reload warns, leaving the import or matching again asks first, and the apply
+question says they aren't part of it.
+
+**Ready**, **Already in library** and **Source missing** rows show the work they go to (cover,
+authors, year, type, from the catalogue). Until applied they have **Change** and **Don't
+import**; a skipped one can be imported after all.
+
+**Choose** and **Change** open a dialog with the server's candidates and a search of the
+catalogue (the same as adding a work from Browse, `useCatalogSearch`), starting from the
+series' title. Picking one sends `{entry_id}`; series that weren't applied can be skipped
+instead (`{skip: true}`). `422 not_allowed` shows its reason in the dialog.
 
 ## Mocks
 

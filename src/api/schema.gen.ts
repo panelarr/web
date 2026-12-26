@@ -3558,6 +3558,12 @@ export interface paths {
          *     code `import_state`; while another import of yours runs, or the
          *     task of this one's cancelled apply is still stopping, `409`, code
          *     `import_running` (try again in a moment).
+         *
+         *     Send the `revision` of the import as you showed it to apply only
+         *     that: when a choice, a skip or a new matching changed it since, the
+         *     answer is `409`, code `import_changed`, and nothing is applied. Read
+         *     the import and its series again. Without a body, or without
+         *     `revision`, the import is applied as it is now.
          */
         post: operations["applyMyImport"];
         delete?: never;
@@ -4524,6 +4530,8 @@ export interface components {
              */
             origin?: "file" | "api" | "assistant";
             state: components["schemas"]["ImportState"];
+            /** @description Changes whenever a series' outcome, chosen entry or result changes. Send it back to apply only what you saw. */
+            revision?: string;
             /** @description Why it failed, when it did. Admins see the error, cleaned; others a general sentence. The server's own reasons are shown to everyone. */
             message?: string;
             /** Format: date-time */
@@ -4537,6 +4545,10 @@ export interface components {
             /** @description Series per result of apply (empty before apply). */
             results: components["schemas"]["ImportResultCount"][];
             waiting?: components["schemas"]["ImportWaiting"];
+        };
+        ImportApplyRequest: {
+            /** @description The `revision` of the import you looked at. */
+            revision?: string;
         };
         /**
          * @description Applied reading that still waits for chapters Panelarr doesn't know
@@ -4565,6 +4577,8 @@ export interface components {
             series: number;
             chapters_read: number;
             bookmarks: number;
+            /** @description How many of these series you skipped; apply leaves them out. Counted in `series` too. */
+            skipped?: number;
         };
         ImportResultCount: {
             result: components["schemas"]["ImportResult"];
@@ -11477,7 +11491,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ImportApplyRequest"];
+            };
+        };
         responses: {
             /** @description The import, applying. */
             202: {

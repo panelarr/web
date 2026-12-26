@@ -69,16 +69,20 @@ for (const count of [50, 5000]) {
     await page.keyboard.press("ArrowDown");
     await expect(first.nth(1)).toBeChecked();
     await groups.nth(1).getByText("Skip", { exact: true }).click();
-    const bar = page.getByRole("region", { name: "Your answers" });
-    await expect(bar).toContainText("2 answers picked");
-    // The bar stays in view above the phone's bottom bar.
-    await expect(bar).toBeInViewport({ ratio: 1 });
+    const rows = titles.getByRole("listitem");
+    await expect(rows.nth(0).getByText("Saved")).toBeVisible();
+    await expect(rows.nth(1).getByText("Saved")).toBeVisible();
     await noSidewaysScroll(page);
     await page.screenshot({ path: test.info().outputPath(`choices-${count}.png`) });
     if (!isMobile) await noSeriousProblems(page);
-    await bar.getByRole("button", { name: "Save answers" }).click();
-    await expect(page.getByText("Chose 1 title, skipped 1.")).toBeVisible();
-    await expect(bar).toBeHidden();
+
+    // A ready title shows the work it goes to.
+    await page.getByRole("tab", { name: /Ready/ }).click();
+    await expect(rows.first().getByText(/^Goes to /)).toBeVisible();
+    await noSidewaysScroll(page);
+    await rows.nth(1).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: test.info().outputPath(`matches-${count}.png`) });
+    if (!isMobile) await noSeriousProblems(page);
 
     await page.getByRole("button", { name: "Apply import" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Apply" }).click();
@@ -88,3 +92,65 @@ for (const count of [50, 5000]) {
     await page.screenshot({ path: test.info().outputPath(`applied-${count}.png`), fullPage: false });
   });
 }
+
+/** A short list, previewed, on its Needs a choice tab. */
+async function choosing(page: Page) {
+  await page.goto("/settings?tab=import&mock=ready");
+  await page.getByLabel("List file").setInputFiles(listFile(12, "Reload shelf"));
+  await expect(page.getByTestId("import-state")).toHaveText("Ready to review", { timeout: 40_000 });
+  // Without the scenario in the address, a reload keeps what the mock server holds.
+  await page.goto(new URL(page.url()).pathname + "?outcome=needs_choice");
+  return page.getByRole("list", { name: "Titles" }).getByRole("listitem");
+}
+
+test("a reload keeps saved answers, and warns about unsaved ones", async ({ page }) => {
+  const rows = await choosing(page);
+  await rows.nth(0).getByRole("radio").first().check();
+  await expect(rows.nth(0).getByText("Saved")).toBeVisible();
+  const asked: string[] = [];
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.type());
+    void dialog.dismiss();
+  });
+  await page.reload();
+  await expect(rows.nth(0)).toBeVisible();
+  await expect(rows).toHaveCount(2);
+  expect(asked).toEqual([]);
+
+  // After apply, saving adds works, so a pick waits for the button.
+  await page.getByRole("button", { name: "Apply import" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Apply" }).click();
+  await expect(page.getByTestId("import-state")).toHaveText("Imported", { timeout: 60_000 });
+  await rows.nth(0).getByRole("radio").first().check();
+  const bar = page.getByRole("region", { name: "Your answers" });
+  await expect(bar.getByRole("button", { name: "Add 1 title to library" })).toBeInViewport({ ratio: 1 });
+  await noSidewaysScroll(page);
+  await page.screenshot({ path: test.info().outputPath("unsaved.png") });
+  await page.evaluate(() => window.location.reload());
+  await expect.poll(() => asked).toEqual(["beforeunload"]);
+  await expect(bar).toContainText("1 answer not saved yet");
+});
+
+test("an import an assistant changes meanwhile is asked about with the numbers of now", async ({ page }) => {
+  await choosing(page);
+  await page.getByRole("button", { name: "Apply import" }).click();
+  const question = page.getByRole("alertdialog");
+  const going = async () => Number((await question.innerText()).match(/(\d+) titles go into/)?.[1]);
+  await expect(question).toContainText("titles go into your library");
+  const before = await going();
+  // The assistant: another client of the same API, which no event announces.
+  await page.evaluate(async () => {
+    const id = window.location.pathname.split("/").at(-1);
+    const token = document.cookie.match(/panelarr_csrf=([^;]+)/)?.[1] ?? "";
+    const answer = await fetch(`/api/v1/me/imports/${id}/items/1/resolve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": token },
+      body: JSON.stringify({ entry_id: "ent_1003" }),
+    });
+    if (!answer.ok) throw new Error(`resolve: ${answer.status}`);
+  });
+  await expect(question).toContainText("The import changed while you were looking");
+  expect(await going()).toBe(before + 1);
+  await question.getByRole("button", { name: "Apply" }).click();
+  await expect(page.getByTestId("import-state")).toHaveText("Imported", { timeout: 60_000 });
+});

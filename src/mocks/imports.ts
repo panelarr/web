@@ -181,8 +181,15 @@ function outcomesOf(found: MockImport): S["ImportOutcomeCount"][] {
   const counts = new Map<S["ImportOutcome"], S["ImportOutcomeCount"]>();
   for (const raw of found.items) {
     const item = visibleItem(found, raw);
-    const count = counts.get(item.outcome) ?? { outcome: item.outcome, series: 0, chapters_read: 0, bookmarks: 0 };
+    const count = counts.get(item.outcome) ?? {
+      outcome: item.outcome,
+      series: 0,
+      skipped: 0,
+      chapters_read: 0,
+      bookmarks: 0,
+    };
     count.series += 1;
+    if (item.result === "skipped") count.skipped = (count.skipped ?? 0) + 1;
     count.chapters_read += item.chapters_read;
     count.bookmarks += item.bookmarks;
     counts.set(item.outcome, count);
@@ -213,10 +220,19 @@ function waitingOf(found: MockImport): S["ImportWaiting"] | undefined {
   };
 }
 
+/** Changes with every skip, chosen entry, new match and apply result, as the server's does. */
+function revisionOf(found: MockImport): string {
+  const text = JSON.stringify(found.items.map((item) => [item.outcome, item.entry_id, item.result]));
+  let hash = found.items.length;
+  for (let i = 0; i < text.length; i++) hash = (Math.imul(hash, 31) + text.charCodeAt(i)) >>> 0;
+  return hash.toString(36);
+}
+
 function view(found: MockImport): S["Import"] {
   const waiting = waitingOf(found);
   return {
     ...found.import,
+    revision: revisionOf(found),
     outcomes: outcomesOf(found),
     results: resultsOf(found),
     ...(waiting ? { waiting } : {}),
@@ -854,9 +870,14 @@ export function importOperations(requireUser: () => S["User"] | Response, given:
         next_page_token: next,
       } satisfies S["ImportItemPage"]);
     }),
-    op("post", "/me/imports/{id}/apply", ({ params }) => {
+    op("post", "/me/imports/{id}/apply", async ({ params, request }) => {
       const found = mine(params.id);
       if (found instanceof Response) return found;
+      const body = await request.text();
+      const { revision } = (body ? JSON.parse(body) : {}) as S["ImportApplyRequest"];
+      if (revision !== undefined && revision !== revisionOf(found)) {
+        return problem(409, "import_changed", "The import changed", "the import changed since that revision");
+      }
       const imp = found.import;
       const resumable = (imp.state === "cancelled" || imp.state === "failed") && found.previewed;
       if (imp.state !== "preview" && !resumable) {
