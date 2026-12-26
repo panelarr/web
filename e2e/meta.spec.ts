@@ -67,3 +67,15 @@ test("the search index rebuilt through the service's job, up to date after", asy
   await expect(page.getByText("Rebuilding the index…")).toBeVisible();
   await expect(page.getByText("Nothing: up to date")).toBeVisible({ timeout: 20_000 });
 });
+
+test("the decision model's settings fit a phone with every provider", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto("/admin/metadata?tab=duplicates&mock=ready");
+  await page.getByRole("button", { name: "Settings" }).click();
+  const judge = page.getByRole("dialog", { name: "Decision model" });
+  for (const kind of ["openai", "typesafe", "clef"]) {
+    await judge.getByLabel("Provider").selectOption(kind);
+    const overflow = await judge.evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(overflow, `${kind} is wider than the dialog`).toBeLessThanOrEqual(0);
+  }
+});
