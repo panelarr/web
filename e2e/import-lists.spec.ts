@@ -154,3 +154,42 @@ test("an import an assistant changes meanwhile is asked about with the numbers o
   await question.getByRole("button", { name: "Apply" }).click();
   await expect(page.getByTestId("import-state")).toHaveText("Imported", { timeout: 60_000 });
 });
+
+test("signing out with a pick that isn't saved asks first", async ({ page, isMobile }) => {
+  const rows = await choosing(page);
+  await page.getByRole("button", { name: "Apply import" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Apply" }).click();
+  await expect(page.getByTestId("import-state")).toHaveText("Imported", { timeout: 60_000 });
+  await rows.nth(0).getByRole("radio").first().check();
+
+  const question = page.getByRole("alertdialog");
+  const signOut = async () => {
+    if (isMobile) {
+      await page.getByRole("link", { name: "More" }).click();
+      // Leaving the import asks as well.
+      await question.getByRole("button", { name: "Leave" }).click();
+      await page.getByRole("button", { name: "Sign out" }).click();
+    } else {
+      await page.getByRole("button", { name: /Admin$/ }).click();
+      await page.getByRole("menuitem", { name: "Sign out" }).click();
+    }
+  };
+  await signOut();
+  await expect(question).toContainText("1 answer of your imports isn't saved");
+  await noSidewaysScroll(page);
+  // Contrast is measured on the dialog as it stays, not while it fades in over the dark backdrop.
+  await question.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  const results = await new AxeBuilder({ page })
+    .include('[role="alertdialog"]')
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  expect(results.violations.map((v) => v.id)).toEqual([]);
+  await page.screenshot({ path: test.info().outputPath("sign-out.png") });
+  await question.getByRole("button", { name: "Stay signed in" }).click();
+  await expect(question).toBeHidden();
+  // The page takes clicks again after the menu and the question.
+  if (isMobile) await page.getByRole("button", { name: "Sign out" }).click();
+  else await signOut();
+  await question.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/login/);
+});

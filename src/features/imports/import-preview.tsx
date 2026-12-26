@@ -429,6 +429,11 @@ function ApplyPanel({ item, store }: { item: Import; store: AnswerStore }) {
       {action === "resume" && unsent > 0 ? (
         <p className="text-sm text-muted-foreground">Save or discard your unsaved answers first.</p>
       ) : null}
+      {action === "resume" && unsent === 0 && store.doubtful() > 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {plural(store.doubtful(), "answer")} may or may not be saved: resuming applies what the server has.
+        </p>
+      ) : null}
       {action === "resume" && apply.error ? <StartError error={apply.error} title="The import didn't start" /> : null}
     </div>
   );
@@ -475,13 +480,17 @@ function ApplyQuestion({
   const [first, setFirst] = useState<string>();
   const fresh = useQuery({ ...importQuery(item.id), enabled: open, refetchInterval: open ? RECHECK_MS : false });
   const saving = [...store.snapshot().values()].filter((p) => p.status === "saving").length;
-  const unsent = store.unsent();
+  const doubtful = store.doubtful();
+  // Of the unsent, those known not to be saved: the rest are counted as doubtful.
+  const unsent =
+    store.unsent() - [...store.snapshot()].filter(([idx, p]) => p.status === "failed" && store.inDoubt(idx)).length;
   const { going, open: unanswered } = applyCounts(item);
   const change = (next: boolean) => {
     setOpen(next);
     setFirst(undefined);
     apply.reset();
     if (next) {
+      void store.check();
       void fresh.refetch().then(({ data, isError }) => {
         if (data && !isError) setFirst(data.revision);
       });
@@ -529,6 +538,12 @@ function ApplyQuestion({
           {unsent > 0 ? (
             <p className="font-medium">
               {plural(unsent, "answer")} {unsent === 1 ? "isn't" : "aren't"} saved and won't be part of this.
+            </p>
+          ) : null}
+          {saving === 0 && doubtful > 0 ? (
+            <p className="font-medium">
+              {plural(doubtful, "answer")} may or may not be saved, so this may include {doubtful === 1 ? "it" : "them"}
+              : Panelarr couldn't check.
             </p>
           ) : null}
         </div>

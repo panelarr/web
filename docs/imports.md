@@ -115,8 +115,14 @@ for a title that was skipped, so a change skips and then chooses.
 so and how many: **Add N titles to library** (`POST …/items/resolve`, 100 a call).
 
 Answers the server doesn't have are kept for as long as the app runs (`answers.ts`), across
-tabs and pages; a reload warns, leaving the import or matching again asks first, and the apply
-question says they aren't part of it.
+tabs and pages; a reload warns, leaving the import, matching again or signing out asks first,
+and the apply question says they aren't part of it.
+
+A save whose reply is lost (no answer, a server or gateway error, or `409 import_item_state`)
+may have been taken. The page then reads the title again and goes on from what the server has:
+the row says Saved if that is what was picked, and why not otherwise, and the next pick is saved
+on top. If reading fails too, the row says it couldn't tell, the next save reads first, and the
+apply question says the answer may or may not be part of it. It reads again when it opens.
 
 **Ready**, **Already in library** and **Source missing** rows show the work they go to (cover,
 authors, year, type, from the catalogue). Until applied they have **Change** and **Don't

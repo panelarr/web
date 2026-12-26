@@ -132,6 +132,7 @@ export function ItemRow({
             variant="outline"
             size="sm"
             className="shrink-0"
+            disabled={pick?.status === "saving"}
             aria-label={`Choose the work for ${row.title}`}
             onClick={() => setChoosing(true)}
           >
@@ -148,6 +149,7 @@ export function ItemRow({
             <Button
               variant="outline"
               size="sm"
+              disabled={pick?.status === "saving"}
               aria-label={`Change the work for ${row.title}`}
               onClick={() => setChoosing(true)}
             >
@@ -177,13 +179,21 @@ export function ItemRow({
           ) : null}
         </div>
       ) : null}
-      {answerable ? <Answers row={row} skipOnly={unfinished} pick={pick} onAnswer={onAnswer} /> : null}
-      {pick ? <SaveState pick={pick} onRetry={() => store.answer(row, pick.want, !appliesAtOnce(item))} /> : null}
+      {answerable ? (
+        <Answers row={row} skipOnly={unfinished} pick={pick} doubt={store.inDoubt(row.idx)} onAnswer={onAnswer} />
+      ) : null}
+      {pick ? (
+        <SaveState
+          pick={pick}
+          doubt={store.inDoubt(row.idx)}
+          onRetry={() => store.answer(row, pick.want, !appliesAtOnce(item))}
+        />
+      ) : null}
       {choosing ? (
         <ChooseDialog
           item={item}
           row={row}
-          had={pick ? pick.had : choiceOf(row)}
+          store={store}
           onChanged={() => store.discard([row.idx])}
           open={choosing}
           onOpenChange={setChoosing}
@@ -197,12 +207,13 @@ const option =
   "flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-3 py-1.5 has-checked:border-primary";
 
 /** Whether the server has the answer picked on a row. */
-function SaveState({ pick, onRetry }: { pick: Pick; onRetry: () => void }) {
+function SaveState({ pick, doubt, onRetry }: { pick: Pick; doubt: boolean; onRetry: () => void }) {
   if (pick.status === "failed") {
     return (
       <div className="flex flex-wrap items-center gap-2">
         <p role="alert" className="min-w-0 text-xs text-destructive [overflow-wrap:anywhere]">
-          Not saved: {pick.error}
+          {doubt ? "" : "Not saved: "}
+          {pick.error}
         </p>
         <Button variant="outline" size="sm" onClick={onRetry}>
           Try again
@@ -222,18 +233,21 @@ function Answers({
   row,
   skipOnly,
   pick,
+  doubt,
   onAnswer,
 }: {
   row: ImportItem;
   skipOnly: boolean;
   pick: Pick | undefined;
+  /** The server may have an answer for it. */
+  doubt: boolean;
   onAnswer: (answer: Choice | undefined) => void;
 }) {
   const name = useId();
   const answer = pick?.want;
   const skipped = answer !== undefined && answer.entryId === undefined;
   // An answer the server has can be changed, not taken back.
-  const sent = pick !== undefined && (pick.had !== undefined || pick.status === "saving");
+  const sent = doubt || (pick !== undefined && (pick.had !== undefined || pick.status === "saving"));
   if (skipOnly || row.candidates.length === 0) {
     return (
       <label className={`${option} justify-self-start`}>

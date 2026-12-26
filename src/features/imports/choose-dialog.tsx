@@ -22,7 +22,7 @@ import {
 import { useCatalogSearch } from "@/features/catalog/catalog-search";
 import { Cover } from "@/features/catalog/cover";
 import { label, TYPE_LABELS } from "@/features/catalog/labels";
-import { type Choice, changeChoice } from "./answers";
+import { type AnswerStore, type Choice, choiceOf } from "./answers";
 import { appliesAtOnce, type Import, type ImportItem, invalidateImports, isList } from "./imports";
 
 const PAGE_SIZE = 20;
@@ -35,15 +35,14 @@ const PAGE_SIZE = 20;
 export function ChooseDialog({
   item,
   row,
-  had,
+  store,
   onChanged,
   open,
   onOpenChange,
 }: {
   item: Import;
   row: ImportItem;
-  /** What the server has for this title now. */
-  had: Choice | undefined;
+  store: AnswerStore;
   onChanged: () => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -56,7 +55,7 @@ export function ChooseDialog({
 
   const resolve = useMutation({
     mutationFn: async (want: Choice) => {
-      const { item: resolved, error } = await changeChoice(item.id, row.idx, had, want, item.state === "preview");
+      const { item: resolved, error } = await store.choose(row, want, item.state === "preview");
       if (error) throw error;
       return resolved;
     },
@@ -77,6 +76,9 @@ export function ChooseDialog({
   const choose = (entryId: string) => resolve.mutate({ entryId });
   const skip = () => resolve.mutate({});
   const busy = resolve.isPending;
+  // What the server has; in doubt, skipping stays on offer (it reads the title first).
+  const pick = store.snapshot().get(row.idx);
+  const had = store.inDoubt(row.idx) ? undefined : pick ? pick.had : choiceOf(row);
   const pickedId = busy ? resolve.variables?.entryId : undefined;
 
   return (

@@ -39,6 +39,7 @@ export function AnswersBar({
   const picked = all.filter((p) => p.status === "picked");
   const failed = [...picks].filter(([, p]) => p.status === "failed");
   const saving = all.filter((p) => p.status === "saving").length;
+  const doubt = failed.some(([idx]) => store.inDoubt(idx));
   if (picked.length === 0 && failed.length === 0) return null;
   const adds = atOnce ? picked.filter((p) => p.want.entryId).length : 0;
   const send = async () => {
@@ -63,7 +64,10 @@ export function AnswersBar({
     >
       {failed.length > 0 ? (
         <div role="alert" className="grid gap-1 text-sm text-destructive [overflow-wrap:anywhere]">
-          <p className="font-medium">{plural(failed.length, "answer")} couldn't be saved</p>
+          <p className="font-medium">
+            {plural(failed.length, "answer")}{" "}
+            {doubt ? (failed.length === 1 ? "may not be saved" : "may not all be saved") : "couldn't be saved"}
+          </p>
           <ul className="text-xs">
             {failed.slice(0, NAMED).map(([idx, p]) => (
               <li key={idx}>
@@ -84,7 +88,15 @@ export function AnswersBar({
         <p className="min-w-0 flex-1 text-sm font-medium">
           {picked.length > 0 ? `${plural(picked.length, "answer")} not saved yet` : ""}
         </p>
-        <Button variant="ghost" size="sm" disabled={saving > 0} onClick={() => store.discardUnsent()}>
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={saving > 0}
+          onClick={() => {
+            store.discardUnsent();
+            void store.check();
+          }}
+        >
           Discard
         </Button>
         {failed.length > 0 ? (
