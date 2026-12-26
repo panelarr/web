@@ -163,7 +163,26 @@ export function useLibraryViews() {
 
 export type LibraryViews = ReturnType<typeof useLibraryViews>;
 
-async function saveDefinition(queryClient: QueryClient, id: string, definition: ViewDefinition) {
+/** The last save started for each view: the next one waits for it. */
+const saving = new WeakMap<QueryClient, Map<string, Promise<void>>>();
+
+/**
+ * Saves a view's definition after the saves of it already on their way: sent side by side, an
+ * older one could reach the server last and undo a newer change. Kept outside the hook, so a
+ * save started before leaving the library is waited for too.
+ */
+function saveDefinition(queryClient: QueryClient, id: string, definition: ViewDefinition): Promise<void> {
+  const saves = saving.get(queryClient) ?? new Map<string, Promise<void>>();
+  saving.set(queryClient, saves);
+  const save = (saves.get(id) ?? Promise.resolve())
+    // The earlier save's failure is its caller's to report; this one is sent all the same.
+    .catch(() => undefined)
+    .then(() => sendDefinition(queryClient, id, definition));
+  saves.set(id, save);
+  return save;
+}
+
+async function sendDefinition(queryClient: QueryClient, id: string, definition: ViewDefinition) {
   const { data } = await api.PATCH("/me/library-views/{id}", { params: { path: { id } }, body: { definition } });
   if (!data) return;
   queryClient.setQueryData<ViewList>(listOptions().queryKey, (old) =>
