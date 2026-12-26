@@ -11,16 +11,40 @@ import { ErrorAlert } from "@/components/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { formatBytes, type Import, importQuery, importsQuery, MAX_BACKUP_BYTES } from "./imports";
+import { formatBytes, type Import, importQuery, importsQuery, MAX_UPLOAD_BYTES } from "./imports";
 
 type Upload =
   | { kind: "idle" }
   | { kind: "uploading"; file: File }
   | { kind: "failed"; file: File; error: unknown; retryAt?: number };
 
-/** Sends the backup as the multipart field `file`; resolves to the import and whether it's new. */
-async function uploadBackup(file: File): Promise<{ created: Import; earlier: boolean }> {
-  const { data, response } = await api.POST("/me/imports", {
+/** What can be uploaded, and where it goes. */
+const KINDS = {
+  backup: {
+    path: "/me/imports",
+    what: "backup",
+    drop: "Drop a backup file here, or",
+    label: "Backup file",
+    button: "Choose a backup file",
+    limit: "A .tachibk file, at most 64 MiB.",
+    accept: undefined,
+  },
+  list: {
+    path: "/me/imports/lists/upload",
+    what: "list",
+    drop: "Drop a list here, or",
+    label: "List file",
+    button: "Choose a list file",
+    limit: "A JSON file of at most 5,000 titles and 64 MiB.",
+    // Phones know JSON; a backup's own extension they don't.
+    accept: ".json,application/json",
+  },
+} as const;
+type Kind = keyof typeof KINDS;
+
+/** Sends the file as the multipart field `file`; resolves to the import and whether it's new. */
+async function uploadFile(kind: Kind, file: File): Promise<{ created: Import; earlier: boolean }> {
+  const { data, response } = await api.POST(KINDS[kind].path, {
     body: { file: "" },
     bodySerializer: () => {
       const form = new FormData();
@@ -45,10 +69,11 @@ function useSecondsUntil(at: number | undefined): number {
 }
 
 /**
- * Where a backup is dropped or picked. The server reads it at once and answers with a new
+ * Where a backup or a list is dropped or picked. The server reads it at once and answers with a new
  * import (or the earlier one for the same file), which opens its preview.
  */
-export function ImportUpload({ running }: { running: Import | undefined }) {
+export function ImportUpload({ kind, running }: { kind: Kind; running: Import | undefined }) {
+  const about = KINDS[kind];
   const [upload, setUpload] = useState<Upload>({ kind: "idle" });
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -58,7 +83,7 @@ export function ImportUpload({ running }: { running: Import | undefined }) {
 
   const send = async (file: File) => {
     // The server says the same; checking first saves sending 64 MiB for nothing.
-    if (file.size > MAX_BACKUP_BYTES) {
+    if (file.size > MAX_UPLOAD_BYTES) {
       setUpload({
         kind: "failed",
         file,
@@ -68,7 +93,7 @@ export function ImportUpload({ running }: { running: Import | undefined }) {
     }
     setUpload({ kind: "uploading", file });
     try {
-      const { created, earlier } = await uploadBackup(file);
+      const { created, earlier } = await uploadFile(kind, file);
       queryClient.setQueryData(importQuery(created.id).queryKey, created);
       void queryClient.invalidateQueries({ queryKey: importsQuery().queryKey });
       setUpload({ kind: "idle" });
@@ -119,15 +144,16 @@ export function ImportUpload({ running }: { running: Import | undefined }) {
             Uploading {upload.file.name} ({formatBytes(upload.file.size)})…
           </p>
         ) : (
-          <p className="text-sm text-muted-foreground">Drop a backup file here, or</p>
+          <p className="text-sm text-muted-foreground">{about.drop}</p>
         )}
-        {/* No `accept`: phones grey out files whose type they don't know, and backups have their own extension. */}
+        {/* No `accept` for backups: phones grey out files whose type they don't know. */}
         <input
           ref={input}
           id={inputId}
           type="file"
           className="sr-only"
-          aria-label="Backup file"
+          aria-label={about.label}
+          accept={about.accept}
           disabled={uploading}
           onChange={(event) => {
             const file = event.target.files?.[0];
@@ -135,12 +161,13 @@ export function ImportUpload({ running }: { running: Import | undefined }) {
           }}
         />
         <Button type="button" disabled={uploading} onClick={() => input.current?.click()}>
-          Choose a backup file
+          {about.button}
         </Button>
-        <p className="text-xs text-muted-foreground">A .tachibk file, at most 64 MiB.</p>
+        <p className="text-xs text-muted-foreground">{about.limit}</p>
       </div>
       {upload.kind === "failed" ? (
         <UploadError
+          what={about.what}
           error={upload.error}
           retryAt={upload.retryAt}
           running={running}
@@ -152,11 +179,13 @@ export function ImportUpload({ running }: { running: Import | undefined }) {
 }
 
 function UploadError({
+  what,
   error,
   retryAt,
   running,
   onRetry,
 }: {
+  what: Kind;
   error: unknown;
   retryAt: number | undefined;
   running: Import | undefined;
@@ -175,11 +204,27 @@ function UploadError({
           </AlertDescription>
         </Alert>
       );
+    case "bad_list":
+      return (
+        <Alert variant="destructive">
+          <AlertTitle>That list can't be imported</AlertTitle>
+          <AlertDescription>
+            <p>Nothing was imported. Put these right and upload it again:</p>
+            <ul className="list-disc pl-4 [overflow-wrap:anywhere]">
+              {(error as ApiError).fieldErrors.map((e) => (
+                <li key={`${e.field} ${e.message}`}>
+                  <code>{e.field}</code>: {e.message}
+                </li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      );
     case "too_large":
       return (
         <Alert variant="destructive">
           <AlertTitle>The file is too large</AlertTitle>
-          <AlertDescription>A backup can be at most 64 MiB.</AlertDescription>
+          <AlertDescription>A {what} can be at most 64 MiB.</AlertDescription>
         </Alert>
       );
     case "busy":
@@ -189,8 +234,8 @@ function UploadError({
           <AlertDescription>
             <p role="status">
               {seconds > 0
-                ? `It is reading another backup. Try again in ${seconds} s.`
-                : "It was reading another backup. Try again now."}
+                ? `It is reading another file. Try again in ${seconds} s.`
+                : "It was reading another file. Try again now."}
             </p>
             <Button variant="outline" size="sm" className="mt-2" disabled={seconds > 0} onClick={onRetry}>
               Try again

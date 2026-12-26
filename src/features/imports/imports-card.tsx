@@ -8,9 +8,11 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/format";
 import { ImportUpload } from "./import-upload";
-import { type Import, importsQuery, isRunning, plural, STATE_LABELS } from "./imports";
+import { countItems, type Import, importsQuery, isList, isRunning, originLabel, plural, stateLabel } from "./imports";
 
-/** Settings → Import: how to make a backup, the upload and the user's imports. */
+const LIST_EXAMPLE = '{"items": [{"ref": "1", "title": "Glass Sea", "read_through": 12}]}';
+
+/** Settings → Import: the two uploads and the user's imports. */
 export function ImportsCard() {
   const imports = useQuery(importsQuery());
   const list = imports.data?.imports ?? [];
@@ -39,7 +41,20 @@ export function ImportsCard() {
               until you apply it.
             </li>
           </ol>
-          <ImportUpload running={running} />
+          <ImportUpload kind="backup" running={running} />
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Import a list</CardTitle>
+          <CardDescription>Bring titles from anywhere else, with how far you've read each.</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-4">
+          <p className="text-sm">
+            Upload a JSON file, for example <code>{LIST_EXAMPLE}</code>. Another app, such as an AI assistant, can also
+            build a list: it shows below as a draft until it is previewed.
+          </p>
+          <ImportUpload kind="list" running={running} />
         </CardContent>
       </Card>
       <Card>
@@ -78,13 +93,21 @@ function ImportRow({ item }: { item: Import }) {
       className="flex items-center gap-3 px-4 py-3 text-sm hover:bg-accent"
     >
       <div className="min-w-0 flex-1">
-        <p className="font-medium">{formatDateTime(item.created_at)}</p>
-        <p className="mt-0.5 text-xs text-muted-foreground">
-          {plural(item.summary.series, "series", "series")} · {plural(item.summary.chapters_read, "chapter")} read
-          {state === "previewing" ? ` · ${item.progress.done} of ${item.progress.total} matched` : ""}
+        <p className="font-medium [overflow-wrap:anywhere]">{item.name || formatDateTime(item.created_at)}</p>
+        <p className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+          {[
+            originLabel(item),
+            item.name ? formatDateTime(item.created_at) : "",
+            countItems(item, item.summary.series),
+            isList(item) ? "" : `${plural(item.summary.chapters_read, "chapter")} read`,
+            state === "previewing" ? `${item.progress.done} of ${item.progress.total} matched` : "",
+            item.waiting ? `${countItems(item, item.waiting.series)} waiting for chapters` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </p>
       </div>
-      <Badge variant={failed ? "destructive" : isRunning(state) ? "secondary" : "outline"}>{STATE_LABELS[state]}</Badge>
+      <Badge variant={failed ? "destructive" : isRunning(state) ? "secondary" : "outline"}>{stateLabel(item)}</Badge>
       <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
     </Link>
   );

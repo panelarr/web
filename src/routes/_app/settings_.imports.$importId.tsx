@@ -2,7 +2,7 @@
 
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { ImportPreview } from "@/features/imports/import-preview";
-import { isOutcomeTab, type OutcomeTab } from "@/features/imports/imports";
+import { isOutcomeTab, type OutcomeTab } from "@/features/imports/imports-search";
 
 export const Route = createFileRoute("/_app/settings_/imports/$importId")({
   validateSearch: (search: Record<string, unknown>): { outcome?: OutcomeTab } =>

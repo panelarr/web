@@ -60,8 +60,8 @@ test("upload a backup, follow the matching and review the preview", async ({ pag
   // A tab's series come a page at a time.
   const series = page.getByRole("list", { name: "Series" });
   await expect(series.getByRole("listitem")).toHaveCount(25);
-  await page.getByRole("button", { name: "More series" }).click();
-  await expect(series.getByRole("listitem")).toHaveCount(30);
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(series.getByRole("listitem")).toHaveCount(5);
 
   // The tab is in the URL and survives a reload, like everything else on the page.
   await tabs.getByRole("tab", { name: /Not allowed/ }).click();
