@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useDebouncedValue } from "@tanstack/react-pacer";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { $api } from "@/api/client";
 import { ApiError, errorMessage, isApiError } from "@/api/errors";
 import { escapeClearsSearchFirst, SearchInput } from "@/components/search-input";
 import { ErrorAlert } from "@/components/states";
@@ -23,7 +22,8 @@ import {
 import { useCatalogSearch } from "@/features/catalog/catalog-search";
 import { Cover } from "@/features/catalog/cover";
 import { label, TYPE_LABELS } from "@/features/catalog/labels";
-import type { ImportItem } from "./imports";
+import { type AnswerStore, type Choice, choiceOf } from "./answers";
+import { appliesAtOnce, type Import, type ImportItem, invalidateImports, isList } from "./imports";
 
 const PAGE_SIZE = 20;
 
@@ -33,13 +33,17 @@ const PAGE_SIZE = 20;
  * weren't applied yet can be skipped instead.
  */
 export function ChooseDialog({
-  importId,
+  item,
   row,
+  store,
+  onChanged,
   open,
   onOpenChange,
 }: {
-  importId: string;
+  item: Import;
   row: ImportItem;
+  store: AnswerStore;
+  onChanged: () => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -49,27 +53,33 @@ export function ChooseDialog({
   const results = useCatalogSearch({ q, page_size: PAGE_SIZE }, { enabled: open && q !== "" });
   const hits = results.data?.pages.flatMap((page) => page.hits) ?? [];
 
-  const resolve = $api.useMutation("post", "/me/imports/{id}/items/{idx}/resolve", {
-    onSuccess: (resolved, variables) => {
-      // The series may move to another tab, and the import's counts change.
-      void queryClient.invalidateQueries({
-        predicate: (query) => typeof query.queryKey[1] === "string" && query.queryKey[1].startsWith("/me/imports"),
-      });
+  const resolve = useMutation({
+    mutationFn: async (want: Choice) => {
+      const { item: resolved, error } = await store.choose(row, want, item.state === "preview");
+      if (error) throw error;
+      return resolved;
+    },
+    // The series may move to another tab, and the import's counts change.
+    onSettled: () => void invalidateImports(queryClient),
+    onSuccess: (resolved, want) => {
+      onChanged();
       toast.success(
-        variables.body.skip
+        !want.entryId
           ? `Skipped ${row.title}.`
-          : resolved.result === "applied" || resolved.result === "already_imported"
+          : resolved?.result === "applied" || resolved?.result === "already_imported"
             ? `Imported ${row.title}.`
             : `Chosen: ${row.title} is imported with the rest.`,
       );
       onOpenChange(false);
     },
   });
-  const choose = (entryId: string) =>
-    resolve.mutate({ params: { path: { id: importId, idx: row.idx } }, body: { entry_id: entryId } });
-  const skip = () => resolve.mutate({ params: { path: { id: importId, idx: row.idx } }, body: { skip: true } });
+  const choose = (entryId: string) => resolve.mutate({ entryId });
+  const skip = () => resolve.mutate({});
   const busy = resolve.isPending;
-  const pickedId = busy && !resolve.variables?.body.skip ? resolve.variables?.body.entry_id : undefined;
+  // What the server has; in doubt, skipping stays on offer (it reads the title first).
+  const pick = store.snapshot().get(row.idx);
+  const had = store.inDoubt(row.idx) ? undefined : pick ? pick.had : choiceOf(row);
+  const pickedId = busy ? resolve.variables?.entryId : undefined;
 
   return (
     <Dialog
@@ -84,7 +94,15 @@ export function ChooseDialog({
           <DialogTitle>Choose the work</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
             {row.title}
-            {row.author ? ` by ${row.author}` : ""}, from {row.source_name || "an unknown source"} in the backup.
+            {isList(item)
+              ? row.list?.authors?.length
+                ? ` by ${row.list.authors.join(", ")}`
+                : ""
+              : `${row.author ? ` by ${row.author}` : ""}, from ${row.source_name || "an unknown source"} in the backup`}
+            .
+            {appliesAtOnce(item)
+              ? " This import was applied already: choosing a work adds it to your library at once."
+              : ""}
           </DialogDescription>
         </DialogHeader>
         {resolve.error ? <ResolveError error={resolve.error} /> : null}
@@ -98,7 +116,9 @@ export function ChooseDialog({
                     <p className="text-sm font-medium [overflow-wrap:anywhere]">{c.title}</p>
                     <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
                       {[
+                        c.authors?.join(", "),
                         c.year,
+                        c.type ? label(TYPE_LABELS, c.type) : "",
                         c.matched_title && c.matched_title !== c.title ? `“${c.matched_title}”` : "",
                         `${Math.round(c.score * 100)}% alike`,
                         c.authors_match ? "same author" : "",
@@ -107,6 +127,7 @@ export function ChooseDialog({
                         .join(" · ")}
                     </p>
                   </div>
+                  {c.in_library ? <Badge variant="outline">In library</Badge> : null}
                   <ChooseButton
                     title={c.title}
                     busy={busy}
@@ -190,10 +211,10 @@ export function ChooseDialog({
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          {!row.result ? (
+          {(!row.result || row.result === "skipped") && !(had && !had.entryId) ? (
             <Button variant="outline" disabled={busy} onClick={skip}>
-              {busy && resolve.variables?.body.skip ? <Loader2 className="animate-spin" aria-hidden /> : null}
-              Skip this series
+              {busy && !resolve.variables?.entryId ? <Loader2 className="animate-spin" aria-hidden /> : null}
+              Skip this {isList(item) ? "title" : "series"}
             </Button>
           ) : null}
         </DialogFooter>
@@ -236,6 +257,17 @@ function ResolveError({ error }: { error: unknown }) {
       <Alert>
         <AlertTitle>The import is running</AlertTitle>
         <AlertDescription>Choose once it has stopped: the series can't change while it runs.</AlertDescription>
+      </Alert>
+    );
+  }
+  if (code === "import_preview_unfinished") {
+    return (
+      <Alert>
+        <AlertTitle>Matching isn't finished</AlertTitle>
+        <AlertDescription>
+          It stopped before every title was matched: close this and preview the list again, then choose. Skipping works
+          already for the titles that were matched.
+        </AlertDescription>
       </Alert>
     );
   }

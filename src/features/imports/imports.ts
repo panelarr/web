@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import type { QueryClient } from "@tanstack/react-query";
 import { $api } from "@/api/client";
 import type { components } from "@/api/schema.gen";
+import type { OutcomeTab } from "./imports-search";
 
 export type Import = components["schemas"]["Import"];
 export type ImportItem = components["schemas"]["ImportItem"];
@@ -9,49 +11,43 @@ export type ImportOutcome = components["schemas"]["ImportOutcome"];
 export type ImportState = components["schemas"]["ImportState"];
 export type ImportResult = components["schemas"]["ImportResult"];
 
-/** The largest backup the server takes (`POST /me/imports`). */
-export const MAX_BACKUP_BYTES = 64 * 1024 * 1024;
+/** The largest file the server takes, a backup or a list. */
+export const MAX_UPLOAD_BYTES = 64 * 1024 * 1024;
 
-/** The preview's tabs, in the order a user goes through them (`pending` has none). */
-export const OUTCOMES: ReadonlyArray<{ id: Exclude<ImportOutcome, "pending">; label: string; hint: string }> = [
-  {
-    id: "ready",
+/** Each tab's label and what it means, for a backup and for a list (which names no sources). */
+export const OUTCOMES: Record<OutcomeTab, { label: string; hint: string; listHint?: string }> = {
+  ready: {
     label: "Ready",
     hint: "These go into your library, with the backup's source where Panelarr has it.",
+    listHint: "These go into your library.",
   },
-  {
-    id: "in_library",
+  in_library: {
     label: "Already in library",
     hint: "Already in your library: only their read chapters and bookmarks come along.",
   },
-  {
-    id: "needs_choice",
+  needs_choice: {
     label: "Needs a choice",
     hint: "Several catalogue entries could be these: choose the right one for each, or skip it.",
+    listHint:
+      "Panelarr can't tell which work these are (two may share the title, or something speaks against the match): choose the right one for each, or skip it.",
   },
-  {
-    id: "not_found",
+  not_found: {
     label: "Not found",
     hint: "The catalogue has nothing that matches these: search it for the right work, or skip them.",
   },
-  {
-    id: "source_missing",
+  source_missing: {
     label: "Source missing",
     hint: "These are imported through the catalogue, without the backup's source: Panelarr doesn't have it.",
   },
-  {
-    id: "not_allowed",
+  not_allowed: {
     label: "Not allowed",
     hint: "Your account may not add these, or may not use their source.",
+    listHint: "Your account may not add these.",
   },
-];
-export type OutcomeTab = (typeof OUTCOMES)[number]["id"];
-
-export function isOutcomeTab(value: unknown): value is OutcomeTab {
-  return OUTCOMES.some((o) => o.id === value);
-}
+};
 
 export const STATE_LABELS: Record<ImportState, string> = {
+  draft: "Draft",
   previewing: "Matching series",
   preview: "Ready to review",
   applying: "Importing",
@@ -59,6 +55,47 @@ export const STATE_LABELS: Record<ImportState, string> = {
   failed: "Failed",
   cancelled: "Cancelled",
 };
+
+export function isList(item: Import): boolean {
+  return item.format === "list";
+}
+
+/** What one entry of an import is called: a list names titles, a backup has series. */
+export function countItems(item: Import, n: number): string {
+  return isList(item) ? plural(n, "title") : plural(n, "series", "series");
+}
+
+export function stateLabel(item: Import): string {
+  return isList(item) && item.state === "previewing" ? "Matching titles" : STATE_LABELS[item.state];
+}
+
+/** How an import arrived. */
+const ORIGIN_LABELS: Record<NonNullable<Import["origin"]>, string> = {
+  file: "From a file",
+  assistant: "From an assistant",
+  api: "From another app",
+};
+
+/** "List · From an assistant". Older imports don't say how they arrived. */
+export function originLabel(item: Import): string {
+  return [isList(item) ? "List" : "Backup", item.origin ? ORIGIN_LABELS[item.origin] : ""].filter(Boolean).join(" · ");
+}
+
+/** Series or titles the preview hasn't matched yet. */
+export function unmatched(item: Import): number {
+  return item.outcomes.find((o) => o.outcome === "pending")?.series ?? 0;
+}
+
+/** Whether choosing a title's work now adds it to the library at once: the import was applied, or stopped applying. */
+export function appliesAtOnce(item: Import): boolean {
+  const applied = item.state === "done" || item.state === "failed" || item.state === "cancelled";
+  return applied && unmatched(item) === 0;
+}
+
+/** A list whose matching stopped early: it takes no choices until it was matched again. */
+export function isUnfinishedList(item: Import): boolean {
+  return isList(item) && (item.state === "cancelled" || item.state === "failed") && unmatched(item) > 0;
+}
 
 /** An import that's still working (another one can't start meanwhile). */
 export function isRunning(state: ImportState): boolean {
@@ -80,9 +117,8 @@ export const RESULT_LABELS: Record<ImportResult, string> = {
 export function applyAction(item: Import): "apply" | "resume" | undefined {
   if (item.state === "preview") return "apply";
   if (item.state !== "cancelled" && item.state !== "failed") return undefined;
-  // Stopped while matching: series are still pending, so there is nothing to apply.
-  const pending = item.outcomes.some((o) => o.outcome === "pending" && o.series > 0);
-  return pending ? undefined : "resume";
+  // Stopped while matching: there is nothing to apply.
+  return unmatched(item) > 0 ? undefined : "resume";
 }
 
 /** Whether a series' work can be chosen by hand: it needs one, or it was skipped. */
@@ -94,6 +130,13 @@ export function canChoose(row: ImportItem): boolean {
 /** A user keeps at most 20 imports, so the first page (50) holds them all. */
 export const importsQuery = () => $api.queryOptions("get", "/me/imports");
 export const importQuery = (id: string) => $api.queryOptions("get", "/me/imports/{id}", { params: { path: { id } } });
+
+/** Every import query (the list, one import, its pages of series) is stale. */
+export function invalidateImports(queryClient: QueryClient): Promise<void> {
+  return queryClient.invalidateQueries({
+    predicate: (query) => typeof query.queryKey[1] === "string" && query.queryKey[1].startsWith("/me/imports"),
+  });
+}
 
 /** "1 series", "3 series"; "1 chapter", "2 chapters". */
 export function plural(n: number, one: string, many = `${one}s`): string {

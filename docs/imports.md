@@ -1,9 +1,10 @@
 # Importing from another app
 
-Settings → Import brings a user's library from Suwayomi or Mihon into their own Panelarr
-account, from a backup file made in that app (`.tachibk`). The server reads the file, keeps only
-the parsed series and matches each one against the catalogue and Panelarr's sources
-(`/me/imports`, tag `imports` in the server's spec). The app only shows what the server decided.
+Settings → Import brings a user's library and reading into their own Panelarr account, from a
+backup file made in Suwayomi or Mihon (`.tachibk`) or from a list of titles. The server keeps the
+parsed series and matches each one against the catalogue and Panelarr's sources (`/me/imports`,
+tag `imports` in the server's spec). The app only shows what the server decided. A list's entries
+are called "titles" on the page, and nothing about a list speaks of a backup.
 
 ## Upload
 
@@ -21,6 +22,19 @@ them anyway (`413 too_large`). The other answers:
 | `409 too_many_imports` | the server's message (it names the cap), and to delete an old import first |
 | `429 busy` | that the server is busy, counting down `Retry-After`, then Try again |
 
+## Lists
+
+A second upload area takes a list as a JSON file (`POST /me/imports/lists/upload`); it is
+answered like a backup, except that a file the server can't take gives `422 bad_list` and the
+page names each wrong field. A list can also be built through the API (by another app, or an
+assistant): until it is previewed it is a **draft**, which shows its titles and **Preview list**.
+
+A list whose matching was cancelled or failed shows **Preview again**. Until then its matched
+titles can only be skipped (`409 import_preview_unfinished`).
+
+Each import says what it is and how it arrived (`format` and `origin`): "List · From an
+assistant". Older imports have no `origin`.
+
 ## Preview
 
 `/settings/imports/$importId` shows one import, all of it from the server, so a reload or
@@ -36,14 +50,26 @@ another device shows the same:
   admin.
 - **Categories:** not imported yet; the note says how many there are.
 - **Tabs by outcome** (Ready, Already in library, Needs a choice, Not found, Source missing,
-  Not allowed), the selected one in the URL (`?outcome=`), each a paged list of series with their
-  source's name (as the backup names it) and chapters read.
-- **Delete:** removes the import and its rows; what it already imported stays.
+  Not allowed), the selected one in the URL (`?outcome=`); a list has no Source missing. Each is
+  shown a page of 25 at a time (**Previous**, **Next**), so an import of thousands builds no more
+  rows than that.
+- **A row** of a backup names its source and chapters read; a row of a list shows the hints it
+  gave (authors, year, type, other titles, IDs), "Read up to N", the last-read date and, when the
+  work is known, the highest chapter found. A number above that one gets a warning.
+- **Delete:** removes the import and its rows; what it already imported stays. When reading still
+  waits for chapters, the question says for how many titles it is given up.
 
 ## Apply
 
 A finished preview has **Apply import**, which asks first: deleting the import later doesn't
-take out what it brought in (Remove and Mark unread do). `POST …/apply` answers with the import
+take out what it brought in (Remove and Mark unread do).
+
+Assistants and other devices change imports without an event, so the question reads the import
+when it opens and every few seconds while it is open. Its numbers leave out skipped titles
+(`outcomes[].skipped`). `POST …/apply` sends the `revision` of the numbers on screen: when the
+import changed since, the server applies nothing (`409 import_changed`), and the page reads it
+again, shows the new numbers and asks again. It never retries by itself. **Resume** sends the
+revision too. `POST …/apply` answers with the import
 `applying`; from then on it works like matching:
 
 - **Progress:** a bar fed by `import.progress` (series applied out of all of them), the same
@@ -68,19 +94,44 @@ The tabs stay those of the preview. Each series also shows its `result`, how man
 placed, how many wait for their chapters (`pending`: a newly attached series is checked first)
 and how many couldn't be placed, and the server's `message` (for example that the backup's
 series wasn't attached because the account may not add works or fix matches, or that another
-series on the source was kept).
+series on the source was kept). A row whose work apply added to the library says so.
+
+For lists the report also counts chapter dates that were left out (`summary.dropped_dates`).
+While applied reading waits for chapters (`Import.waiting`), a note says how much.
 
 ## Choosing the work of a series
 
-Series that need a choice or weren't found, and skipped ones, have **Choose** (not while the
-import runs). The dialog lists the server's candidates with how alike they are, and searches the
-catalogue with the same search as adding a work from Browse (`useCatalogSearch`), starting from
-the series' title. Picking one sends `{entry_id}`; series that weren't applied can be skipped
-instead (`{skip: true}`).
+In **Needs a choice** and **Not found**, answers are picked on the rows themselves: a candidate
+(with its year, type and "In library"), Skip, or Decide later. For a list, **Match again**
+(`POST …/rematch`) matches the tab's titles once more; apply again to import what it found.
+Titles chosen or skipped on the server stay as they are.
 
-Before apply, the choice waits for apply and the series moves to the tab the server gives it
-(Ready, Already in library or Source missing). After apply, the server imports the series right
-away, without uploading the backup again. `422 not_allowed` shows its reason in the dialog.
+**Before apply** each answer is saved as it is picked (`POST …/items/{idx}/resolve`), and the
+row says Saving, Saved, or why it wasn't, with **Try again**. The row stays on screen until the
+tab or page is left, so another pick can replace the answer. The server only takes another work
+for a title that was skipped, so a change skips and then chooses.
+
+**After apply** choosing adds the work to the library at once, so picks wait in a bar that says
+so and how many: **Add N titles to library** (`POST …/items/resolve`, 100 a call).
+
+Answers the server doesn't have are kept for as long as the app runs (`answers.ts`), across
+tabs and pages; a reload warns, leaving the import, matching again or signing out asks first,
+and the apply question says they aren't part of it.
+
+A save whose reply is lost (no answer, a server or gateway error, or `409 import_item_state`)
+may have been taken. The page then reads the title again and goes on from what the server has:
+the row says Saved if that is what was picked, and why not otherwise, and the next pick is saved
+on top. If reading fails too, the row says it couldn't tell, the next save reads first, and the
+apply question says the answer may or may not be part of it. It reads again when it opens.
+
+**Ready**, **Already in library** and **Source missing** rows show the work they go to (cover,
+authors, year, type, from the catalogue). Until applied they have **Change** and **Don't
+import**; a skipped one can be imported after all.
+
+**Choose** and **Change** open a dialog with the server's candidates and a search of the
+catalogue (the same as adding a work from Browse, `useCatalogSearch`), starting from the
+series' title. Picking one sends `{entry_id}`; series that weren't applied can be skipped
+instead (`{skip: true}`). `422 not_allowed` shows its reason in the dialog.
 
 ## Mocks
 
@@ -88,5 +139,6 @@ The mock server (`src/mocks/imports.ts`) can't read a backup: any gzip file is a
 the same made-up library of 42 series, spread over every outcome, matched 12 series a second
 and applied 5 a second in the browser (slow enough to cancel). Applying adds the series' works
 to the library; a series some earlier import of the same user applied comes back
-`already_imported`, even after that import was deleted. A user keeps at most 20 imports. In component tests jsdom's files lose their bytes on the way through Node's
+`already_imported`, even after that import was deleted. An uploaded list is read for real, and
+its titles get outcomes by their position, so a list of any size can be tried. A user keeps at most 20 imports. In component tests jsdom's files lose their bytes on the way through Node's
 fetch, so the tests hand the file's bytes to the mock's `receiveBackup` themselves.

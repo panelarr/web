@@ -171,7 +171,7 @@ describe("Settings → Import", () => {
     const { router } = await renderApp("/settings?tab=import");
     await upload(backupFile());
     expect(await screen.findByText("The server is busy")).toBeInTheDocument();
-    expect(screen.getByText("It is reading another backup. Try again in 1 s.")).toBeInTheDocument();
+    expect(screen.getByText("It is reading another file. Try again in 1 s.")).toBeInTheDocument();
     const retry = screen.getByRole("button", { name: "Try again" });
     expect(retry).toBeDisabled();
     await waitFor(() => expect(retry).toBeEnabled(), { timeout: 3_000 });
@@ -219,9 +219,12 @@ describe("an import's preview", () => {
     expect(within(series).getAllByRole("listitem")).toHaveLength(25);
     expect(within(series).getByText("Harbor Lights")).toBeInTheDocument();
     expect(within(series).getAllByText(/Example Source · \d+ chapters? read/).length).toBeGreaterThan(0);
-    await userEvent.click(screen.getByRole("button", { name: "More series" }));
-    await waitFor(() => expect(within(series).getAllByRole("listitem")).toHaveLength(30));
-    expect(screen.queryByRole("button", { name: "More series" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("26–30 of 30")).toBeInTheDocument();
+    expect(within(series).getAllByRole("listitem")).toHaveLength(5);
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Previous" }));
+    expect(await screen.findByText("1–25 of 30")).toBeInTheDocument();
   });
 
   it("switches tabs in the URL and shows why a series isn't allowed", async () => {

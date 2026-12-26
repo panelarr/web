@@ -16,11 +16,12 @@ export const Route = createFileRoute("/_app/more")({
 /** On phones, the pages that don't fit in the bottom bar. */
 function MorePage() {
   const { user } = useMe();
-  const { signOut, pending } = useSignOut();
+  const { signOut, pending, question } = useSignOut();
   const items = useNavItems();
   return (
     <>
       <PageHeader title="More" />
+      {question}
       <div className="mb-4 flex items-center gap-3 rounded-xl border bg-card px-4 py-3">
         <UserAvatar name={displayName(user)} />
         <div className="min-w-0">

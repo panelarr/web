@@ -32,6 +32,9 @@ export interface ImportDeps {
 let deps: ImportDeps | undefined;
 
 export const MAX_BACKUP_BYTES = 64 * 1024 * 1024;
+/** The most titles a list holds, and the highest chapter the mock knows of any work. */
+const MAX_LIST_ITEMS = 5000;
+const HIGHEST_CHAPTER = 40;
 /** The most imports a user keeps, as the server's cap. */
 export const MAX_IMPORTS = 20;
 /** Series the mock's preview matches per tick (a tick is a second in the browser). */
@@ -170,7 +173,7 @@ function packageHints(items: S["ImportItem"][]): S["ImportPackageHint"][] {
 /** The series the preview has reached show their outcome; the rest are pending. */
 function visibleItem(found: MockImport, item: S["ImportItem"]): S["ImportItem"] {
   if (found.previewed || item.idx < found.import.progress.done) return item;
-  const { entry_id: _e, work_id: _w, source_id: _s, message: _m, result: _r, ...rest } = item;
+  const { entry_id: _e, work_id: _w, source_id: _s, message: _m, result: _r, highest_chapter: _h, ...rest } = item;
   return { ...rest, outcome: "pending", candidates: [] };
 }
 
@@ -178,8 +181,15 @@ function outcomesOf(found: MockImport): S["ImportOutcomeCount"][] {
   const counts = new Map<S["ImportOutcome"], S["ImportOutcomeCount"]>();
   for (const raw of found.items) {
     const item = visibleItem(found, raw);
-    const count = counts.get(item.outcome) ?? { outcome: item.outcome, series: 0, chapters_read: 0, bookmarks: 0 };
+    const count = counts.get(item.outcome) ?? {
+      outcome: item.outcome,
+      series: 0,
+      skipped: 0,
+      chapters_read: 0,
+      bookmarks: 0,
+    };
     count.series += 1;
+    if (item.result === "skipped") count.skipped = (count.skipped ?? 0) + 1;
     count.chapters_read += item.chapters_read;
     count.bookmarks += item.bookmarks;
     counts.set(item.outcome, count);
@@ -193,8 +203,40 @@ function resultsOf(found: MockImport): S["ImportResultCount"][] {
   return [...counts].map(([result, series]) => ({ result, series }));
 }
 
+/** Whether an applied title of a list still has reading without a chapter. */
+function waits(item: S["ImportItem"]): boolean {
+  const through = item.list?.read_through;
+  return !!item.result && item.result !== "skipped" && (item.pending > 0 || (through ?? 0) > HIGHEST_CHAPTER);
+}
+
+function waitingOf(found: MockImport): S["ImportWaiting"] | undefined {
+  const items = found.items.filter(waits);
+  if (items.length === 0) return undefined;
+  return {
+    series: items.length,
+    chapters: items.reduce((n, item) => n + item.pending, 0),
+    read_through: items.filter((item) => (item.list?.read_through ?? 0) > HIGHEST_CHAPTER).length,
+    works_gone: 0,
+  };
+}
+
+/** Changes with every skip, chosen entry, new match and apply result, as the server's does. */
+function revisionOf(found: MockImport): string {
+  const text = JSON.stringify(found.items.map((item) => [item.outcome, item.entry_id, item.result]));
+  let hash = found.items.length;
+  for (let i = 0; i < text.length; i++) hash = (Math.imul(hash, 31) + text.charCodeAt(i)) >>> 0;
+  return hash.toString(36);
+}
+
 function view(found: MockImport): S["Import"] {
-  return { ...found.import, outcomes: outcomesOf(found), results: resultsOf(found) };
+  const waiting = waitingOf(found);
+  return {
+    ...found.import,
+    revision: revisionOf(found),
+    outcomes: outcomesOf(found),
+    results: resultsOf(found),
+    ...(waiting ? { waiting } : {}),
+  };
 }
 
 export function importsOf(d: MockDb, userId: string): MockImport[] {
@@ -203,6 +245,8 @@ export function importsOf(d: MockDb, userId: string): MockImport[] {
 }
 
 const RUNNING: S["ImportState"][] = ["previewing", "applying"];
+/** A long list moves on in bigger steps, so a tick count stays small. */
+const perTick = (total: number, base: number) => Math.max(base, Math.ceil(total / 10));
 
 /** Moves every preview and apply on by a few series, with events as the server sends them. */
 export function tickImports(d: MockDb): boolean {
@@ -210,7 +254,10 @@ export function tickImports(d: MockDb): boolean {
   for (const found of d.imports ?? []) {
     const imp = found.import;
     if (imp.state === "previewing") {
-      imp.progress = { ...imp.progress, done: Math.min(imp.progress.total, imp.progress.done + PER_TICK) };
+      imp.progress = {
+        ...imp.progress,
+        done: Math.min(imp.progress.total, imp.progress.done + perTick(imp.progress.total, PER_TICK)),
+      };
       changed = true;
       emit("import.progress", { import_id: imp.id, done: imp.progress.done, total: imp.progress.total });
       if (imp.progress.done >= imp.progress.total) {
@@ -222,7 +269,7 @@ export function tickImports(d: MockDb): boolean {
       }
     } else if (imp.state === "applying") {
       const user = d.users.find((u) => u.id === found.user_id);
-      const end = Math.min(found.items.length, found.applied + APPLY_PER_TICK);
+      const end = Math.min(found.items.length, found.applied + perTick(found.items.length, APPLY_PER_TICK));
       for (; found.applied < end; found.applied++) {
         const item = found.items[found.applied];
         if (user && item) applyItem(d, found, user, item);
@@ -242,7 +289,7 @@ export function tickImports(d: MockDb): boolean {
 
 /** The user's series some import of theirs applied already (by source and series key). */
 function importedKey(userId: string, item: S["ImportItem"]): string {
-  return `${userId}|${item.source_compat_id}|${item.series_key}`;
+  return `${userId}|${item.source_compat_id}|${item.series_key || item.title}`;
 }
 
 /**
@@ -269,6 +316,16 @@ function applyItem(d: MockDb, found: MockImport, user: S["User"], item: S["Impor
   }
   d.importedSeries.push(key);
   item.result = "applied";
+  item.added = added?.created ?? false;
+  if (item.list) {
+    const through = item.list.read_through;
+    item.placed = Math.min(through ?? item.chapters_read, HIGHEST_CHAPTER);
+    if ((through ?? 0) > HIGHEST_CHAPTER) {
+      item.message = `read up to ${through}, but the highest chapter Panelarr knows is ${HIGHEST_CHAPTER}: check the number; chapters up to it are marked read when they appear`;
+    }
+    if (!found.import.summary.dropped_dates) found.import.summary = { ...found.import.summary, dropped_dates: 2 };
+    return;
+  }
   // A newly attached series' chapters come after its first check; some marks name no chapter.
   item.pending = item.outcome === "ready" && item.idx % 6 === 1 ? 2 : 0;
   item.unplaced = item.idx % 10 === 7 ? 1 : 0;
@@ -295,6 +352,7 @@ export function seedImport(d: MockDb, userId: string, createdAt = "2026-11-01T10
     import: {
       id: newId(),
       format: "mihon_backup",
+      origin: "file",
       state: "preview",
       created_at: createdAt,
       finished_at: createdAt,
@@ -331,17 +389,8 @@ export async function receiveBackup(user: S["User"], bytes: Uint8Array): Promise
   const mineAll = importsOf(d, user.id);
   const same = mineAll.find((i) => i.sha256 === sha && i.import.state !== "failed" && i.import.state !== "cancelled");
   if (same) return HttpResponse.json(view(same), { status: 200 });
-  if (mineAll.length >= MAX_IMPORTS) {
-    return problem(
-      409,
-      "too_many_imports",
-      "Too many imports",
-      `you keep ${MAX_IMPORTS} imports already: delete one first`,
-    );
-  }
-  if (mineAll.some((i) => RUNNING.includes(i.import.state))) {
-    return problem(409, "import_running", "An import is running", "Another import of yours is running.");
-  }
+  const refused = roomFor(mineAll);
+  if (refused) return refused;
   const items = backupItems();
   const found: MockImport = {
     user_id: user.id,
@@ -352,6 +401,7 @@ export async function receiveBackup(user: S["User"], bytes: Uint8Array): Promise
     import: {
       id: newId(),
       format: "mihon_backup",
+      origin: "file",
       state: "previewing",
       created_at: new Date().toISOString(),
       progress: { done: 0, total: items.length },
@@ -395,7 +445,11 @@ function resolveItem(found: MockImport, user: S["User"], idx: number, body: S["I
     );
   }
   const item = found.items[idx];
-  if (!item || !found.previewed) return problem(404, "not_found", "Not found", "no such series in the import");
+  if (!item) return problem(404, "not_found", "Not found", "no such series in the import");
+  if (!found.previewed && (!body.skip || item.idx >= imp.progress.done)) {
+    if (imp.format !== "list") return problem(404, "not_found", "Not found", "no such series in the import");
+    return problem(409, "import_preview_unfinished", "Not matched yet", "the series aren't all matched yet");
+  }
   const itemState = () =>
     problem(409, "import_item_state", "Not in that state", "the series can't be resolved that way in its state");
   if (body.skip) {
@@ -413,17 +467,215 @@ function resolveItem(found: MockImport, user: S["User"], idx: number, body: S["I
   const work = d.works.find((w) => w.entry_id === entry.id);
   const inLibrary = !!work && d.library.some((e) => e.user_id === user.id && e.work_id === work.id);
   const source = SOURCES.find((s) => s.compat === item.source_compat_id);
+  const list = imp.format === "list";
   if (!inLibrary && user.role !== "admin" && !user.grants.may_add) {
     return problem(422, "not_allowed", "Not allowed", "your account may not add works");
   }
   delete item.result;
   item.entry_id = entry.id;
   if (work) item.work_id = work.id;
-  item.outcome = inLibrary ? "in_library" : source ? "ready" : "source_missing";
+  item.outcome = inLibrary ? "in_library" : source || list ? "ready" : "source_missing";
+  if (list) item.highest_chapter = HIGHEST_CHAPTER;
   if (source) item.source_id = source.id;
   if (imp.state !== "preview") applyItem(d, found, user, item);
   commit();
   return HttpResponse.json(item);
+}
+
+/** A title of a list as the preview leaves it: the outcome goes round by its position. */
+function listItem(given: S["ImportListItem"], idx: number): S["ImportItem"] {
+  const { ref, title, chapters, categories, added_at, ...details } = given;
+  const outcome =
+    idx % 10 === 2 ? "not_found" : idx % 5 === 1 ? "needs_choice" : idx % 12 === 3 ? "in_library" : "ready";
+  const item: S["ImportItem"] = {
+    idx,
+    ref,
+    title,
+    list: details,
+    source_name: "",
+    author: "",
+    artist: "",
+    source_compat_id: "",
+    series_key: "",
+    categories: categories ?? [],
+    outcome,
+    candidates: [],
+    chapters: chapters?.length ?? 0,
+    chapters_read: chapters?.filter((c) => c.read).length ?? 0,
+    bookmarks: chapters?.filter((c) => c.bookmark).length ?? 0,
+    placed: 0,
+    unplaced: 0,
+    pending: 0,
+  };
+  if (added_at) item.added_at = added_at;
+  if (outcome === "ready" || outcome === "in_library") {
+    item.entry_id = `ent_${1000 + (idx % 24)}`;
+    item.highest_chapter = HIGHEST_CHAPTER;
+  }
+  if (outcome === "needs_choice") {
+    item.message = "two works have this title: choose one";
+    item.candidates = [
+      {
+        entry_id: "ent_1003",
+        title: "Paper Kites Over Harbor Town",
+        authors: ["Yuna Seo"],
+        year: 2015,
+        type: "manga",
+        score: 0.82,
+      },
+      { entry_id: "ent_1014", title: "Glass Sea", year: 2012, type: "manhwa", score: 0.64, in_library: true },
+    ];
+  }
+  if (outcome === "not_found") item.message = "nothing in the catalogue has this title";
+  return item;
+}
+
+function listSummary(items: S["ImportItem"][]): S["ImportSummary"] {
+  const unused = items.filter((item) => item.categories.length > 0).length;
+  return {
+    ...summaryOf(items),
+    chapters: items.reduce((n, item) => n + item.chapters, 0),
+    in_progress: 0,
+    history: 0,
+    tracker_links: 0,
+    categories: [],
+    read_through: items.filter((item) => item.list?.read_through !== undefined).length,
+    ...(unused > 0 ? { not_used_yet: [{ field: "categories", series: unused }] } : {}),
+  };
+}
+
+function newList(
+  d: MockDb,
+  userId: string,
+  given: S["ImportListItem"][],
+  more: Partial<S["Import"]> & Pick<S["Import"], "state" | "origin">,
+  sha = newId(),
+): MockImport {
+  const items = given.map(listItem);
+  const found: MockImport = {
+    user_id: userId,
+    sha256: sha,
+    items,
+    previewed: false,
+    applied: 0,
+    import: {
+      id: newId(),
+      format: "list",
+      created_at: new Date().toISOString(),
+      progress: { done: 0, total: items.length },
+      summary: listSummary(items),
+      outcomes: [],
+      results: [],
+      ...more,
+    },
+  };
+  d.imports ??= [];
+  d.imports.unshift(found);
+  commit();
+  return found;
+}
+
+/** A made-up title of a list, with the hints an assistant might give. */
+export function listTitle(i: number): S["ImportListItem"] {
+  return {
+    ref: String(i + 1),
+    title: title(i),
+    authors: [PEOPLE[i % PEOPLE.length] as string],
+    year: 2005 + (i % 20),
+    type: i % 3 === 0 ? "manhwa" : "manga",
+    external_ids: [{ provider: "anilist", id: String(9000 + i) }],
+    read_through: i % 7 === 0 ? 45 : 1 + (i % 30),
+    ...(i % 4 === 0 ? { alt_titles: [`${title(i)} (alternative)`], last_read_at: "2025-03-04T10:00:00Z" } : {}),
+  };
+}
+
+/** A list of `count` made-up titles for `userId`: still a draft, or with its preview done. */
+export function seedList(
+  d: MockDb,
+  userId: string,
+  { count = 12, draft = false, name = "My old list", createdAt = "2026-11-01T10:00:00Z" } = {},
+): S["Import"] {
+  const given = Array.from({ length: count }, (_, i) => listTitle(i));
+  const found = newList(d, userId, given, {
+    name,
+    origin: "assistant",
+    state: draft ? "draft" : "preview",
+    created_at: createdAt,
+  });
+  if (!draft) {
+    found.previewed = true;
+    found.import.progress = { done: count, total: count };
+    found.import.finished_at = createdAt;
+    commit();
+  }
+  return view(found);
+}
+
+/** The server's checks of an uploaded list, as far as the mock needs them. */
+export async function receiveList(user: S["User"], text: string): Promise<Response> {
+  const bad = (errors: Array<{ field: string; message: string }>) =>
+    HttpResponse.json(
+      {
+        type: "about:blank",
+        title: "Invalid list",
+        status: 422,
+        code: "bad_list",
+        detail: "the file isn't a list Panelarr can take",
+        errors,
+      },
+      { status: 422, headers: { "Content-Type": "application/problem+json" } },
+    );
+  let parsed: S["ImportListFile"];
+  try {
+    parsed = JSON.parse(text) as S["ImportListFile"];
+  } catch {
+    return bad([{ field: "file", message: "not valid JSON" }]);
+  }
+  if (!Array.isArray(parsed?.items) || parsed.items.length === 0 || parsed.items.length > MAX_LIST_ITEMS) {
+    return bad([{ field: "items", message: `from 1 to ${MAX_LIST_ITEMS} items` }]);
+  }
+  const errors = parsed.items.flatMap((item, i) =>
+    (["ref", "title"] as const)
+      .filter((key) => !item?.[key])
+      .map((key) => ({ field: `items.${i}.${key}`, message: "required" })),
+  );
+  if (errors.length > 0) return bad(errors.slice(0, 20));
+  const d = db();
+  const sha = await sha256(new TextEncoder().encode(text));
+  const mineAll = importsOf(d, user.id);
+  const same = mineAll.find((i) => i.sha256 === sha && i.import.state !== "failed" && i.import.state !== "cancelled");
+  if (same) return HttpResponse.json(view(same), { status: 200 });
+  const refused = roomFor(mineAll);
+  if (refused) return refused;
+  const more = { state: "previewing", origin: "file", ...(parsed.name ? { name: parsed.name } : {}) } as const;
+  return HttpResponse.json(view(newList(d, user.id, parsed.items, more, sha)), { status: 202 });
+}
+
+/** Why another import can't start, if it can't. */
+function roomFor(mineAll: MockImport[]): Response | undefined {
+  if (mineAll.length >= MAX_IMPORTS) {
+    return problem(
+      409,
+      "too_many_imports",
+      "Too many imports",
+      `you keep ${MAX_IMPORTS} imports already: delete one first`,
+    );
+  }
+  if (mineAll.some((i) => RUNNING.includes(i.import.state))) {
+    return problem(409, "import_running", "An import is running", "Another import of yours is running.");
+  }
+  return undefined;
+}
+
+/** A draft's preview, or the rest of one that stopped, or matching some outcomes again. */
+function startMatching(found: MockImport, from: number): Response {
+  const imp = found.import;
+  imp.state = "previewing";
+  found.previewed = false;
+  delete imp.finished_at;
+  imp.progress = { done: from, total: found.items.length };
+  commit();
+  return HttpResponse.json(view(found), { status: 202 });
 }
 
 export function importOperations(requireUser: () => S["User"] | Response, given: ImportDeps): MockOperation[] {
@@ -467,6 +719,123 @@ export function importOperations(requireUser: () => S["User"] | Response, given:
       }
       return receiveBackup(user, new Uint8Array(await file.arrayBuffer()));
     }),
+    op("post", "/me/imports/lists/upload", async ({ request }) => {
+      const user = requireUser();
+      if (user instanceof Response) return user;
+      let file: FormDataEntryValue | null = null;
+      try {
+        file = (await request.formData()).get("file");
+      } catch {
+        file = null;
+      }
+      if (file === null || typeof file === "string") {
+        return problem(400, "invalid_request", "Invalid request", "file: required");
+      }
+      return receiveList(user, await file.text());
+    }),
+    op("post", "/me/imports/lists", async ({ request }) => {
+      const user = requireUser();
+      if (user instanceof Response) return user;
+      const { name } = (await request.json()) as S["StartImportListRequest"];
+      const d = db();
+      const mineAll = importsOf(d, user.id);
+      const open = mineAll.find((i) => i.import.state === "draft");
+      if (open?.import.name === name) return HttpResponse.json(view(open));
+      if (open) return problem(409, "import_draft_open", "A draft is open", `finish ${open.import.name} first`);
+      const refused = roomFor(mineAll);
+      if (refused) return refused;
+      return HttpResponse.json(view(newList(d, user.id, [], { name, origin: "api", state: "draft" })), { status: 201 });
+    }),
+    op("post", "/me/imports/{id}/items", async ({ params, request }) => {
+      const found = mine(params.id);
+      if (found instanceof Response) return found;
+      if (found.import.state !== "draft") {
+        return problem(409, "import_not_draft", "Not a draft", "items can only be added to a draft");
+      }
+      const { items } = (await request.json()) as S["AddImportItemsRequest"];
+      const results = items.map((given): S["ImportItemAdded"] => {
+        const at = found.items.findIndex((item) => item.ref === given.ref);
+        const item = listItem(given, at < 0 ? found.items.length : at);
+        if (at < 0) found.items.push(item);
+        else found.items[at] = item;
+        return { ref: given.ref, status: at < 0 ? "accepted" : "replaced" };
+      });
+      found.import.summary = listSummary(found.items);
+      found.import.progress = { done: 0, total: found.items.length };
+      commit();
+      const count = (status: S["ImportItemAdded"]["status"]) => results.filter((x) => x.status === status).length;
+      return HttpResponse.json({
+        results,
+        accepted: count("accepted"),
+        replaced: count("replaced"),
+        invalid: 0,
+        items: found.items.length,
+      } satisfies S["ImportItemsAdded"]);
+    }),
+    op("post", "/me/imports/{id}/preview", ({ params }) => {
+      const found = mine(params.id);
+      if (found instanceof Response) return found;
+      const imp = found.import;
+      const unfinished = imp.format === "list" && ["cancelled", "failed"].includes(imp.state) && !found.previewed;
+      if (imp.state !== "draft" && !unfinished) {
+        return problem(409, "import_state", "Not in that state", "only a draft can be previewed");
+      }
+      if (found.items.length === 0) return problem(409, "import_empty", "No items", "the draft has no items");
+      if (importsOf(db(), found.user_id).some((i) => i !== found && RUNNING.includes(i.import.state))) {
+        return problem(409, "import_running", "An import is running", "Another import of yours is running.");
+      }
+      return startMatching(found, imp.state === "draft" ? 0 : imp.progress.done);
+    }),
+    op("post", "/me/imports/{id}/rematch", async ({ params, request }) => {
+      const found = mine(params.id);
+      if (found instanceof Response) return found;
+      const imp = found.import;
+      if (imp.format !== "list" || imp.state === "draft") {
+        return problem(409, "import_state", "Not in that state", "only a list can be matched again");
+      }
+      const body = (await request.json()) as S["ImportRematch"];
+      const outcomes: string[] = body.outcomes ?? ["not_found"];
+      const open = found.items.filter((item) => !item.result && outcomes.includes(item.outcome));
+      if (open.length === 0) {
+        return problem(409, "import_nothing_to_match", "Nothing to match", "no item with these outcomes is left");
+      }
+      // The mock finds what it didn't before.
+      for (const item of open) {
+        item.outcome = "ready";
+        item.entry_id = `ent_${1000 + (item.idx % 24)}`;
+        item.highest_chapter = HIGHEST_CHAPTER;
+        item.candidates = [];
+        delete item.message;
+      }
+      return startMatching(found, found.items.length - open.length);
+    }),
+    op("post", "/me/imports/{id}/items/resolve", async ({ params, request }) => {
+      const found = mine(params.id);
+      if (found instanceof Response) return found;
+      const user = requireUser();
+      if (user instanceof Response) return user;
+      if (RUNNING.includes(found.import.state)) {
+        return problem(409, "import_running", "An import is running", "an import of yours is running");
+      }
+      const { choices } = (await request.json()) as S["ResolveImportItemsRequest"];
+      const results: S["ImportChoiceResult"][] = [];
+      for (const { idx, ...choice } of choices) {
+        const response = resolveItem(found, user, idx, choice);
+        if (response.ok) {
+          results.push({ idx, status: choice.skip ? "skipped" : "resolved" });
+        } else {
+          const { code, detail } = (await response.json()) as S["Problem"];
+          results.push({ idx, status: "refused", code, ...(detail ? { message: detail } : {}) });
+        }
+      }
+      const count = (status: S["ImportChoiceResult"]["status"]) => results.filter((x) => x.status === status).length;
+      return HttpResponse.json({
+        results,
+        resolved: count("resolved"),
+        skipped: count("skipped"),
+        refused: count("refused"),
+      } satisfies S["ImportItemsResolved"]);
+    }),
     op("get", "/me/imports/{id}", ({ params }) => {
       const found = mine(params.id);
       return found instanceof Response ? found : HttpResponse.json(view(found));
@@ -475,8 +844,10 @@ export function importOperations(requireUser: () => S["User"] | Response, given:
       const found = mine(params.id);
       if (found instanceof Response) return found;
       const d = db();
+      const waiting = waitingOf(found);
       d.imports = d.imports.filter((i) => i !== found);
       commit();
+      if (waiting) return HttpResponse.json({ waiting } satisfies S["ImportDeleted"]);
       return new HttpResponse(null, { status: 204 });
     }),
     op("get", "/me/imports/{id}/items", ({ params, request }) => {
@@ -490,16 +861,23 @@ export function importOperations(requireUser: () => S["User"] | Response, given:
         .filter((item) => !outcome || item.outcome === outcome)
         .filter((item) => !result || item.result === result);
       const size = Math.min(Math.max(Number(url.searchParams.get("page_size") ?? 50), 1), 200);
-      const offset = Number(url.searchParams.get("page_token") || 0);
-      const next = offset + size < list.length ? String(offset + size) : "";
+      // The token is the last series of the page before, as the server's: answering one doesn't shift the rest.
+      const after = Number(url.searchParams.get("page_token") || -1);
+      const rest = list.filter((item) => item.idx > after);
+      const next = rest.length > size ? String(rest[size - 1]?.idx) : "";
       return HttpResponse.json({
-        items: list.slice(offset, offset + size),
+        items: rest.slice(0, size),
         next_page_token: next,
       } satisfies S["ImportItemPage"]);
     }),
-    op("post", "/me/imports/{id}/apply", ({ params }) => {
+    op("post", "/me/imports/{id}/apply", async ({ params, request }) => {
       const found = mine(params.id);
       if (found instanceof Response) return found;
+      const body = await request.text();
+      const { revision } = (body ? JSON.parse(body) : {}) as S["ImportApplyRequest"];
+      if (revision !== undefined && revision !== revisionOf(found)) {
+        return problem(409, "import_changed", "The import changed", "the import changed since that revision");
+      }
       const imp = found.import;
       const resumable = (imp.state === "cancelled" || imp.state === "failed") && found.previewed;
       if (imp.state !== "preview" && !resumable) {

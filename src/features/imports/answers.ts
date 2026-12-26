@@ -1,0 +1,491 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
+import { useMemo, useSyncExternalStore } from "react";
+import { api } from "@/api/client";
+import { ApiError, errorMessage, isApiError, NETWORK_ERROR } from "@/api/errors";
+import { appliesAtOnce, type Import, type ImportItem, importQuery } from "./imports";
+
+// The answers to an import's titles that the server may not have yet. They live outside the
+// page (in the query cache, so signing out drops them): switching tabs or leaving keeps them,
+// a save in flight goes on, and a reload warns while any of them isn't saved.
+
+/** The most choices one `items/resolve` call takes. */
+const MAX_CHOICES = 100;
+
+/** A catalogue entry, or none to skip the title. */
+export interface Choice {
+  entryId?: string | undefined;
+  /** The server has the entry, but adding it after apply didn't finish: skip it and choose again. */
+  unapplied?: boolean | undefined;
+}
+
+export interface Pick {
+  title: string;
+  want: Choice;
+  /** What the server has for the title; undefined while it's unanswered. */
+  had: Choice | undefined;
+  status: "picked" | "saving" | "saved" | "failed";
+  error?: string | undefined;
+  /** When the server took it: rows read after that are newer than the answer. */
+  savedAt?: number | undefined;
+}
+
+/** What the server has for a row: an entry, skipped, or nothing yet. */
+export function choiceOf(row: ImportItem): Choice | undefined {
+  if (row.result === "skipped") return {};
+  const matched = row.outcome === "ready" || row.outcome === "in_library" || row.outcome === "source_missing";
+  return !row.result && matched && row.entry_id ? { entryId: row.entry_id } : undefined;
+}
+
+/** The picked answers as `items/resolve` takes them, a call's worth at a time. */
+export function choiceBatches(chosen: ReadonlyArray<[number, Choice]>) {
+  const batches = [];
+  for (let at = 0; at < chosen.length; at += MAX_CHOICES) {
+    batches.push(
+      chosen
+        .slice(at, at + MAX_CHOICES)
+        .map(([idx, c]) => (c.entryId ? { idx, entry_id: c.entryId } : { idx, skip: true })),
+    );
+  }
+  return batches;
+}
+
+/** Why one choice was refused, in the words the page uses elsewhere. */
+function refusal(code: string | undefined, message: string | undefined): string {
+  if (code === "import_preview_unfinished") {
+    return "Matching stopped before it was done: preview the list again, then choose.";
+  }
+  return message || "That choice was refused.";
+}
+
+/** Whether a call failed without saying if the server did it: no answer, or a failure on the way. */
+function unclear(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return true;
+  return error.status === NETWORK_ERROR || error.status >= 500 || error.code === "import_item_state";
+}
+
+/** What the server has for these titles now. */
+async function readItems(importId: string, idxs: ReadonlySet<number>): Promise<Map<number, ImportItem>> {
+  const found = new Map<number, ImportItem>();
+  let token = "";
+  do {
+    const { data } = await api.GET("/me/imports/{id}/items", {
+      params: { path: { id: importId }, query: { page_size: 200, ...(token ? { page_token: token } : {}) } },
+    });
+    if (!data) throw new Error("The server answered without data.");
+    for (const item of data.items) if (idxs.has(item.idx)) found.set(item.idx, item);
+    token = data.next_page_token;
+  } while (token && found.size < idxs.size);
+  if (found.size < idxs.size) throw new Error("The import doesn't list that title.");
+  return found;
+}
+
+/**
+ * What a title as read from the server means for a wanted choice: what the server has, and
+ * whether that is the choice. Once an import is applied, an entry only counts when it was added.
+ */
+function compare(item: ImportItem, want: Choice, atOnce: boolean): { left: Choice | undefined; taken: boolean } {
+  const imported = item.result === "applied" || item.result === "already_imported";
+  let left = choiceOf(item);
+  if (imported) left = { entryId: item.entry_id };
+  else if (left?.entryId && atOnce) left = { ...left, unapplied: true };
+  const taken = left !== undefined && left.entryId === want.entryId && !left.unapplied;
+  return { left, taken };
+}
+
+interface Changed {
+  left: Choice | undefined;
+  item?: ImportItem;
+  error?: unknown;
+  /** The server couldn't be read after a call without a clear answer: `left` may be wrong. */
+  doubt?: boolean;
+}
+
+/**
+ * Makes the server's choice for one title `want`. A title that has an entry takes another only
+ * after it was skipped; if the new one is refused, `restore` puts the old one back (only for an
+ * import that isn't applied, where choosing adds nothing yet). `left` is what the server has
+ * afterwards: after a call without a clear answer the title is read again, and with `doubt`
+ * (that reading failed last time) it is read first.
+ */
+export async function changeChoice(
+  importId: string,
+  idx: number,
+  had: Choice | undefined,
+  want: Choice,
+  { restore = false, doubt = false, atOnce = false } = {},
+): Promise<Changed> {
+  const send = async (body: { skip: true } | { entry_id: string }) => {
+    const { data } = await api.POST("/me/imports/{id}/items/{idx}/resolve", {
+      params: { path: { id: importId, idx } },
+      body,
+    });
+    if (!data) throw new Error("The server answered without data.");
+    return data;
+  };
+  const read = async () => {
+    const item = (await readItems(importId, new Set([idx]))).get(idx) as ImportItem;
+    return { item, ...compare(item, want, atOnce) };
+  };
+  let left = had;
+  try {
+    if (doubt) {
+      const now = await read();
+      if (now.taken) return { left: now.left, item: now.item };
+      left = now.left;
+    }
+  } catch (error) {
+    return { left, error, doubt: true };
+  }
+  const before = left;
+  try {
+    if (!want.entryId) {
+      if (before && !before.entryId) return { left };
+      return { item: await send({ skip: true }), left: want };
+    }
+    if (before?.entryId === want.entryId && !before.unapplied) return { left };
+    if (before?.entryId) {
+      try {
+        await send({ skip: true });
+        left = {};
+      } catch (error) {
+        // Skipped elsewhere meanwhile: choosing works as well.
+        if (!isApiError(error, "import_item_state")) throw error;
+      }
+    }
+    return { item: await send({ entry_id: want.entryId }), left: want };
+  } catch (error) {
+    let unsure = false;
+    if (unclear(error)) {
+      try {
+        const now = await read();
+        if (now.taken) return { left: now.left, item: now.item };
+        left = now.left;
+      } catch {
+        unsure = true;
+      }
+    }
+    if (!unsure && restore && before?.entryId && left && !left.entryId) {
+      try {
+        await send({ entry_id: before.entryId });
+        left = before;
+      } catch (failed) {
+        // It stays skipped, which the page shows, unless this reply got lost too.
+        if (unclear(failed)) {
+          try {
+            left = (await read()).left;
+          } catch {
+            unsure = true;
+          }
+        }
+      }
+    }
+    return { left, error, doubt: unsure };
+  }
+}
+
+/** Why a title's save failed, for the row and the bar. */
+function failure(error: unknown, doubt: boolean | undefined): string {
+  if (isApiError(error, "import_preview_unfinished")) return refusal(error.code, undefined);
+  return doubt ? `Couldn't tell whether it was saved. ${errorMessage(error)}` : errorMessage(error);
+}
+
+/** Counts and other pages are stale; the rows on screen stay, so an answered one doesn't jump away. */
+function refresh(queryClient: QueryClient) {
+  const key = (queryKey: QueryKey) => (typeof queryKey[1] === "string" ? queryKey[1] : "");
+  const rows = (queryKey: QueryKey) => key(queryKey) === "/me/imports/{id}/items";
+  void queryClient.invalidateQueries({ predicate: (q) => rows(q.queryKey), refetchType: "none" });
+  void queryClient.invalidateQueries({
+    predicate: (q) => key(q.queryKey).startsWith("/me/imports") && !rows(q.queryKey),
+  });
+}
+
+export class AnswerStore {
+  private picks: ReadonlyMap<number, Pick> = new Map();
+  private readonly listeners = new Set<() => void>();
+  private readonly running = new Set<number>();
+  /**
+   * Titles whose last save got no clear answer and couldn't be read since. Kept apart from the
+   * picks: discarding an answer doesn't tell what the server has.
+   */
+  private doubts: ReadonlySet<number> = new Set();
+
+  constructor(
+    private readonly queryClient: QueryClient,
+    private readonly importId: string,
+  ) {}
+
+  readonly subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+  readonly snapshot = () => this.picks;
+
+  /** Picked or refused: the server doesn't have these and isn't being told. */
+  unsent(): number {
+    return this.live()
+      ? [...this.picks.values()].filter((p) => p.status === "picked" || p.status === "failed").length
+      : 0;
+  }
+
+  /** Everything signing out would lose, saves still on their way included. */
+  unsaved(): number {
+    return [...this.picks.values()].filter((p) => p.status !== "saved").length;
+  }
+
+  /** Whether the server may or may not have a change to this title; without one, to how many. */
+  inDoubt(idx: number): boolean {
+    return this.doubts.has(idx);
+  }
+  doubtful(): number {
+    return this.doubts.size;
+  }
+
+  /** Reads the titles in doubt again, so the page says what the server has. */
+  async check() {
+    const idxs = new Set([...this.doubts].filter((idx) => !this.running.has(idx)));
+    if (idxs.size === 0) return;
+    const asked = [...this.picks].filter(([idx, p]) => idxs.has(idx) && p.status === "failed");
+    this.put(asked.map(([idx, p]) => [idx, { ...p, status: "saving" }]));
+    const reading = new Map(asked.map(([idx]) => [idx, this.picks.get(idx)]));
+    // A pick made meanwhile has its own save: leave that one alone.
+    const same = (idx: number) => this.picks.get(idx) === reading.get(idx);
+    try {
+      const items = await readItems(this.importId, idxs);
+      this.doubts = new Set([...this.doubts].filter((idx) => !idxs.has(idx)));
+      this.put(
+        asked.flatMap(([idx]): Array<[number, Pick]> => {
+          const now = this.picks.get(idx);
+          const item = items.get(idx);
+          if (!now || !item || !same(idx)) return [];
+          const { left, taken } = compare(item, now.want, this.atOnce());
+          return taken
+            ? [[idx, { ...now, had: left, status: "saved", error: undefined, savedAt: Date.now() }]]
+            : [[idx, { ...now, had: left, status: "failed", error: "The server didn't get it." }]];
+        }),
+      );
+      refresh(this.queryClient);
+    } catch {
+      this.put(asked.filter(([idx]) => same(idx)));
+    }
+  }
+
+  /**
+   * One title's change from the dialog, which shows the outcome itself. Only a change that may
+   * or may not have been made is kept as an answer, so the page doesn't forget about it.
+   */
+  async choose(row: ImportItem, want: Choice, restore: boolean) {
+    const before = this.picks.get(row.idx);
+    const had = before ? before.had : choiceOf(row);
+    const result = await changeChoice(this.importId, row.idx, had, want, {
+      restore,
+      doubt: this.doubts.has(row.idx),
+      atOnce: this.atOnce(),
+    });
+    this.mark(row.idx, result.doubt);
+    if (result.error && result.doubt) {
+      const error = failure(result.error, true);
+      this.put([[row.idx, { title: row.title, want, had: result.left, status: "failed", error }]]);
+    } else if (result.error && before) {
+      // The dialog says why; an earlier answer goes on from what the server has now.
+      const kept = before.status === "saved" ? (result.left ?? before.want) : before.want;
+      this.put([[row.idx, { ...before, had: result.left, want: kept }]]);
+    }
+    return result;
+  }
+
+  /**
+   * Answers a title, or takes back an answer that wasn't sent (`want` undefined). With
+   * `saveNow` it goes to the server at once.
+   */
+  answer(row: ImportItem, want: Choice | undefined, saveNow: boolean) {
+    const before = this.picks.get(row.idx);
+    if (!want) {
+      this.discard([row.idx]);
+      return;
+    }
+    // A row on screen may be older than what was saved from it.
+    const had = before ? before.had : choiceOf(row);
+    this.put([[row.idx, { title: row.title, want, had, status: saveNow ? "saving" : "picked" }]]);
+    if (saveNow) void this.save(row.idx);
+  }
+
+  retry(saveNow: boolean) {
+    for (const [idx, pick] of this.picks) {
+      if (pick.status !== "failed") continue;
+      this.put([[idx, { ...pick, error: undefined, status: saveNow ? "saving" : "picked" }]]);
+      if (saveNow) void this.save(idx);
+    }
+  }
+
+  discard(idxs: Iterable<number>) {
+    const after = new Map(this.picks);
+    for (const idx of idxs) after.delete(idx);
+    this.emit(after);
+  }
+
+  /** Rows read at `readAt` show what was saved before that, and anything changed elsewhere since. */
+  forgetSaved(readAt: number) {
+    const old = [...this.picks].filter(([, p]) => p.status === "saved" && (p.savedAt ?? 0) < readAt);
+    if (old.length > 0) this.discard(old.map(([idx]) => idx));
+  }
+
+  /** Forgets the answers that weren't sent. */
+  discardUnsent() {
+    this.discard([...this.picks].filter(([, p]) => p.status === "picked" || p.status === "failed").map(([idx]) => idx));
+  }
+
+  /** Sends all picked answers, a call's worth at a time. */
+  async sendPicked(): Promise<{ resolved: number; skipped: number; refused: number }> {
+    const picked = [...this.picks].filter(([, p]) => p.status === "picked");
+    this.put(picked.map(([idx, p]) => [idx, { ...p, status: "saving" }]));
+    // A call for many can't replace an entry: those go one by one, as do titles to read first.
+    const single = picked.filter(([idx, p]) => p.had?.entryId || this.doubts.has(idx)).map(([idx]) => idx);
+    const chosen = picked.filter(([idx]) => !single.includes(idx));
+    const total = { resolved: 0, skipped: 0, refused: 0 };
+    const count = (want: Choice) => {
+      if (want.entryId) total.resolved++;
+      else total.skipped++;
+    };
+    const unanswered = () => chosen.filter(([idx]) => this.picks.get(idx)?.status === "saving");
+    for (const idx of single) {
+      await this.save(idx);
+      const pick = this.picks.get(idx);
+      if (pick?.status === "saved") count(pick.want);
+    }
+    try {
+      for (const choices of choiceBatches(chosen.map(([idx, p]) => [idx, p.want]))) {
+        const { data } = await api.POST("/me/imports/{id}/items/resolve", {
+          params: { path: { id: this.importId } },
+          body: { choices },
+        });
+        if (!data) throw new Error("The server answered without data.");
+        total.resolved += data.resolved;
+        total.skipped += data.skipped;
+        total.refused += data.refused;
+        this.put(
+          data.results.flatMap((result): Array<[number, Pick]> => {
+            const pick = this.picks.get(result.idx);
+            if (!pick) return [];
+            return result.status === "refused"
+              ? [[result.idx, { ...pick, status: "failed", error: refusal(result.code, result.message) }]]
+              : [[result.idx, { ...pick, status: "saved", had: pick.want, savedAt: Date.now() }]];
+          }),
+        );
+      }
+    } catch (error) {
+      // What a call answered stays done. The server may have taken more than it got to say.
+      const open = unanswered();
+      let items: Map<number, ImportItem> | undefined;
+      if (unclear(error)) {
+        try {
+          items = await readItems(this.importId, new Set(open.map(([idx]) => idx)));
+        } catch {
+          for (const [idx] of open) this.mark(idx, true);
+        }
+      }
+      this.put(
+        open.flatMap(([idx]): Array<[number, Pick]> => {
+          const pick = this.picks.get(idx);
+          if (!pick) return [];
+          const item = items?.get(idx);
+          const now = item ? compare(item, pick.want, this.atOnce()) : undefined;
+          if (now?.taken) {
+            count(pick.want);
+            return [[idx, { ...pick, status: "saved", had: now.left, savedAt: Date.now() }]];
+          }
+          const had = now ? now.left : pick.had;
+          return [[idx, { ...pick, had, status: "failed", error: failure(error, this.doubts.has(idx)) }]];
+        }),
+      );
+    } finally {
+      refresh(this.queryClient);
+    }
+    return total;
+  }
+
+  /** One title's saves go one after another, the latest answer last. */
+  private async save(idx: number) {
+    if (this.running.has(idx)) return;
+    this.running.add(idx);
+    let sent = false;
+    for (;;) {
+      const pick = this.picks.get(idx);
+      if (pick?.status !== "saving") break;
+      sent = true;
+      const { left, error, doubt } = await changeChoice(this.importId, idx, pick.had, pick.want, {
+        doubt: this.doubts.has(idx),
+        atOnce: this.atOnce(),
+      });
+      this.mark(idx, doubt);
+      const now = this.picks.get(idx);
+      if (!now) break;
+      if (now.want !== pick.want) {
+        this.put([[idx, { ...now, had: left }]]);
+        continue;
+      }
+      const why = error ? failure(error, doubt) : undefined;
+      this.put([[idx, { ...now, had: left, status: error ? "failed" : "saved", error: why, savedAt: Date.now() }]]);
+    }
+    this.running.delete(idx);
+    if (sent) refresh(this.queryClient);
+  }
+
+  private mark(idx: number, doubt: boolean | undefined) {
+    const doubts = new Set(this.doubts);
+    if (doubt) doubts.add(idx);
+    else doubts.delete(idx);
+    this.doubts = doubts;
+  }
+
+  private atOnce(): boolean {
+    const item = this.queryClient.getQueryData<Import>(importQuery(this.importId).queryKey);
+    return item !== undefined && appliesAtOnce(item);
+  }
+
+  /** Signing out clears the cache, and with it these answers. */
+  private live(): boolean {
+    return this.queryClient.getQueryData(answersKey(this.importId)) === this;
+  }
+
+  private readonly warn = (event: BeforeUnloadEvent) => {
+    if (this.live()) event.preventDefault();
+  };
+
+  private put(entries: Array<[number, Pick]>) {
+    this.emit(new Map([...this.picks, ...entries]));
+  }
+
+  private emit(picks: ReadonlyMap<number, Pick>) {
+    this.picks = picks;
+    if ([...picks.values()].some((p) => p.status !== "saved")) window.addEventListener("beforeunload", this.warn);
+    else window.removeEventListener("beforeunload", this.warn);
+    for (const listener of this.listeners) listener();
+  }
+}
+
+/** Not under "/me/imports": refetching imports must leave the answers alone. */
+export const answersKey = (importId: string) => ["import-answers", importId] as const;
+
+/** An import's answers, kept for as long as the app runs and the user stays signed in. */
+export function useAnswers(importId: string) {
+  const queryClient = useQueryClient();
+  const store = useMemo(() => {
+    const kept = queryClient.getQueryData<AnswerStore>(answersKey(importId));
+    if (kept) return kept;
+    queryClient.setQueryDefaults(["import-answers"], { gcTime: Number.POSITIVE_INFINITY, structuralSharing: false });
+    const fresh = new AnswerStore(queryClient, importId);
+    queryClient.setQueryData(answersKey(importId), fresh);
+    return fresh;
+  }, [queryClient, importId]);
+  const picks = useSyncExternalStore(store.subscribe, store.snapshot);
+  return { store, picks };
+}
+
+/** Deleting an import takes its answers along. */
+export function forgetAnswers(queryClient: QueryClient, importId: string) {
+  queryClient.getQueryData<AnswerStore>(answersKey(importId))?.discardUnsent();
+  queryClient.removeQueries({ queryKey: answersKey(importId) });
+}

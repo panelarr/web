@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { lazy, Suspense } from "react";
 import { ssoErrorParam } from "@/auth/sso";
 import { ScrollStrip } from "@/components/scroll-strip";
-import { PageHeader } from "@/components/states";
+import { Loading, PageHeader } from "@/components/states";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ApiKeysCard } from "@/features/account/api-keys-card";
 import { AppearanceCard } from "@/features/account/appearance-card";
 import { LinkedLoginsCard, useSsoEnabled } from "@/features/account/linked-logins";
 import { ProfileCard } from "@/features/account/profile-card";
 import { PasswordCard, SessionsCard } from "@/features/account/security-cards";
-import { ImportsCard } from "@/features/imports/imports-card";
+
+// Loaded when its tab is opened: most visits to Settings don't need it.
+const ImportsCard = lazy(() => import("@/features/imports/imports-card").then((m) => ({ default: m.ImportsCard })));
 
 const TABS = [
   { id: "profile", label: "Profile" },
@@ -75,7 +78,9 @@ function SettingsPage() {
           <AppearanceCard />
         </TabsContent>
         <TabsContent value="import" className="mt-4">
-          <ImportsCard />
+          <Suspense fallback={<Loading />}>
+            <ImportsCard />
+          </Suspense>
         </TabsContent>
       </Tabs>
     </>

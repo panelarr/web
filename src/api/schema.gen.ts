@@ -2879,7 +2879,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Check the work's sources for new chapters now */
+        /**
+         * Check the work's sources for new chapters now
+         * @description Also brings forward matching and first chapter checks the work still waits for, e.g. after an import.
+         */
         post: operations["refreshWork"];
         delete?: never;
         options?: never;
@@ -3292,7 +3295,7 @@ export interface paths {
         };
         /**
          * Your imports
-         * @description Your imports from other apps' backups, newest first, in pages. Each user keeps at most 20 imports.
+         * @description Your imports (from backups and from lists, an open draft included), newest first, in pages. Each user keeps at most 20 imports.
          */
         get: operations["listMyImports"];
         put?: never;
@@ -3326,6 +3329,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/imports/lists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a list of titles to import
+         * @description Opens a draft (state `draft`) that you fill in small calls with
+         *     `POST /me/imports/{id}/items`, then preview with
+         *     `POST /me/imports/{id}/preview` and apply like any import. Nothing
+         *     changes in your library until you apply it.
+         *
+         *     You have one open draft at a time. Starting it again with the same
+         *     name (after trimming spaces) answers `200` with that draft and the
+         *     items it holds, so a call that may have been lost can be repeated;
+         *     another name answers `409`, code `import_draft_open`, naming the
+         *     open one. A draft is no longer open once its preview started or it
+         *     was deleted.
+         *     Each user keeps at most 20 imports, drafts included: with 20,
+         *     `409`, code `too_many_imports`.
+         */
+        post: operations["startMyImportList"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/imports/lists/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload a list of titles as a JSON file
+         * @description The whole list at once, instead of a draft: a JSON file (an
+         *     `ImportListFile`) as the multipart field `file`, at most 64 MiB
+         *     (larger bodies answer `413`, code `too_large`). The items are the
+         *     ones `POST /me/imports/{id}/items` takes, with the same limits, and
+         *     are read as strictly: unknown names (letter case counts) and `null`
+         *     are refused. A byte order mark at the start is fine.
+         *
+         *     The file is taken whole or not at all: when anything in it isn't
+         *     right, `422`, code `bad_list`, with up to 20 `errors` that name
+         *     the field (e.g. `items.12.chapters.3.number`), and nothing is
+         *     created.
+         *
+         *     Otherwise it goes on like a backup: `202` with the new import in
+         *     state `previewing`, or `200` with the earlier import of the same
+         *     file unless that one failed or was cancelled; `409`, code
+         *     `import_running` or `too_many_imports`; `429`, code `busy`, with
+         *     `Retry-After` while the server reads another file. An open draft
+         *     isn't touched.
+         */
+        post: operations["uploadMyImportList"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/imports/{id}": {
         parameters: {
             query?: never;
@@ -3344,7 +3416,11 @@ export interface paths {
         post?: never;
         /**
          * Delete one of your imports
-         * @description Deletes the import and its series, stopping it if it runs. What it already imported stays in your library.
+         * @description Deletes the import and its series, stopping it if it runs. What it
+         *     already imported stays in your library. Reading that still waits
+         *     for chapters (the import's `waiting`) is given up: then the answer
+         *     is `200` and says how much, else `204`. Chapters a source adds
+         *     later aren't marked read by a deleted list either.
          */
         delete: operations["deleteMyImport"];
         options?: never;
@@ -3367,7 +3443,62 @@ export interface paths {
          */
         get: operations["listMyImportItems"];
         put?: never;
-        post?: never;
+        /**
+         * Add items to your draft
+         * @description Adds up to 100 items to a list import in state `draft`. An item
+         *     whose `ref` the draft already has replaces that item, in its place,
+         *     so sending a batch again adds nothing twice.
+         *
+         *     Each item gets a result, in the order sent: `accepted`, `replaced`
+         *     or `invalid` with the field and the reason. An invalid item changes
+         *     nothing (an earlier item with its `ref` stays) and doesn't stop the
+         *     others. That covers every limit in `ImportListItem`, a `ref` used
+         *     twice in one call, and what one import holds: at most 5,000 items,
+         *     1,000,000 chapters and 1,000 different categories.
+         *
+         *     A body that doesn't fit the schema (more than 100 items, a wrong
+         *     type, a missing or unknown field) answers `400` naming the field,
+         *     and adds nothing. A body over 1 MiB answers `413`, code
+         *     `too_large`: send fewer items at a time when they list many
+         *     chapters.
+         *
+         *     Once the preview started, `409`, code `import_not_draft`.
+         */
+        post: operations["addMyImportItems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/imports/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview your draft
+         * @description Closes a draft and starts matching its items (task
+         *     `import.preview`): `202` with the import in state `previewing`.
+         *     Progress is reported by `import.progress` and `import.finished` on
+         *     your event stream, and by `GET /me/imports/{id}`. Items can't be
+         *     added any more.
+         *
+         *     A list whose preview was cancelled or failed before every item was
+         *     matched can be previewed again: it goes on with the rest. A draft
+         *     without items answers `409`, code `import_empty`; any other import
+         *     (a backup's too: its preview starts by itself), `409`, code
+         *     `import_state`; while another import of yours runs, or the
+         *     previous preview's task is still stopping, `409`, code
+         *     `import_running`.
+         */
+        post: operations["previewMyImport"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3409,7 +3540,17 @@ export interface paths {
          *     already in Panelarr. Applying a backup again adds
          *     nothing twice (result `already_imported`). Chapters Panelarr doesn't
          *     know yet (a newly attached series is checked first) are placed
-         *     when they appear, for up to 24 hours (`pending`).
+         *     when they appear (`pending`): a backup's for up to 24 hours after
+         *     the work's matching and first check are done, a list's without a
+         *     limit, as long as the import isn't deleted.
+         *
+         *     `read_through` of a list's item marks every numbered chapter up to
+         *     it read, also those a source adds later. Each chapter is marked
+         *     once: one you mark unread afterwards stays unread, and an import
+         *     of another list doesn't mark it again. Reading without a date is
+         *     marked read but never dated: it isn't in your history and doesn't
+         *     count for `last_read_at`. No date of a list moves where you
+         *     continue a work back.
          *
          *     Progress is reported like the preview's (`import.progress`, then
          *     `import.finished`). Any other import (still previewing, applying
@@ -3417,6 +3558,12 @@ export interface paths {
          *     code `import_state`; while another import of yours runs, or the
          *     task of this one's cancelled apply is still stopping, `409`, code
          *     `import_running` (try again in a moment).
+         *
+         *     Send the `revision` of the import as you showed it to apply only
+         *     that: when a choice, a skip or a new matching changed it since, the
+         *     answer is `409`, code `import_changed`, and nothing is applied. Read
+         *     the import and its series again. Without a body, or without
+         *     `revision`, the import is applied as it is now.
          */
         post: operations["applyMyImport"];
         delete?: never;
@@ -3450,6 +3597,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/imports/{id}/rematch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Match items of your list again
+         * @description Matches the `not_found` items of a list once more, or those with the
+         *     `outcomes` you give: after duplicates in the catalogue were merged,
+         *     for example, or when an item's IDs couldn't be checked before. Items
+         *     you chose or skipped, and those applied, stay as they are.
+         *
+         *     Answers `202` with the import in state `previewing`, then it is in
+         *     `preview` again, also when it was `done`: apply it again to import
+         *     what was found, and only that. A list that is a draft, and a
+         *     backup, answer `409`, code `import_state`; when no item is left with
+         *     these outcomes, `409`, code `import_nothing_to_match`; while an
+         *     import of yours runs, `409`, code `import_running`.
+         */
+        post: operations["rematchMyImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/imports/{id}/items/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Choose the works of many series at once, or skip them
+         * @description Makes up to 100 choices, each as
+         *     `POST /me/imports/{id}/items/{idx}/resolve` does, and answers for
+         *     each in the order sent: `resolved`, `skipped`, or `refused` with the
+         *     `code` and `message` that call answers. One refused choice doesn't stop
+         *     the others. A choice that was made already (a call sent again) counts
+         *     as made; a second one for the same series in one call is refused,
+         *     code `duplicate_choice`.
+         *
+         *     After the import was applied, each choice is applied right away, so
+         *     a call may take several seconds.
+         *
+         *     While an import of yours runs, `409`, code `import_running`, for the
+         *     whole call.
+         */
+        post: operations["resolveMyImportItems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/imports/{id}/items/{idx}/resolve": {
         parameters: {
             query?: never;
@@ -3477,7 +3690,11 @@ export interface paths {
          *     `{"skip": true}` leaves out a series that hasn't been applied.
          *
          *     While the import runs, `409`, code `import_running`. A series in
-         *     another state answers `409`, code `import_item_state`.
+         *     another state answers `409`, code `import_item_state`; one that isn't
+         *     matched yet, `409`, code `import_preview_unfinished`. A list whose
+         *     preview was cancelled or failed before every item was matched takes
+         *     no entry for any item (same code), only `skip` for those matched:
+         *     preview it again first.
          */
         post: operations["resolveMyImportItem"];
         delete?: never;
@@ -3750,7 +3967,10 @@ export interface components {
             page: number;
             pages?: number;
             completed: boolean;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When you last read it. `1970-01-01T00:00:00Z` means nobody knows (marked read by a list without dates); show no date then.
+             */
             updated_at: string;
         };
         ChapterPages: {
@@ -3966,7 +4186,10 @@ export interface components {
             chapters: components["schemas"]["SeriesChapter"][];
         };
         RefreshQueued: {
+            /** @description Chapter checks queued, one per attached series. */
             queued: number;
+            /** @description Only for one work: it is still being matched with sources, and what that attaches is checked next. */
+            matching?: boolean;
         };
         WorkSummary: {
             /** Format: uuid */
@@ -4017,7 +4240,7 @@ export interface components {
             continue_chapter_id?: string;
             /**
              * Format: date-time
-             * @description When you last read in it.
+             * @description When you last read in it. Absent when you haven't, and when only an import without dates marked it (`started` is true then).
              */
             last_read_at?: string;
             /**
@@ -4128,15 +4351,151 @@ export interface components {
              */
             file: string;
         };
+        StartImportListRequest: {
+            /** @description What you call this import, e.g. "My old list". */
+            name: string;
+        };
+        ImportListUpload: {
+            /**
+             * Format: binary
+             * @description The list, as a JSON file (an `ImportListFile`).
+             */
+            file: string;
+        };
+        /** @description A whole list of titles, the content of the uploaded file. */
+        ImportListFile: {
+            /** @description What you call this import. */
+            name?: string;
+            /** @description Each `ref` once. */
+            items: components["schemas"]["ImportListItem"][];
+        };
+        AddImportItemsRequest: {
+            items: components["schemas"]["ImportListItem"][];
+        };
         /**
-         * @description `previewing` (matching the series), `preview` (ready to review),
+         * @description One title of a list. The limits below are checked per item: an item
+         *     over one is `invalid` and doesn't stop the others. Lengths count
+         *     characters; text can't be blank.
+         *
+         *     An item is matched by its `entry_id`; else by `external_ids`, when the
+         *     title fits the entry they lead to; else by title and author; else by
+         *     title, year and type, when only one entry has the title. When
+         *     anything speaks against the entry found, the item is `needs_choice`
+         *     and its `message` says why.
+         *
+         *     **Kept, but not used yet:** `categories` are stored with the import
+         *     and don't change your library so far. The import's
+         *     `summary.not_used_yet` counts the items that have them.
+         *     There is no place for a reading status, a score or notes: unknown
+         *     fields are refused, not dropped.
+         */
+        ImportListItem: {
+            /** @description Your own ID for the item, unique in the import, at most 200 characters. Sending it again replaces the item. */
+            ref: string;
+            /** @description At most 500 characters. */
+            title: string;
+            /** @description Other titles, for matching; at most 50 of 500 characters. The title and the first two are searched for (up to 500 bytes of each), all are compared. */
+            alt_titles?: string[];
+            /** @description Authors and artists, for matching; at most 20 of 200 characters. Without them, a title counts as clear only with an ID, or with the year and type. */
+            authors?: string[];
+            /** @description The year it started, 1800 to 2200, for matching. */
+            year?: number;
+            /** @description As the catalogue names it, e.g. manga, manhwa, manhua, webtoon, comic, light_novel; lower case letters and `_`, at most 40. Used for matching; a novel is never taken for a comic, nor the reverse. Without it, a novel is never matched by itself, except by `entry_id`. */
+            type?: string;
+            /** @description Its IDs at other sites, at most 20, for matching. An ID counts only when the title fits the entry it leads to and nothing else about the item contradicts it. Give only IDs you looked up, not guesses. */
+            external_ids?: components["schemas"]["ImportExternalId"][];
+            /** @description The catalogue entry, when you know it already (from searching the catalogue), at most 200 characters. The preview then takes it without matching the title; an entry you may not see is reported, not replaced by a guess. */
+            entry_id?: string;
+            /**
+             * Format: date-time
+             * @description When it was added to the old library, after 1970. The date of a new library entry; a date in the future counts as the time of the apply.
+             */
+            added_at?: string;
+            /**
+             * Format: date-time
+             * @description When it was last read, after 1970. History shows it on the last chapter marked read or started when the item first marks anything, unless that chapter has a `read_at` or another one is as late. Chapters marked later get no date from it. A date in the future counts as the time of the apply.
+             */
+            last_read_at?: string;
+            /**
+             * Format: double
+             * @description Every numbered chapter up to and including this one is read, 0 to 100000; e.g. 45 covers 12.5 and 45, not 45.5. Chapters without a number (specials, notices) aren't. Chapters that appear later are marked then.
+             */
+            read_through?: number;
+            /** @description Reading per chapter, at most 5,000. Placed on the work's chapters by number. */
+            chapters?: components["schemas"]["ImportListChapter"][];
+            /** @description Categories in the old library, at most 50 of 100 characters. Not used yet. */
+            categories?: string[];
+        };
+        ImportExternalId: {
+            /** @description The site's key in the catalogue, e.g. `anilist`, `mal`, `mangaupdates`, `kitsu`; lower case letters, digits, `.`, `_` and `-`, at most 50. */
+            provider: string;
+            /** @description The ID there, as text, at most 200 characters. */
+            id: string;
+        };
+        /**
+         * @description A chapter's reading. One that is neither read nor bookmarked and has no
+         *     page has nothing to import and isn't kept; with `read_at` it makes the
+         *     item `invalid`, as the date would be lost. Of the chapters kept, each
+         *     number once; the same data twice counts once.
+         */
+        ImportListChapter: {
+            /**
+             * Format: double
+             * @description The chapter number, 0 to 100000, with at most 7 digits (e.g. 10.5).
+             */
+            number: number;
+            read?: boolean;
+            /** @description The page you were on, from 0 to 10000. */
+            page?: number;
+            /**
+             * Format: date-time
+             * @description When you last read it, after 1970; History shows it. Without it, the chapter is marked without a date, so it isn't in your history, and never moves reading you already have in Panelarr.
+             */
+            read_at?: string;
+            bookmark?: boolean;
+        };
+        ImportItemsAdded: {
+            /** @description One per item, in the order sent. */
+            results: components["schemas"]["ImportItemAdded"][];
+            accepted: number;
+            replaced: number;
+            invalid: number;
+            /** @description Items the draft holds now. */
+            items: number;
+        };
+        ImportItemAdded: {
+            ref: string;
+            /** @enum {string} */
+            status: "accepted" | "replaced" | "invalid";
+            /** @description For `invalid`, the field that isn't right, e.g. `chapters.3.number`. */
+            field?: string;
+            /** @description Why it is `invalid`. */
+            reason?: string;
+        };
+        /** @description What a list gave for the item, besides what every import has. */
+        ImportListDetails: {
+            alt_titles?: string[];
+            authors?: string[];
+            year?: number;
+            type?: string;
+            external_ids?: components["schemas"]["ImportExternalId"][];
+            /** @description The catalogue entry the list chose. */
+            entry_id?: string;
+            /** Format: date-time */
+            last_read_at?: string;
+            /** Format: double */
+            read_through?: number;
+        };
+        /**
+         * @description `draft` (a list still being filled; nothing runs), `previewing` (matching the series), `preview` (ready to review),
          *     `applying`, `done`, `failed` (see `message`) or `cancelled`.
          * @enum {string}
          */
-        ImportState: "previewing" | "preview" | "applying" | "done" | "failed" | "cancelled";
+        ImportState: "draft" | "previewing" | "preview" | "applying" | "done" | "failed" | "cancelled";
         /**
          * @description What the preview found for a series: `pending` (not matched yet),
-         *     `ready` (the work is clear and its source is in Panelarr),
+         *     `ready` (the work is clear and its source is in Panelarr; an item
+         *     of a list names no source, so a clear work is enough),
          *     `in_library`, `needs_choice` (several catalogue entries could be
          *     it), `not_found`, `source_missing` (the work is clear, but the
          *     backup's source isn't in Panelarr: it imports without it) or
@@ -4159,11 +4518,20 @@ export interface components {
             /** Format: uuid */
             id: string;
             /**
-             * @description A Suwayomi or Mihon backup.
+             * @description A Suwayomi or Mihon backup, or a list of titles.
              * @enum {string}
              */
-            format: "mihon_backup";
+            format: "mihon_backup" | "list";
+            /** @description What you called a list. */
+            name?: string;
+            /**
+             * @description How it was made: `file` (an uploaded backup or list), `api` (a list built with calls to this API) or `assistant` (a list built by an assistant through `/mcp`). Absent for imports made before the server recorded it.
+             * @enum {string}
+             */
+            origin?: "file" | "api" | "assistant";
             state: components["schemas"]["ImportState"];
+            /** @description Changes whenever a series' outcome, chosen entry or result changes. Send it back to apply only what you saw. */
+            revision?: string;
             /** @description Why it failed, when it did. Admins see the error, cleaned; others a general sentence. The server's own reasons are shown to everyone. */
             message?: string;
             /** Format: date-time */
@@ -4176,6 +4544,31 @@ export interface components {
             outcomes: components["schemas"]["ImportOutcomeCount"][];
             /** @description Series per result of apply (empty before apply). */
             results: components["schemas"]["ImportResultCount"][];
+            waiting?: components["schemas"]["ImportWaiting"];
+        };
+        ImportApplyRequest: {
+            /**
+             * @description The `revision` of the import you looked at. Leave it out to apply
+             *     without a comparison; an empty one is refused.
+             */
+            revision?: string;
+        };
+        /**
+         * @description Applied reading that still waits for chapters Panelarr doesn't know
+         *     yet; absent when none does. Deleting the import gives it up.
+         */
+        ImportWaiting: {
+            /** @description Series with waiting reading. */
+            series: number;
+            /** @description Listed chapters that wait, over all of them. */
+            chapters: number;
+            /** @description Series read up to a chapter above the highest one Panelarr knows. */
+            read_through: number;
+            /** @description Of the series, those whose work is no longer in Panelarr. Their reading can't be placed any more; import the titles again. */
+            works_gone: number;
+        };
+        ImportDeleted: {
+            waiting: components["schemas"]["ImportWaiting"];
         };
         ImportProgress: {
             /** @description Series matched; while applying, series applied. */
@@ -4187,12 +4580,14 @@ export interface components {
             series: number;
             chapters_read: number;
             bookmarks: number;
+            /** @description How many of these series you skipped; apply leaves them out. Counted in `series` too. */
+            skipped?: number;
         };
         ImportResultCount: {
             result: components["schemas"]["ImportResult"];
             series: number;
         };
-        /** @description What the backup holds. Only series in its library count; categories and tracker links aren't imported. */
+        /** @description What the backup or list holds. Of a backup, only series in its library count; categories and tracker links aren't imported. A list has no `out_of_library`, `tracker_links` or `package_hints`, and counts only the chapters it keeps. */
         ImportSummary: {
             /** @description Series in the backup's library. */
             series: number;
@@ -4208,9 +4603,20 @@ export interface components {
             tracker_links: number;
             /** @description Last-read times in the future (a wrong clock in the other app) that apply capped at the time it ran. */
             clamped_times?: number;
+            /** @description Chapters whose exact date from a list was left out, as it would have moved "Continue" back. They are marked without a date. */
+            dropped_dates?: number;
+            /** @description Items of a list with `read_through`. `chapters_read` counts only listed chapters. */
+            read_through?: number;
             categories: components["schemas"]["ImportCategory"][];
             /** @description Packages a plugin offers that would provide sources the import is missing (after the preview). */
             package_hints: components["schemas"]["ImportPackageHint"][];
+            /** @description Fields of a list that are kept with the import but not used yet, with how many items have them. Absent when there are none. */
+            not_used_yet?: components["schemas"]["ImportUnusedField"][];
+        };
+        ImportUnusedField: {
+            /** @description A field of `ImportListItem`, e.g. `categories`. */
+            field: string;
+            series: number;
         };
         ImportCategory: {
             name: string;
@@ -4228,14 +4634,17 @@ export interface components {
             next_page_token: string;
         };
         ImportItem: {
-            /** @description The series' position in the backup. */
+            /** @description The series' position in the backup or list. */
             idx: number;
+            /** @description Your own ID for an item of a list. */
+            ref?: string;
+            list?: components["schemas"]["ImportListDetails"];
             title: string;
             author: string;
             artist: string;
-            /** @description The source's name in the backup (no language). */
+            /** @description The source's name in the backup (no language). Empty for a list. */
             source_name: string;
-            /** @description The source as the backup names it, e.g. `mihon:<id>`. */
+            /** @description The source as the backup names it, e.g. `mihon:<id>`. Empty for a list. */
             source_compat_id: string;
             series_key: string;
             /** Format: date-time */
@@ -4243,8 +4652,15 @@ export interface components {
             categories: string[];
             outcome: components["schemas"]["ImportOutcome"];
             result?: components["schemas"]["ImportResult"];
-            /** @description Why, for `not_allowed`; after apply, what it kept (e.g. another series attached on the source). */
+            /** @description Why, for `not_allowed`; what was unclear, for `needs_choice` and `not_found`; after apply, what it kept (e.g. another series attached on the source). Also a warning when `read_through` is above the highest chapter Panelarr knows, or when the work was deleted while reading waited. */
             message?: string;
+            /** @description Whether apply added the work to your library (after apply). Always false for imports applied before the server recorded it. */
+            added?: boolean;
+            /**
+             * Format: double
+             * @description The highest chapter number Panelarr knows of the work, when it knows any.
+             */
+            highest_chapter?: number;
             /**
              * Format: uuid
              * @description The work, when it exists.
@@ -4254,7 +4670,7 @@ export interface components {
             entry_id?: string;
             /** @description The Panelarr source the series would be attached on. */
             source_id?: string;
-            /** @description Catalogue entries it could be (for `needs_choice`), best first. */
+            /** @description Catalogue entries it could be (for `needs_choice`), best first; entries an item's IDs lead to before those found by title. */
             candidates: components["schemas"]["ImportCandidate"][];
             /** @description Chapters with something to import (read, a page or a bookmark). */
             chapters: number;
@@ -4265,11 +4681,11 @@ export interface components {
              * @description When apply (or resolving it) went through the series.
              */
             applied_at?: string;
-            /** @description Chapters whose reading was placed on a Panelarr chapter, by the source's chapter key, else by number. */
+            /** @description Chapters whose reading was placed on a Panelarr chapter, by the source's chapter key, else by number; with `read_through`, also those marked by it. */
             placed: number;
-            /** @description Chapters that couldn't be placed (no number, or no such chapter in Panelarr after 24 hours). */
+            /** @description Chapters that couldn't be placed (no number, or, for a backup, no such chapter in Panelarr after 24 hours). */
             unplaced: number;
-            /** @description Chapters waiting for the work's chapters to be known; placed when they appear, for up to 24 hours. */
+            /** @description Listed chapters waiting for the work's chapters to be known; placed when they appear, a backup's for up to 24 hours after its matching and first check. */
             pending: number;
         };
         /** @description Either a catalogue entry or skip. */
@@ -4283,8 +4699,49 @@ export interface components {
             year?: number;
             /** Format: float */
             score: number;
+            /** @description As in the catalogue, e.g. `manga`. Absent when unknown, and for imports matched before the server recorded it. */
+            type?: string;
+            /** @description Whether the work is in your library now. */
+            in_library?: boolean;
             matched_title?: string;
             authors_match?: boolean;
+            /** @description Names of the entry's authors and artists, at most 5. Absent when the entry has none or wasn't read, and for imports matched before the server recorded them. */
+            authors?: string[];
+        };
+        ImportRematch: {
+            /** @description Which items to match again; `not_found` when left out. */
+            outcomes?: ("not_found" | "needs_choice")[];
+        };
+        ResolveImportItemsRequest: {
+            choices: components["schemas"]["ImportChoice"][];
+        };
+        /** @description Either a catalogue entry or skip, for one series. */
+        ImportChoice: {
+            /**
+             * Format: int32
+             * @description The series' position in the backup or list.
+             */
+            idx: number;
+            entry_id?: string;
+            skip?: boolean;
+        };
+        ImportItemsResolved: {
+            /** @description One per choice, in the order sent. */
+            results: components["schemas"]["ImportChoiceResult"][];
+            resolved: number;
+            skipped: number;
+            refused: number;
+        };
+        ImportChoiceResult: {
+            idx: number;
+            /** @enum {string} */
+            status: "resolved" | "skipped" | "refused";
+            /** @description Why it was `refused`, e.g. `import_item_state`, `not_allowed`, or `invalid_request` for an entry you may not see. */
+            code?: string;
+            /** @description The same, for people. */
+            message?: string;
+            outcome?: components["schemas"]["ImportOutcome"];
+            result?: components["schemas"]["ImportResult"];
         };
         ImportItemPage: {
             items: components["schemas"]["ImportItem"][];
@@ -10150,7 +10607,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Checks queued, one per attached series. */
+            /** @description Checks queued, one per attached series, and whether matching is still under way. */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -10826,6 +11283,74 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    startMyImportList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartImportListRequest"];
+            };
+        };
+        responses: {
+            /** @description Your open draft of that name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            /** @description The new draft. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    uploadMyImportList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["ImportListUpload"];
+            };
+        };
+        responses: {
+            /** @description You imported this file before; that import. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            /** @description The new import, previewing. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     getMyImport: {
         parameters: {
             query?: never;
@@ -10860,7 +11385,16 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Deleted. */
+            /** @description Deleted, with reading that was still waiting. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportDeleted"];
+                };
+            };
+            /** @description Deleted; nothing was waiting. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -10901,7 +11435,34 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
-    applyMyImport: {
+    addMyImportItems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddImportItemsRequest"];
+            };
+        };
+        responses: {
+            /** @description What happened to each item. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportItemsAdded"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    previewMyImport: {
         parameters: {
             query?: never;
             header?: never;
@@ -10911,6 +11472,33 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description The import, previewing. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    applyMyImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ImportApplyRequest"];
+            };
+        };
         responses: {
             /** @description The import, applying. */
             202: {
@@ -10942,6 +11530,60 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Import"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    rematchMyImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ImportRematch"];
+            };
+        };
+        responses: {
+            /** @description The import, previewing. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    resolveMyImportItems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveImportItemsRequest"];
+            };
+        };
+        responses: {
+            /** @description What became of each choice. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportItemsResolved"];
                 };
             };
             default: components["responses"]["Problem"];
