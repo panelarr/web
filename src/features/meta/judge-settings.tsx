@@ -182,7 +182,7 @@ function JudgeDialog({
               </NativeSelect>
             )}
           </Field>
-          <Field label="URL" hint={provider?.urlHint}>
+          <Field label="URL" hint={provider?.urlHint} className="[overflow-wrap:anywhere]">
             {(aria) => (
               <Input
                 {...aria}
