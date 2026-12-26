@@ -9,7 +9,8 @@ import { addToLibrary } from "@/mocks/handlers";
 import { mockUrl, problem } from "@/mocks/op";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
-import { countFilters, validateCatalogSearch } from "./filters";
+import { countFilters } from "./filters";
+import { validateCatalogSearch } from "./search-params";
 
 describe("validateCatalogSearch", () => {
   it("keeps what the server accepts and drops the rest", () => {

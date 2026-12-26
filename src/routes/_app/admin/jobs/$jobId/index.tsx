@@ -3,7 +3,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { SERVER_JOBS } from "@/features/jobs/hosts";
 import type { RunStatus } from "@/features/jobs/jobs";
-import { JobView, RUN_STATUSES } from "@/features/jobs/jobs-views";
+import { RUN_STATUSES } from "@/features/jobs/jobs-search";
+import { JobView } from "@/features/jobs/jobs-views";
 import { JobsContext } from "@/features/jobs/use-jobs";
 
 export const Route = createFileRoute("/_app/admin/jobs/$jobId/")({

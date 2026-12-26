@@ -27,6 +27,7 @@ import { Cover } from "@/features/catalog/cover";
 import { label, TYPE_LABELS } from "@/features/catalog/labels";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import type { DuplicatesSearch } from "./duplicates-search";
 import { JudgeCard } from "./judge-settings";
 
 // Loaded with the tab: the first visit's download has a budget.
@@ -44,27 +45,6 @@ const CHOICES: Record<string, string> = {
   different: "Different",
 };
 const MIN_SCORES = [0, 50, 70, 90];
-
-/** The list's filters and an open pair, in the page's search (?tab=duplicates&…). */
-export interface DuplicatesSearch {
-  /** Open (to review) unless set. */
-  show?: Exclude<PairStatus, "open">;
-  /** In percent, 0–100. */
-  min?: number;
-  judged?: true;
-  pair?: number;
-}
-
-export function duplicatesSearch(search: Record<string, unknown>): DuplicatesSearch {
-  const out: DuplicatesSearch = {};
-  if (search.show === "confirmed" || search.show === "dismissed") out.show = search.show;
-  const min = Number(search.min);
-  if (Number.isInteger(min) && min > 0 && min <= 100) out.min = min;
-  if (search.judged === true || search.judged === "true") out.judged = true;
-  const pair = Number(search.pair);
-  if (Number.isInteger(pair) && pair > 0) out.pair = pair;
-  return out;
-}
 
 const to = "/admin/metadata" as const;
 const listLink = (search: DuplicatesSearch): LinkOptions => {

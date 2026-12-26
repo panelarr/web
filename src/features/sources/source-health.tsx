@@ -28,25 +28,10 @@ import { type Job, perSourceJobs, SOURCE_IDS_PARAM } from "@/features/jobs/jobs"
 import { JobsContext, type JobsHost, useJobList, useJobsHost, useRun } from "@/features/jobs/use-jobs";
 import { WebviewHint } from "@/features/sources/webview-hint";
 import { formatDateTime, formatRelative } from "@/lib/format";
+import type { SourcesHealthSearch } from "./health-search";
 
 type Source = components["schemas"]["SourceInfo"];
 type SourceList = components["schemas"]["SourceList"];
-
-export interface SourcesHealthSearch {
-  q?: string;
-  /** Only failing sources, or only those with scheduled checks off. */
-  health?: "failing" | "off";
-  /** Also the sources that aren't there now (language off, or gone from the plugin). */
-  hidden?: true;
-}
-
-export function sourcesHealthSearch(search: Record<string, unknown>): SourcesHealthSearch {
-  const out: SourcesHealthSearch = {};
-  if (typeof search.q === "string" && search.q) out.q = search.q;
-  if (search.health === "failing" || search.health === "off") out.health = search.health;
-  if (search.hidden === true || search.hidden === "true") out.hidden = true;
-  return out;
-}
 
 const sourcesOptions = (pluginId: string) =>
   $api.queryOptions("get", "/sources", { params: { query: { all: true, plugin_id: pluginId } } });
