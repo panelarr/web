@@ -21,6 +21,8 @@ admin key, and reaches plugins through the source contract.
 | Admin → Updates | Extensions with an update, from every plugin that manages packages: update one, or all of a plugin's (asked first); each plugin loads and fails on its own, one that's off is a line | some plugin has `packages` (else it says none does) |
 | Admin → Health | Everything Panelarr depends on: the server's components, the metadata service, each source plugin, and failing or unchecked sources per plugin with health checks (`/admin/system` redirects here) | always |
 
+A source that needs the optional browser service (its `needs_webview` capability) gets a "Needs a browser" badge on Admin → Sources and a hint on its admin page; a browser that's set up but didn't answer at the last check gets a hint there too. Only admins see these.
+
 A plugin's tabs follow its capabilities, so a plugin that can't do something never shows an
 empty section for it. The server still checks every call: a plugin without `jobs` answers
 `422 no_jobs`, a turned-off plugin `409 plugin_disabled`.

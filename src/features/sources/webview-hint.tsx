@@ -8,10 +8,12 @@ import { cn } from "@/lib/utils";
 type Source = Pick<components["schemas"]["SourceInfo"], "capabilities" | "health">;
 
 /**
- * For admins: what a source needs from the optional browser service. A source that needs one has
- * the `needs_webview` capability, sent only while no browser is set up. When one is set up but
- * doesn't answer, the source's health reason is `WEBVIEW_UNAVAILABLE`. Any other reason, including
- * an old `NEEDS_WEBVIEW` without the capability, shows nothing here.
+ * For admins: what a source needs from the optional browser service. The `needs_webview`
+ * capability is sent only while no browser is set up, and says the source needs one. The health
+ * reason `WEBVIEW_UNAVAILABLE` is the result of the last check, when a browser was set up but
+ * didn't answer; it can be left over after the browser was removed, so the capability wins and
+ * only one hint shows. Any other reason, including an old `NEEDS_WEBVIEW` without the capability,
+ * shows nothing here.
  */
 export function WebviewHint({ source, className }: { source: Source; className?: string }) {
   const needs = source.capabilities.includes("needs_webview");
@@ -21,16 +23,15 @@ export function WebviewHint({ source, className }: { source: Source; className?:
     <div className={cn("grid gap-2", className)}>
       {needs ? (
         <Hint icon={<Info aria-hidden />} title="Needs a browser service.">
-          Set up the optional browser service for this source's plugin so it can load its pages. Panelarr works without
-          it.
+          Some or all of this source won't work without it. Set up the optional browser service for its plugin. Panelarr
+          itself works without it.
         </Hint>
-      ) : null}
-      {unavailable ? (
-        <Hint icon={<TriangleAlert aria-hidden />} title="The browser service isn't answering.">
-          It is set up for this source, but it doesn't reply, so the source can't load its pages. Check that it's
-          running.
+      ) : (
+        <Hint icon={<TriangleAlert aria-hidden />} title="The browser service didn't answer.">
+          It is set up, but it couldn't be reached when this source was last checked. Check that it's running, then
+          check the source again.
         </Hint>
-      ) : null}
+      )}
     </div>
   );
 }
