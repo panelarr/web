@@ -2150,7 +2150,7 @@ export interface paths {
         };
         /**
          * A source's popular series
-         * @description Errors from the source answer `502` with code `source_failed` (the reason, e.g. a challenge page or the site being down, is in the detail), or `429` with code `rate_limited`.
+         * @description Errors from the source answer `502` with code `source_failed` (the detail says why, e.g. a challenge page or the site being down; see docs/api.md), or `429` with code `rate_limited`.
          *     Admins only since v1's admin-only sources change (users see sources only on a work; see docs/api.md).
          */
         get: operations["sourcePopular"];
@@ -3961,6 +3961,7 @@ export interface components {
             series: components["schemas"]["MatchSeries"];
             /** Format: date-time */
             checked_at?: string;
+            /** @description Why the last check failed. Admins see the plugin's message, cleaned; others a general sentence. */
             check_error?: string;
             chapters: components["schemas"]["SeriesChapter"][];
         };
@@ -4026,7 +4027,7 @@ export interface components {
             latest_chapter_at?: string;
             /**
              * Format: date-time
-             * @description When Panelarr last found a new chapter of it in a later check (the newest of its available chapters that appeared after the work was first listed); absent when none ever did.
+             * @description When Panelarr last found a new chapter of it in a later check: the newest appearance among the chapters that appeared after the work was first listed and are available, or that you finished (those count even while no source lists them, so the date can differ between users). Absent when there is no such chapter.
              */
             last_updated_at?: string;
         };
@@ -4163,7 +4164,7 @@ export interface components {
              */
             format: "mihon_backup";
             state: components["schemas"]["ImportState"];
-            /** @description Why it failed, when it did. */
+            /** @description Why it failed, when it did. Admins see the error, cleaned; others a general sentence. The server's own reasons are shown to everyone. */
             message?: string;
             /** Format: date-time */
             created_at: string;
@@ -4360,6 +4361,7 @@ export interface components {
             source: components["schemas"]["SourceInfo"];
             /** @enum {string} */
             status: "unchecked" | "pending" | "matched" | "candidates" | "no_match" | "failed";
+            /** @description What the last search came to. When it failed, admins see the plugin's message, cleaned; others a general sentence. */
             message?: string;
             /** @description The titles searched, in order. */
             queries: string[];
@@ -4407,6 +4409,7 @@ export interface components {
             kind: string;
             state: components["schemas"]["TaskState"];
             attempts: number;
+            /** @description Admins see the error, cleaned; a requester who isn't one a general sentence. The server's own reasons are shown to everyone. */
             last_error?: string;
             progress?: components["schemas"]["JobProgress"];
         };
@@ -4546,6 +4549,7 @@ export interface components {
              * @description When a queued task may run next (retries wait).
              */
             run_after: string;
+            /** @description Admins see the error, cleaned; others a general sentence. The server's own reasons are shown to everyone. */
             last_error?: string;
             progress?: components["schemas"]["JobProgress"];
             /** @description The limit it counts against, e.g. "source:fake:1001". */
@@ -4651,6 +4655,7 @@ export interface components {
             status: "ok" | "failing" | "unknown";
             /** @description Why it fails, e.g. CLOUDFLARE_CHALLENGE or SOURCE_DOWN. */
             reason?: string;
+            /** @description Admins see the plugin's message, cleaned; others a general sentence. */
             message?: string;
             /** Format: date-time */
             checked_at?: string;
