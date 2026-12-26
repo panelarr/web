@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { POLL } from "@/features/jobs/use-jobs";
 import { db } from "@/mocks/db";
 import { finishRun, startRun, tickJobs } from "@/mocks/jobs";
 import { renderApp } from "@/test/render";
+import { server } from "@/test/server";
 
 const saved = { ...POLL };
 beforeAll(() => {
@@ -50,7 +52,59 @@ const check = async (dialog: HTMLElement) => {
 const mergeButton = (dialog: HTMLElement) => within(dialog).getByRole("button", { name: /^Merge (\d+ )?entr/ });
 const percentField = (dialog: HTMLElement) => within(dialog).getByRole("spinbutton", { name: "At least X % sure" });
 
+/** Every run of a metadata job asked for, whether or not it started one. */
+const posts: string[] = [];
+server.events.on("request:start", ({ request }) => {
+  const job = /\/system\/meta\/jobs\/([^/]+)\/run$/.exec(new URL(request.url).pathname)?.[1];
+  if (job && request.method === "POST") posts.push(job);
+});
+/** Two clicks before the page can draw anything between them. */
+const twice = (button: HTMLElement) =>
+  act(async () => {
+    button.click();
+    button.click();
+  });
+/** Another pair the model now rates the same work. */
+const rateOneMore = () => {
+  const pair = db().duplicates.find((p) => p.id === 2);
+  if (!pair) throw new Error("no pair 2");
+  pair.status = "open";
+  pair.signals.same_provider = false;
+  pair.verdict = {
+    judge: "model",
+    model: "example-model-small",
+    same: 0.99,
+    choice: "same_work",
+    probabilities: { same_work: 0.99 },
+  };
+};
+const mergeRun = (params: Record<string, string>) =>
+  startRun(db().metaJobs, metaJob("merge_duplicates"), params, "manual");
+const realRuns = () => db().metaJobs.runs.filter((r) => r.params.dry_run === "false");
+const worksJob = () => {
+  const works = db().jobs.find((j) => j.id === "works.refresh");
+  if (!works) throw new Error("no works.refresh");
+  return works;
+};
+const readyToMerge = async () => {
+  await renderApp(tab);
+  const dialog = await openMerge();
+  await check(dialog);
+  await waitFor(() => expect(mergeButton(dialog)).toBeEnabled());
+  return dialog;
+};
+/** The start reaches the service (or not), and no answer comes back. */
+const loseAnswer = (made: boolean) =>
+  server.use(
+    http.post("*/system/meta/jobs/merge_duplicates/run", async ({ request }) => {
+      const { params } = (await request.json()) as { params: Record<string, string> };
+      if (made) mergeRun(params);
+      return HttpResponse.error();
+    }),
+  );
+
 beforeEach(() => {
+  posts.length = 0;
   // Pair 3 is rated the same work too, but both come from one provider.
   const pair = db().duplicates.find((p) => p.id === 3);
   if (!pair) throw new Error("no pair 3");
@@ -83,7 +137,7 @@ describe("merging rated pairs", () => {
     expect(mergeButton(dialog)).toHaveTextContent("Merge 1 entry");
     await userEvent.click(mergeButton(dialog));
     await started("false");
-    expect(newest().params).toEqual({ min_same: "95", dry_run: "false" });
+    expect(newest().params).toEqual({ min_same: "95", dry_run: "false", expect_merged: "1" });
     expect(await within(dialog).findByText("The merge goes on if you close this.")).toBeInTheDocument();
     finish();
     expect(await within(dialog).findByText("Merged 1 entry.")).toBeInTheDocument();
@@ -247,6 +301,171 @@ describe("merging rated pairs", () => {
     await renderApp(tab);
     expect(await screen.findByRole("button", { name: "Find duplicates" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Merge rated pairs…" })).not.toBeInTheDocument();
+  });
+});
+
+describe("a check that no longer holds", () => {
+  it("is dropped after a search for duplicates, started on this page", async () => {
+    const dialog = await readyToMerge();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(screen.getByRole("button", { name: "Find duplicates" }));
+    const find = await screen.findByRole("dialog", { name: "Find duplicates" });
+    await userEvent.click(within(find).getByRole("button", { name: "Start" }));
+    await waitFor(() => expect(newest().summary.job_id).toBe("duplicates"));
+    rateOneMore();
+    finish();
+    await screen.findByText(/Search succeeded/);
+    expect(dialog).not.toBeInTheDocument();
+    const again = await openMerge();
+    expect(await within(again).findByText(/Check again\./)).toBeInTheDocument();
+    expect(mergeButton(again)).toBeDisabled();
+
+    await check(again);
+    await waitFor(() => expect(mergeButton(again)).toHaveTextContent("Merge 2 entries"));
+    expect(realRuns()).toHaveLength(0);
+  });
+
+  it.each(["duplicates", "merge_duplicates"])("isn't merged on when %s ran meanwhile, elsewhere", async (job) => {
+    const dialog = await readyToMerge();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const other = startRun(db().metaJobs, metaJob(job), job === "duplicates" ? {} : { dry_run: "true" }, "schedule");
+    finishRun(db().metaJobs, other, "succeeded", "Done");
+    posts.length = 0;
+    await userEvent.click(mergeButton(dialog));
+    expect(await within(dialog).findByText(/Check again\./)).toBeInTheDocument();
+    expect(mergeButton(dialog)).toBeDisabled();
+    expect(posts).toHaveLength(0);
+  });
+
+  it("merges nothing when the number changed without a job running, and offers a new check", async () => {
+    const dialog = await readyToMerge();
+    rateOneMore();
+    await userEvent.click(mergeButton(dialog));
+    await started("false");
+    finish();
+    expect(await within(dialog).findByText(/would merge 2 entries, but 1 were expected/)).toBeInTheDocument();
+    expect(db().duplicates.find((p) => p.id === 1)?.status).toBe("open");
+    expect(refreshes()).toHaveLength(0);
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Check again" }));
+    await started("true");
+    finish();
+    await waitFor(() => expect(mergeButton(dialog)).toHaveTextContent("Merge 2 entries"));
+  });
+
+  it("can't be merged on by a service that can't be held to the number", async () => {
+    const job = metaJob("merge_duplicates");
+    job.params = job.params.filter((p) => p.name !== "expect_merged");
+    await renderApp(tab);
+    const dialog = await openMerge();
+    await check(dialog);
+    expect(await within(dialog).findByText("1 entry would be merged into 1 other.")).toBeInTheDocument();
+    expect(within(dialog).getByText(/Update it to merge from here/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: /^Merge (\d+ )?entr/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("one request", () => {
+  it("for a double click on Check and on Merge", async () => {
+    await renderApp(tab);
+    const dialog = await openMerge();
+    await twice(within(dialog).getByRole("button", { name: "Check" }));
+    await started("true");
+    expect(posts).toHaveLength(1);
+    finish();
+    await waitFor(() => expect(mergeButton(dialog)).toBeEnabled());
+    posts.length = 0;
+    await twice(mergeButton(dialog));
+    await started("false");
+    finish();
+    await within(dialog).findByText("Merged 1 entry.");
+    expect(posts).toHaveLength(1);
+  });
+
+  it("for Enter pressed again and again", async () => {
+    await renderApp(tab);
+    const dialog = await openMerge();
+    await userEvent.type(percentField(dialog), "{Enter}{Enter}{Enter}");
+    await started("true");
+    expect(posts).toHaveLength(1);
+  });
+});
+
+describe("the library refresh a merge needs", () => {
+  const endedMerge = (params: Record<string, string> = { dry_run: "false" }) => {
+    const run = mergeRun(params);
+    run.summary.counts = { merged: 1 };
+    finishRun(db().metaJobs, run, "succeeded", "Done");
+    return run;
+  };
+
+  it("isn't lost when a check is made while it waits", async () => {
+    const run = mergeRun({ dry_run: "false" });
+    run.summary.counts = { merged: 1 };
+    const inTheWay = startRun(db(), worksJob(), {}, "schedule");
+    finishRun(db().metaJobs, run, "succeeded", "Done");
+    await renderApp(tab);
+    await screen.findByText(/Couldn't start refreshing library works/);
+    const dialog = await openMerge();
+    await check(dialog);
+    await within(dialog).findByText("1 entry would be merged into 1 other.");
+    finishRun(db(), inTheWay, "succeeded", "Done");
+    await waitFor(() => expect(refreshes()).toHaveLength(2));
+    expect(refreshes()[0]?.params).toEqual({ limit: "1000000" });
+  });
+
+  it("isn't lost when a check ran after the merge, before the page was opened", async () => {
+    endedMerge();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const dry = mergeRun({ dry_run: "true" });
+    dry.summary.counts = { merged: 4 };
+    finishRun(db().metaJobs, dry, "succeeded", "Done");
+    await renderApp(tab);
+    await waitFor(() => expect(refreshes()).toHaveLength(1));
+    expect(refreshes()[0]?.params).toEqual({ limit: "1000000" });
+  });
+
+  it("follows a merge another client started with dry_run=0", async () => {
+    const run = mergeRun({ dry_run: "0" });
+    await renderApp(tab);
+    const panel = await screen.findByRole("region", { name: "Merging rated pairs" });
+    expect(within(panel).getByText("Merging…")).toBeInTheDocument();
+    run.summary.counts = { merged: 4 };
+    finishRun(db().metaJobs, run, "succeeded", "Done");
+    expect(await screen.findByText("Merged 4 entries.")).toBeInTheDocument();
+    await waitFor(() => expect(refreshes()).toHaveLength(1));
+  });
+});
+
+describe("a start that gets no answer", () => {
+  it("follows the run when it was made after all", async () => {
+    const dialog = await readyToMerge();
+    loseAnswer(true);
+    await userEvent.click(mergeButton(dialog));
+    expect(await within(dialog).findByText("The merge goes on if you close this.")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Didn't start")).not.toBeInTheDocument();
+    finish();
+    expect(await within(dialog).findByText("Merged 1 entry.")).toBeInTheDocument();
+  });
+
+  it("says it didn't start when the job shows no new run", async () => {
+    const dialog = await readyToMerge();
+    loseAnswer(false);
+    await userEvent.click(mergeButton(dialog));
+    expect(await within(dialog).findByText("Didn't start")).toBeInTheDocument();
+  });
+
+  it("says it may have started when the job can't be asked either", async () => {
+    const dialog = await readyToMerge();
+    server.use(
+      http.post("*/system/meta/jobs/merge_duplicates/run", () => {
+        server.use(http.get("*/system/meta/jobs", () => HttpResponse.error()));
+        return HttpResponse.error();
+      }),
+    );
+    await userEvent.click(mergeButton(dialog));
+    expect(await within(dialog).findByText(/No answer: it may have started/)).toBeInTheDocument();
+    expect(mergeButton(dialog)).toBeDisabled();
   });
 });
 

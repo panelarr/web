@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Loader2, Merge, Search } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
@@ -48,6 +48,12 @@ const SKIPPED: Record<string, string> = {
   changed: "Entries changed since the model rated them",
 };
 
+/** A start that got no answer, and the job couldn't be asked either. */
+class Unanswered extends Error {}
+
+/** No answer, or a failure on the way: the service may have started the job all the same. */
+const maybeStarted = (error: unknown) => isApiError(error) && (error.status === 0 || error.status >= 500);
+
 const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const entries = (n: number) => many(n, "entry", "entries");
 
@@ -73,7 +79,8 @@ function Actions() {
   });
   const find = list.data?.jobs.find((job) => job.id === FIND);
   const merge = list.data?.jobs.find((job) => job.id === MERGE);
-  if (list.error) {
+  // A later look that fails keeps the last list: replacing it would close an open dialog.
+  if (list.error && !list.data) {
     return <ErrorAlert error={list.error} title="Jobs not loaded" onRetry={() => void list.refetch()} />;
   }
   if (!find && !merge) return null;
@@ -110,12 +117,44 @@ function useFollowed(job: Job) {
   return { run: run.data, error: run.error, followed, follow };
 }
 
-/** Starts a job; when the service says one is running already, follows it and says which. */
+/** The run a start that went unanswered made, if it did: one that wasn't there before, with what was sent. */
+async function lookFor(jobId: string, params: Record<string, string>, known: (string | undefined)[]) {
+  const found = (await metaJobs.list()).jobs.find((j) => j.id === jobId);
+  const id = found?.current_run_id ?? found?.last_run?.id;
+  if (!id || known.includes(id)) return undefined;
+  const run = await metaJobs.run(id);
+  return Object.entries(params).every(([name, value]) => run.params[name] === value) ? run.summary : undefined;
+}
+
+/**
+ * Starts a job; when the service says one is running already, follows it and says which.
+ * One request at a time: `once` holds off a second click before the page has drawn the first.
+ */
 function useStart(job: Job, other: Job | undefined, follow: (runId: string) => void) {
   const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (params: Record<string, string>) => metaJobs.start(job.id, params),
-    onSuccess: (started) => follow(started.id),
+  const inFlight = useRef(false);
+  const [sending, setSending] = useState(false);
+  const mutation = useMutation({
+    mutationFn: async ({ params, known }: { params: Record<string, string>; known: (string | undefined)[] }) => {
+      try {
+        return await metaJobs.start(job.id, params);
+      } catch (error) {
+        if (!maybeStarted(error)) throw error;
+        const started = await lookFor(job.id, params, known).catch(() => {
+          throw new Unanswered("No answer: it may have started. Look at the job's runs before trying again.");
+        });
+        if (started) return started;
+        throw error;
+      }
+    },
+    onSuccess: (started, { params }) => {
+      // Shown as running at once, so nothing can be started again before the first answer about it.
+      queryClient.setQueryData(
+        metaJobs.keys.run(started.id),
+        (old: Run | undefined) => old ?? { summary: started, params, notes: [] },
+      );
+      follow(started.id);
+    },
     onError: async (error) => {
       void queryClient.invalidateQueries({ queryKey: metaJobs.keys.list });
       if (!isApiError(error, "already_running")) return;
@@ -128,6 +167,27 @@ function useStart(job: Job, other: Job | undefined, follow: (runId: string) => v
       toast.info(`"${name}" is already running.${then}`);
     },
   });
+  const once = async (task: () => Promise<unknown>) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSending(true);
+    try {
+      await task();
+    } catch {
+      // Shown from the mutation's or the caller's own state.
+    } finally {
+      inFlight.current = false;
+      setSending(false);
+    }
+  };
+  /** `before` is the job as last seen: its runs aren't the one being started. */
+  const send = (params: Record<string, string>, before = job) =>
+    mutation.mutateAsync({ params, known: [before.last_run?.id, before.current_run_id] });
+  return { once, send, pending: sending, error: mutation.error, reset: mutation.reset };
+}
+
+function StartError({ error }: { error: unknown }) {
+  return <ErrorAlert error={error} title={error instanceof Unanswered ? "No answer" : "Didn't start"} />;
 }
 
 function RunLink({ jobId, runId, children }: { jobId: string; runId: string; children: ReactNode }) {
@@ -191,10 +251,10 @@ function FindDuplicates({ job, other }: { job: Job; other: Job | undefined }) {
     <>
       <Button
         variant="outline"
-        disabled={job.running || busy || start.isPending || !!job.disabled_reason}
-        onClick={() => (limits ? setOpen(true) : start.mutate({}))}
+        disabled={job.running || busy || start.pending || !!job.disabled_reason}
+        onClick={() => (limits ? setOpen(true) : void start.once(() => start.send({})))}
       >
-        {start.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Search aria-hidden />}
+        {start.pending ? <Loader2 className="animate-spin" aria-hidden /> : <Search aria-hidden />}
         Find duplicates
       </Button>
       {job.disabled_reason ? <p className="order-last basis-full text-sm">{job.disabled_reason}</p> : null}
@@ -224,9 +284,9 @@ function FindDuplicates({ job, other }: { job: Job; other: Job | undefined }) {
           job={job}
           open={open}
           onOpenChange={setOpen}
-          pending={start.isPending}
+          pending={start.pending}
           error={isApiError(start.error, "already_running") ? undefined : start.error}
-          onStart={(params) => start.mutate(params)}
+          onStart={(params) => void start.once(() => start.send(params))}
         />
       ) : null}
     </>
@@ -269,7 +329,7 @@ function FindDialog({
             <DialogTitle>Find duplicates</DialogTitle>
             <DialogDescription>Looks for entries that may be the same work. It merges nothing.</DialogDescription>
           </DialogHeader>
-          {error ? <ErrorAlert error={error} title="Didn't start" /> : null}
+          {error ? <StartError error={error} /> : null}
           <div className="grid gap-2">
             <Label htmlFor={id}>Pairs the model rates, at most</Label>
             <Input
@@ -304,7 +364,19 @@ function FindDialog({
 }
 
 const merged = (run: Run) => run.summary.counts.merged ?? 0;
-const isDryRun = (run: Run) => run.params.dry_run !== "false";
+/** The values the service reads as false; anything else it wasn't given or can't read is a dry run. */
+const FALSE = ["0", "f", "F", "FALSE", "false", "False"];
+const isDryRun = (run: Run) => !FALSE.includes(run.params.dry_run ?? "true");
+
+/** Whether either duplicates job has run since this check, so its number may no longer hold. */
+function ranSince(check: Run, jobs: (Job | undefined)[]): boolean {
+  const { id, started_at } = check.summary;
+  return jobs.some(
+    (job) =>
+      (job?.running && job.current_run_id !== id) ||
+      (job?.last_run && job.last_run.id !== id && Date.parse(job.last_run.started_at) >= Date.parse(started_at)),
+  );
+}
 
 function MergeRated({ job, other }: { job: Job; other: Job | undefined }) {
   const queryClient = useQueryClient();
@@ -331,8 +403,53 @@ function MergeRated({ job, other }: { job: Job; other: Job | undefined }) {
     }
   }, [run, status, followed, queryClient]);
 
-  const refresh = useWorksRefresh(run && !isDryRun(run) ? run : undefined);
+  // Kept apart from the run shown: a later check or another run mustn't lose the refresh.
+  const toRefresh = useMergeToRefresh(job, run);
+  const refresh = useWorksRefresh(toRefresh.data ?? undefined, toRefresh.error, runId);
   const real = run && !isDryRun(run) ? run : undefined;
+
+  // Merging goes only on a check that nothing has happened since.
+  const [dropped, setDropped] = useState<string>();
+  const [lookError, setLookError] = useState<unknown>(null);
+  const check = (value: number) =>
+    followed && run && run.summary.id === followed && isDryRun(run) && Number(run.params.min_same) === value
+      ? run
+      : undefined;
+  const checked = check(Number(percent));
+  const outdated = !!checked && (dropped === checked.summary.id || ranSince(checked, [job, other]));
+  const startCheck = () => {
+    setLookError(null);
+    void start.once(() => start.send({ min_same: String(Number(percent)), dry_run: "true" }));
+  };
+  const merge = (of: Run) =>
+    void start.once(async () => {
+      setLookError(null);
+      // Asked anew: another admin or the schedule may have run a job this page hasn't heard of.
+      let jobs: Job[];
+      try {
+        await queryClient.cancelQueries({ queryKey: metaJobs.keys.list });
+        const list = await metaJobs.list();
+        queryClient.setQueryData(metaJobs.keys.list, list);
+        jobs = list.jobs;
+      } catch (error) {
+        setLookError(error);
+        return;
+      }
+      const now = jobs.find((j) => j.id === MERGE);
+      if (!now || ranSince(of, [now, jobs.find((j) => j.id === FIND)])) {
+        setDropped(of.summary.id);
+        return;
+      }
+      try {
+        await start.send(
+          { min_same: of.params.min_same ?? percent, dry_run: "false", expect_merged: String(merged(of)) },
+          now,
+        );
+      } catch (error) {
+        if (error instanceof Unanswered) setDropped(of.summary.id);
+        throw error;
+      }
+    });
   return (
     <>
       <Button variant="outline" disabled={!!job.disabled_reason} onClick={() => setOpen(true)}>
@@ -340,13 +457,21 @@ function MergeRated({ job, other }: { job: Job; other: Job | undefined }) {
         Merge rated pairs…
       </Button>
       {job.disabled_reason ? <p className="order-last basis-full text-sm">{job.disabled_reason}</p> : null}
-      {run && status === "running" ? (
+      {(run && status === "running") || real || refresh ? (
         <Panel label="Merging rated pairs">
-          <Running job={job} run={run} title={isDryRun(run) ? "Checking what would be merged…" : "Merging…"} />
-        </Panel>
-      ) : real && runId ? (
-        <Panel label="Merging rated pairs">
-          <MergeResult job={job} run={real} />
+          {run && status === "running" ? (
+            <Running job={job} run={run} title={isDryRun(run) ? "Checking what would be merged…" : "Merging…"} />
+          ) : real ? (
+            <MergeResult
+              job={job}
+              run={real}
+              onCheckAgain={() => {
+                setOpen(true);
+                startCheck();
+              }}
+              disabled={start.pending || !!job.running || !!other?.running}
+            />
+          ) : null}
           {refresh}
         </Panel>
       ) : null}
@@ -362,9 +487,13 @@ function MergeRated({ job, other }: { job: Job; other: Job | undefined }) {
         onPercent={setPercent}
         run={followed && run?.summary.id === followed ? run : undefined}
         runError={followed ? error : null}
-        starting={start.isPending}
+        check={checked}
+        outdated={outdated}
+        starting={start.pending}
         startError={isApiError(start.error, "already_running") ? undefined : start.error}
-        onStart={(dryRun) => start.mutate({ min_same: String(Number(percent)), dry_run: String(dryRun) })}
+        lookError={lookError}
+        onCheck={startCheck}
+        onMerge={merge}
         refresh={refresh}
       />
     </>
@@ -380,9 +509,13 @@ function MergeDialog({
   onPercent,
   run,
   runError,
+  check,
+  outdated,
   starting,
   startError,
-  onStart,
+  lookError,
+  onCheck,
+  onMerge,
   refresh,
 }: {
   job: Job;
@@ -394,9 +527,15 @@ function MergeDialog({
   /** The run started or found here. */
   run: Run | undefined;
   runError: unknown;
+  /** The check of the percentage in the field, if the run shown is one. */
+  check: Run | undefined;
+  outdated: boolean;
   starting: boolean;
   startError: unknown;
-  onStart: (dryRun: boolean) => void;
+  /** The job list couldn't be loaded before a merge, so nothing was started. */
+  lookError: unknown;
+  onCheck: () => void;
+  onMerge: (check: Run) => void;
   refresh: ReactNode;
 }) {
   const id = useId();
@@ -404,9 +543,9 @@ function MergeDialog({
   const valid = Number.isInteger(value) && value >= 50 && value <= 100;
   const running = run?.summary.status === "running" || job.running;
   const busy = starting || running || !!other?.running;
-  // A result counts only for the percentage it was made with.
-  const check = run && isDryRun(run) && Number(run.params.min_same) === value ? run : undefined;
-  const count = check?.summary.status === "succeeded" ? merged(check) : 0;
+  const count = !outdated && check?.summary.status === "succeeded" ? merged(check) : 0;
+  // Without it the service can't be held to the number on the button.
+  const mergeable = job.params.some((p) => p.name === "expect_merged");
   const real = run && !isDryRun(run) && run.summary.status !== "running" ? run : undefined;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -415,7 +554,7 @@ function MergeDialog({
           className="grid min-w-0 gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (valid && !busy) onStart(true);
+            if (valid && !busy) onCheck();
           }}
         >
           <DialogHeader>
@@ -425,7 +564,8 @@ function MergeDialog({
               happen.
             </DialogDescription>
           </DialogHeader>
-          {startError ? <ErrorAlert error={startError} title="Didn't start" /> : null}
+          {startError ? <StartError error={startError} /> : null}
+          {lookError ? <ErrorAlert error={lookError} title="Not merged: couldn't look at the jobs first" /> : null}
           {runError ? <ErrorAlert error={runError} title="Run not loaded" /> : null}
           {other?.running ? (
             <p role="status" className="text-sm">
@@ -449,7 +589,7 @@ function MergeDialog({
                 step={1}
                 required
                 className="w-32"
-                disabled={running}
+                disabled={running || starting}
                 value={percent}
                 onChange={(e) => onPercent(e.target.value)}
               />
@@ -463,22 +603,38 @@ function MergeDialog({
               <Running job={job} run={run} title={isDryRun(run) ? "Checking…" : "Merging…"} />
               {isDryRun(run) ? null : <p>The merge goes on if you close this.</p>}
             </div>
+          ) : outdated ? (
+            <p role="status" className="rounded-md border p-3 text-sm">
+              The duplicates jobs have run since that check, or may have. Check again.
+            </p>
           ) : check ? (
             <CheckResult job={job} run={check} />
           ) : real ? (
             <div className="grid gap-2 rounded-md border p-3 text-sm [overflow-wrap:anywhere]">
-              <MergeResult job={job} run={real} />
-              {refresh}
+              <MergeResult job={job} run={real} onCheckAgain={onCheck} disabled={!valid || busy} />
             </div>
           ) : null}
+          {refresh ? <div className="text-sm [overflow-wrap:anywhere]">{refresh}</div> : null}
+          {mergeable ? null : (
+            <p className="text-sm">
+              This metadata service can check, but can't merge only what was checked. Update it to merge from here.
+            </p>
+          )}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               Close
             </Button>
-            <Button type="button" variant="destructive" disabled={busy || count === 0} onClick={() => onStart(false)}>
-              <Merge aria-hidden />
-              {count > 0 ? `Merge ${entries(count)}` : "Merge entries"}
-            </Button>
+            {mergeable ? (
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={busy || count === 0}
+                onClick={() => check && onMerge(check)}
+              >
+                <Merge aria-hidden />
+                {count > 0 ? `Merge ${entries(count)}` : "Merge entries"}
+              </Button>
+            ) : null}
           </DialogFooter>
         </form>
       </DialogContent>
@@ -542,7 +698,17 @@ function CheckResult({ job, run }: { job: Job; run: Run }) {
   );
 }
 
-function MergeResult({ job, run }: { job: Job; run: Run }) {
+function MergeResult({
+  job,
+  run,
+  onCheckAgain,
+  disabled,
+}: {
+  job: Job;
+  run: Run;
+  onCheckAgain: () => void;
+  disabled: boolean;
+}) {
   const { status, message } = run.summary;
   const n = merged(run);
   const done = n > 0 ? entries(n) : "nothing";
@@ -556,6 +722,17 @@ function MergeResult({ job, run }: { job: Job; run: Run }) {
             : `Merge ${status}${message ? `: ${message}` : ""}. Merged before that: ${done}.`}
       </p>
       <Skipped run={run} />
+      {status === "failed" ? (
+        <Button
+          type="button"
+          variant="outline"
+          className="justify-self-start"
+          disabled={disabled}
+          onClick={onCheckAgain}
+        >
+          Check again
+        </Button>
+      ) : null}
       <p>
         <RunLink jobId={job.id} runId={run.summary.id}>
           View run
@@ -566,18 +743,37 @@ function MergeResult({ job, run }: { job: Job; run: Run }) {
 }
 
 /**
+ * The newest real merge that merged something and is recent enough to follow up, however many
+ * runs came after it. Read from the service, so it holds over a reload and on another device.
+ */
+function useMergeToRefresh(job: Job, run: Run | undefined) {
+  const over = run && run.summary.status !== "running" ? run.summary.id : "";
+  return useQuery({
+    queryKey: [...metaJobs.keys.runs(MERGE), "to-refresh", job.last_run?.id ?? "", over],
+    queryFn: async () => {
+      const { runs } = await metaJobs.runs(MERGE, { page_size: 100 });
+      for (const { id, status, counts, finished_at } of runs) {
+        if (status === "running" || !counts.merged || !finished_at) continue;
+        if (Date.now() - Date.parse(finished_at) >= CATCH_UP_MS) break;
+        // Only the run itself says whether it was a check.
+        const found = await metaJobs.run(id);
+        if (!isDryRun(found)) return found;
+      }
+      return null;
+    },
+    refetchOnMount: "always",
+    placeholderData: keepPreviousData,
+  });
+}
+
+/**
  * Library works still point at entries a merge retired: the server's own job moves them. It's
  * started once a merge that merged something ends, also when the page was closed meanwhile.
  */
-function useWorksRefresh(merge: Run | undefined): ReactNode {
+function useWorksRefresh(merge: Run | undefined, lookError: unknown, shownRunId: string | undefined): ReactNode {
   const queryClient = useQueryClient();
   const finished = merge?.summary.finished_at;
-  const due =
-    !!merge &&
-    merge.summary.status !== "running" &&
-    merged(merge) > 0 &&
-    !!finished &&
-    Date.now() - Date.parse(finished) < CATCH_UP_MS;
+  const due = !!merge;
   const runs = useQuery({
     queryKey: [...serverJobs.keys.runs(REFRESH), "after-merge"],
     queryFn: () => serverJobs.runs(REFRESH, { page_size: 25 }),
@@ -616,7 +812,15 @@ function useWorksRefresh(merge: Run | undefined): ReactNode {
     if (succeeded) void queryClient.invalidateQueries({ predicate: startsWith(["/works", "/library"]) });
   }, [succeeded, queryClient]);
 
-  if (!due) return null;
+  if (lookError) {
+    return (
+      <p role="alert" className="text-destructive">
+        Couldn't look for a merge whose library works still need moving: {errorMessage(lookError)}
+      </p>
+    );
+  }
+  // Once done, it's only worth saying next to the merge it followed.
+  if (!due || (shown?.status === "succeeded" && merge?.summary.id !== shownRunId)) return null;
   const link = (runId: string | undefined, text: string) => (
     <Link
       {...(runId ? SERVER_JOBS.links.run(REFRESH, runId) : SERVER_JOBS.links.job(REFRESH))}

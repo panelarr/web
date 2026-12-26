@@ -295,8 +295,8 @@ export function tickJobs(state: JobsState): boolean {
             `${checked.length} checked, ${checked.filter(failing).length} failing`,
           );
         } else if (store === state.metaJobs && current.summary.job_id === "merge_duplicates") {
-          mergeRated(state.duplicates, current);
-          finishRun(store, current, "succeeded", "Done");
+          const refused = mergeRated(state.duplicates, current);
+          finishRun(store, current, refused ? "failed" : "succeeded", refused ?? "Done");
         } else if (current.summary.job_id === "works.refresh") {
           current.summary.counts = { updated: 12, merged_entries: 0 };
           finishRun(store, current, "succeeded", "Updated 12 works");
@@ -323,7 +323,7 @@ export function tickJobs(state: JobsState): boolean {
 }
 
 /** As meta does: the open pairs rated the same work at `min_same` or more; a dry run changes nothing. */
-export function mergeRated(pairs: S["DuplicatePair"][], current: S["JobRun"]): void {
+export function mergeRated(pairs: S["DuplicatePair"][], current: S["JobRun"]): string | undefined {
   const min = Number(current.params.min_same ?? 95) / 100;
   const rated = pairs.filter(
     (p) => p.status === "open" && p.verdict?.choice === "same_work" && (p.verdict.same ?? 0) >= min,
@@ -339,6 +339,11 @@ export function mergeRated(pairs: S["DuplicatePair"][], current: S["JobRun"]): v
     ...(skipped ? { skipped_same_provider: skipped } : {}),
   };
   if (current.params.dry_run !== "false") return;
+  const expected = current.params.expect_merged;
+  if (expected !== undefined && Number(expected) !== merging.length) {
+    current.summary.counts = { pairs: rated.length, groups: rated.length, merged_groups: 0, merged: 0, failed: 0 };
+    return `this run would merge ${merging.length} entries, but ${expected} were expected (expect_merged); the pairs have changed, so check again with a dry run`;
+  }
   for (const p of merging) {
     Object.assign(p, {
       status: "confirmed",
@@ -475,6 +480,13 @@ export function initialMetaJobs(): JobStore {
             description: "Only count what would be merged; change nothing",
             required: false,
             default: "true",
+          },
+          {
+            name: "expect_merged",
+            type: "int",
+            description:
+              "Merge nothing unless exactly this many entries would be merged, as the dry run counted (merged)",
+            required: false,
           },
         ],
       },

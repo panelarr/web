@@ -110,10 +110,16 @@ Cancel and a link to the run. A run found going is picked up again.
   only a finished check of the same percentage enables **Merge N entries**. Merging can't be undone,
   and goes on when the page is closed.
 
+  A check holds only while nothing changes: right before a merge the app loads the jobs again and
+  asks for a new check if either duplicates job has run since. It also sends the number on the
+  button as `expect_merged`, so the service merges that many entries or none. A service without
+  that param can check but not merge from here. When a start gets no answer, the app looks at the
+  job before saying it didn't start.
+
 After a merge that merged something (also one that failed or was cancelled part way), the app
 starts the server's `works.refresh` job over every work, so library works move to the entries that
 stayed. The browser does this: if the page was closed, it happens the next time an admin opens
-the tab, up to a week after the merge (the job's daily schedule moves them in time anyway).
+the tab (also after later checks, which are not merges), up to a week after the merge (the job's daily schedule moves them in time anyway).
 
 The decision model's settings (on or off, the kind of service, URL, model, API key, covers) are
 saved in the metadata service and win over its configuration until reset. The key is write-only:
