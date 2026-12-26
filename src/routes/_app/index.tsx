@@ -144,10 +144,6 @@ function LibraryPage() {
     void navigate({ search: ({ view: _, ...rest }) => rest, replace: true });
   }, [requested, list, navigate]);
 
-  useEffect(() => {
-    if (views.saveError) toast.error(`The view wasn't saved: ${errorMessage(views.saveError)}`);
-  }, [views.saveError]);
-
   const saved = active ? fromDefinition(active.definition) : remembered.value;
   const showingEverything = active !== undefined && everything === active.id;
   useEffect(() => {
