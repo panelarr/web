@@ -103,7 +103,7 @@ describe("the decision model", () => {
     expect(db().judge).toMatchObject({ enabled: true, has_api_key: true, origin: "admin" });
     expect(db().judgeKey).toBe("a-real-key");
     expect(
-      await within(card).findByText(/On: openai-compatible · example-model-small rates each pair/),
+      await within(card).findByText(/On: OpenAI Decisions · example-model-small rates each pair/),
     ).toBeInTheDocument();
 
     await userEvent.click(within(card).getByRole("button", { name: "Settings" }));

@@ -817,13 +817,17 @@ export const operations: MockOperation[] = [
     const body = (await request.json()) as S["DuplicateJudgeSettings"];
     if (!body.kind) return problem(400, "invalid_request", "Invalid settings", "kind: required");
     const d = db();
-    if (body.api_key) d.judgeKey = body.api_key;
+    // As the service does: without a new key, the stored one is kept only for the same
+    // provider and URL, and dropped otherwise.
+    const kept = body.kind === d.judge.kind && (body.url ?? "") === (d.judge.url ?? "");
+    const hasKey = Boolean(body.api_key) || (kept && d.judge.has_api_key);
+    d.judgeKey = body.api_key || (kept ? d.judgeKey : undefined);
     d.judge = {
       enabled: body.enabled,
       kind: body.kind,
       ...(body.url ? { url: body.url } : {}),
       ...(body.model ? { model: body.model } : {}),
-      has_api_key: d.judgeKey !== undefined || d.judge.has_api_key,
+      has_api_key: hasKey,
       covers: body.covers ?? false,
       origin: "admin",
     };
