@@ -3,7 +3,7 @@
 // The mock server's state: a tiny in-memory Panelarr. Scenarios set the starting point:
 //
 //   ready       set up, signed in as the admin (the default)
-//   fresh       a new install: no accounts, nothing connected
+//   fresh       a new install: no accounts, nothing connected; its setup code is MOCK_SETUP_CODE
 //   signed-out  set up, nobody signed in
 //   user        set up, signed in as a user without admin rights
 //   degraded    set up and signed in, but the metadata service has no entries yet
@@ -57,6 +57,9 @@ export const SCENARIOS = [
   "joins",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
+
+/** The setup code a new install asks for. */
+export const MOCK_SETUP_CODE = "ACDE-FGHJ-KMNP-QRTV";
 
 export type MockInvite = S["Invite"] & { token: string };
 
@@ -138,6 +141,9 @@ export interface MockDb extends JobsState, NetworkState, JoinsState {
   oidc?: MockOidc;
   /** Single sign-on logins linked to users. */
   identities: MockIdentity[];
+  /** The code creating the first account takes; undefined: a server that asks for none. */
+  setupCode?: string;
+  wrongSetupCodes?: number;
   /** How the current session was started (provider logout applies to single sign-on only). */
   sessionMethod?: "password" | "oidc";
 }
@@ -216,6 +222,7 @@ export function createDb(scenario: Scenario = "ready"): MockDb {
         passwords: {},
         currentUserId: undefined,
         setupCompletedAt: undefined,
+        setupCode: MOCK_SETUP_CODE,
         sessions: [],
         apiKeys: [],
         meta: {

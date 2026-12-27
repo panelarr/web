@@ -48,7 +48,9 @@ CSRF token from the readable `panelarr_csrf` cookie with every change.
   ever leads to a path inside the app.
 - **First run.** `/setup` creates the admin, connects the metadata service (explaining what
   to do until a provider has entries), optionally adds a source plugin, and finishes. Once
-  finished, it redirects away.
+  finished, it redirects away. When the server says `setup_code_required`, the first step
+  also asks for the setup code from the server's log; a server that doesn't say so is asked
+  nothing.
 - **Invites.** An invite link carries its token in the URL fragment (`/invite#token=…`), which
   browsers never send to the server, so it stays out of logs. The page removes it from the
   address bar once used.

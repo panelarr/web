@@ -2,9 +2,11 @@
 
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
+import { apiBaseUrl } from "@/api/client";
 import { invite } from "@/mocks/data";
-import { db, resetDb } from "@/mocks/db";
+import { db, MOCK_SETUP_CODE, resetDb } from "@/mocks/db";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
 
@@ -94,6 +96,8 @@ describe("the first-run wizard", () => {
     const { router } = await renderApp("/");
     expect(await screen.findByRole("heading", { name: "Create the admin account" })).toBeInTheDocument();
 
+    expect(screen.getByLabelText("Setup code")).toHaveFocus();
+    await userEvent.type(screen.getByLabelText("Setup code"), "acde fghj-kmnp qrtv");
     await userEvent.type(screen.getByLabelText("Username"), "owner");
     await userEvent.type(screen.getByLabelText("Password"), "a-good-password");
     await userEvent.type(screen.getByLabelText("Repeat the password"), "a-good-password");
@@ -128,6 +132,93 @@ describe("the first-run wizard", () => {
     expect(await screen.findByRole("heading", { name: "Library" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/");
     expect(db().setupCompletedAt).toBeDefined();
+  });
+
+  async function createAdmin(code?: string) {
+    if (code !== undefined) {
+      await userEvent.clear(screen.getByLabelText("Setup code"));
+      await userEvent.type(screen.getByLabelText("Setup code"), code);
+    }
+    await userEvent.click(screen.getByRole("button", { name: "Create and continue" }));
+  }
+
+  async function fillAccount() {
+    await userEvent.type(await screen.findByLabelText("Username"), "owner");
+    await userEvent.type(screen.getByLabelText("Password"), "a-good-password");
+    await userEvent.type(screen.getByLabelText("Repeat the password"), "a-good-password");
+  }
+
+  it("shows a wrong setup code at its field", async () => {
+    resetDb("fresh");
+    await renderApp("/setup");
+    await fillAccount();
+    await createAdmin("wrong-code");
+
+    const field = screen.getByLabelText("Setup code");
+    await waitFor(() => expect(field).toBeInvalid());
+    expect(field).toHaveAccessibleDescription(/That isn't the setup code/);
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(field).toHaveFocus();
+    expect(db().users).toHaveLength(0);
+
+    await createAdmin(MOCK_SETUP_CODE);
+    expect(await screen.findByRole("heading", { name: "Connect the metadata service" })).toBeInTheDocument();
+  });
+
+  it("says how long to wait after too many wrong codes", async () => {
+    resetDb("fresh");
+    db().wrongSetupCodes = 10;
+    await renderApp("/setup");
+    await fillAccount();
+    await createAdmin("wrong-code");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Too many wrong codes. Try again in 60 seconds.");
+  });
+
+  it("asks for no code when the server doesn't", async () => {
+    resetDb("fresh");
+    db().setupCode = undefined;
+    await renderApp("/setup");
+    await fillAccount();
+    expect(screen.queryByLabelText("Setup code")).not.toBeInTheDocument();
+    await createAdmin();
+    expect(await screen.findByRole("heading", { name: "Connect the metadata service" })).toBeInTheDocument();
+  });
+
+  it("works with a server from before setup codes", async () => {
+    resetDb("fresh");
+    db().setupCode = undefined;
+    // Its status lacks the field, which today's schema requires: typed loosely on purpose.
+    const older: Record<string, unknown> = {
+      admin_created: false,
+      meta_configured: false,
+      meta_ready: false,
+      completed: false,
+    };
+    server.use(http.get(`${apiBaseUrl()}/setup`, () => new HttpResponse(JSON.stringify(older)), { once: true }));
+    await renderApp("/setup");
+    await fillAccount();
+    expect(screen.queryByLabelText("Setup code")).not.toBeInTheDocument();
+    await createAdmin();
+    expect(await screen.findByRole("heading", { name: "Connect the metadata service" })).toBeInTheDocument();
+  });
+
+  it("asks for the code once the server says it wants one", async () => {
+    resetDb("fresh");
+    server.use(
+      http.get(`${apiBaseUrl()}/setup`, () =>
+        HttpResponse.json({
+          admin_created: false,
+          setup_code_required: false,
+          meta_configured: false,
+          meta_ready: false,
+          completed: false,
+        }),
+      ),
+    );
+    await renderApp("/setup");
+    await fillAccount();
+    await createAdmin();
+    expect(await screen.findByLabelText("Setup code")).toHaveAccessibleDescription(/That isn't the setup code/);
   });
 
   it("can't be reopened once finished", async () => {

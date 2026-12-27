@@ -94,7 +94,13 @@ export interface paths {
         put?: never;
         /**
          * Create the first account (the admin)
-         * @description Works only while no account exists; afterwards it answers `409` with code `already_set_up`. Signs the new admin in (sets the session cookies).
+         * @description Works only while no account exists; afterwards it answers `409` with
+         *     code `already_set_up`. It takes the setup code the server's log
+         *     names, or the one set with `PANELARR_SETUP_CODE`: without it or with
+         *     a wrong one the answer is `403` with code `setup_code_invalid`, and
+         *     after too many wrong ones `429` with code `rate_limited` and a
+         *     `Retry-After` header. Signs the new admin in (sets the session
+         *     cookies).
          */
         post: operations["createSetupAdmin"];
         delete?: never;
@@ -6533,6 +6539,8 @@ export interface components {
         SetupStatus: {
             /** @description The first account exists. */
             admin_created: boolean;
+            /** @description Creating the first account takes a setup code (`POST /setup/admin`). */
+            setup_code_required: boolean;
             /** @description The metadata service is connected. */
             meta_configured: boolean;
             /** @description The metadata service is usable (see `GET /system/meta` for details). */
@@ -6543,6 +6551,12 @@ export interface components {
             completed_at?: string;
         };
         CreateSetupAdminRequest: {
+            /**
+             * @description The setup code from the server's log or from
+             *     `PANELARR_SETUP_CODE`. Letter case, spaces and dashes don't
+             *     matter. Needed while `setup_code_required` is true.
+             */
+            setup_code?: string;
             username: components["schemas"]["Username"];
             password: components["schemas"]["Password"];
             display_name?: components["schemas"]["DisplayName"];

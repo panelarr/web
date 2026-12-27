@@ -104,6 +104,7 @@ function setupStatus(): S["SetupStatus"] {
   const d = db();
   return {
     admin_created: d.users.length > 0,
+    setup_code_required: d.users.length === 0 && d.setupCode !== undefined,
     meta_configured: d.meta.check.configured,
     meta_ready: d.meta.check.ready,
     completed: d.setupCompletedAt !== undefined,
@@ -114,6 +115,25 @@ function setupStatus(): S["SetupStatus"] {
 function me(user: S["User"]): S["Me"] {
   const scopes: S["ApiKeyScope"][] = user.role === "admin" ? ["read", "write", "admin"] : ["read", "write"];
   return { user: withAuthFlags(user), auth: { method: "session", scopes } };
+}
+
+/** Like the server: letter case, spaces and dashes don't matter, and wrong codes are limited. */
+function checkSetupCode(typed = "") {
+  const d = db();
+  if (d.setupCode === undefined) return undefined;
+  const plain = (code: string) => code.replace(/[\s\p{Pd}]/gu, "").toUpperCase();
+  if (plain(typed) && (d.wrongSetupCodes ?? 0) >= 10) {
+    return HttpResponse.json(
+      { type: "about:blank", title: "Too many requests", status: 429, code: "rate_limited" },
+      { status: 429, headers: { "Content-Type": "application/problem+json", "Retry-After": "60" } },
+    );
+  }
+  if (plain(typed) === plain(d.setupCode)) return undefined;
+  if (plain(typed)) {
+    d.wrongSetupCodes = (d.wrongSetupCodes ?? 0) + 1;
+    commit();
+  }
+  return problem(403, "setup_code_invalid", "Setup code refused", "The setup code is missing or wrong.");
 }
 
 /** One more check of the metadata service: a provider being synced gains entries. */
@@ -433,6 +453,8 @@ export const operations: MockOperation[] = [
   op("post", "/setup/admin", async ({ request }) => {
     if (db().users.length > 0) return problem(409, "already_set_up", "Already set up", "The admin account exists.");
     const body = (await request.json()) as S["CreateSetupAdminRequest"];
+    const refused = checkSetupCode(body.setup_code);
+    if (refused) return refused;
     const user: S["User"] = {
       id: newId(),
       username: body.username,

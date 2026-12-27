@@ -15,6 +15,7 @@ export const systemInfo = {
 
 export const setupStatus = {
   admin_created: true,
+  setup_code_required: false,
   meta_configured: true,
   meta_ready: true,
   completed: true,
