@@ -167,3 +167,54 @@ test("another layout doesn't turn the page again", async ({ page }) => {
   // Two pages side by side now: the two that hold the page read, not the two after.
   expect(await place(page, "double")).toBe(OPENED + 1);
 });
+
+/** Sideways: the stretch of the chapter on screen, from its start edge to its end edge, as `place` counts. */
+const stretch = (page: Page) =>
+  page.getByTestId("horizontal-viewer").evaluate((viewer) => {
+    const screen = viewer.getBoundingClientRect();
+    const rtl = viewer.getAttribute("dir") === "rtl";
+    const at = (edge: number) => {
+      for (const item of viewer.querySelectorAll("[data-index]")) {
+        const box = item.getBoundingClientRect();
+        const before = rtl ? box.right - screen.right + edge : screen.left + edge - box.left;
+        if (before > -1 && before < box.width - 1)
+          return Number(item.getAttribute("data-index")) - 1 + before / box.width;
+      }
+      return Number.NaN;
+    };
+    return { from: at(0), to: at(screen.width - 2) };
+  });
+
+for (const direction of ["ltr", "rtl"] as const) {
+  test(`horizontal ${direction}: turning back goes straight there`, async ({ page }) => {
+    const { address } = await prepare(page, "horizontal", direction);
+    await page.goto(address.replace(/\d+$/, "8"));
+    await expect(page.getByTestId("horizontal-viewer")).toBeVisible();
+    await page.waitForTimeout(2500);
+    for (let i = 0; i < 4; i++) {
+      const before = await stretch(page);
+      // A wide screen gets to the chapter's start sooner.
+      if (before.from < 0) break;
+      // Every place it shows on the way.
+      await page.getByTestId("horizontal-viewer").evaluate((viewer) => {
+        const seen: number[] = [];
+        Object.assign(window, { seen });
+        const watch = () => {
+          if (seen.at(-1) !== Math.abs(viewer.scrollLeft)) seen.push(Math.abs(viewer.scrollLeft));
+          if ((window as unknown as { seen: number[] }).seen === seen) requestAnimationFrame(watch);
+        };
+        watch();
+      });
+      await page.keyboard.press("PageUp");
+      await page.waitForTimeout(1500);
+      const seen = await page.evaluate(() => (window as unknown as { seen: number[] }).seen);
+      const after = await stretch(page);
+      const steps = seen.slice(1).map((at, n) => at - (seen[n] ?? at));
+      const turns = steps.slice(1).filter((step, n) => step * (steps[n] ?? 0) < 0).length;
+      // WebKit may start a smooth scroll the wrong way (right to left), and the end is put in place.
+      expect(turns, `turn ${i + 1}: ${seen.map(Math.round)}`).toBeLessThanOrEqual(2);
+      expect(after.from).toBeLessThan(before.from);
+      expect(after.to).toBeGreaterThan(before.from - 0.02);
+    }
+  });
+}

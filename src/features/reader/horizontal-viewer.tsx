@@ -36,6 +36,12 @@ export function HorizontalViewer({
   const [height, setHeight] = useState(0);
   const sizes = useRef(new Map<number, { width: number; height: number }>());
   const count = urls.length + 2;
+  /** How wide a page is, or the space kept for one not seen yet. One mounted again starts at its own
+   * width: at any other it would move what a turn is heading for, over and over. */
+  const pageWidth = (page: number, h: number) => {
+    const size = sizes.current.get(page);
+    return size ? (h * size.width) / size.height : Math.round(h * 0.7);
+  };
 
   useLayoutEffect(() => {
     const element = container.current;
@@ -60,10 +66,8 @@ export function HorizontalViewer({
     getScrollElement: () => container.current,
     estimateSize: (i) => {
       if (i === 0 || i === count - 1) return 320;
-      const size = sizes.current.get(i - 1);
       // The viewer fills the screen: before it's measured, the window's height is the estimate (it's kept).
-      const h = height || window.innerHeight;
-      return (size ? (h * size.width) / size.height : h * 0.7) + settings.pageGap;
+      return pageWidth(i - 1, height || window.innerHeight) + settings.pageGap;
     },
     overscan: Math.max(2, settings.preload),
   });
@@ -251,7 +255,7 @@ export function HorizontalViewer({
                 eager
                 className="h-full w-auto"
                 placeholderHeight="100%"
-                placeholderWidth={`${Math.round((height || 700) * 0.7)}px`}
+                placeholderWidth={`${pageWidth(item.index - 1, height || 700)}px`}
                 onSize={(size) => {
                   if (!sizes.current.has(item.index - 1)) sizes.current.set(item.index - 1, size);
                 }}
