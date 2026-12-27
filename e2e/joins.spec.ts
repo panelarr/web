@@ -54,6 +54,8 @@ test("pairs compared, one joined by keyboard, the safe rest joined, one kept apa
   await list.getByRole("button", { name: /^Join anyway:/ }).click();
   const anyway = page.getByRole("dialog", { name: "Join in spite of the reasons against it?" });
   await expect(anyway.getByRole("button", { name: "Join anyway" })).toBeDisabled();
+  // What has to be ticked is in sight with the button, without scrolling.
+  await expect(anyway.getByRole("checkbox", { name: /they are the same title/ })).toBeInViewport({ ratio: 1 });
   expect(await sideways(page)).toBeLessThanOrEqual(0);
   await page.keyboard.press("Escape");
   // Focus is back where the question was asked from.
@@ -95,6 +97,8 @@ test("an open reader follows a join to the chapter that stayed, on the same page
     .getByRole("article", { name: /^The Lantern Keeper and/ })
     .getByRole("region", { name: "Joins it" });
   await other.getByRole("link", { name: /old listing/ }).click();
+  // The reader opens an event stream of its own: a join asked before it listens would go unheard.
+  const listening = page.waitForResponse((response) => response.url().endsWith("/api/v1/events"));
   await page
     .getByRole("button", { name: /^(Start reading|Continue)/ })
     .or(page.getByRole("link", { name: /^(Start reading|Continue)/ }))
@@ -104,15 +108,17 @@ test("an open reader follows a join to the chapter that stayed, on the same page
   const before = new URL(page.url()).pathname;
   const pageNumber = page.getByText(/^Page \d+ of \d+$/);
   await expect(pageNumber).toHaveText(/^Page 1 of/);
-  // The number shows before the reader listens for keys: press again while it still says 1.
-  await expect(async () => {
-    if (/^Page 1 /.test((await pageNumber.textContent()) ?? "")) await page.keyboard.press("PageDown");
-    await expect(pageNumber).toHaveText(/^Page 2 of/, { timeout: 2_000 });
-  }).toPass();
-  // A key while the page still slides is ignored.
-  await page.waitForTimeout(500);
-  await page.keyboard.press("PageDown");
-  await expect(pageNumber).toHaveText(/^Page 3 of/);
+  await listening;
+  // The number shows before the reader listens for keys, and a key while a page still slides is
+  // ignored: press again while it still says the page before.
+  for (const at of [1, 2]) {
+    await expect(async () => {
+      if (new RegExp(`^Page ${at} `).test((await pageNumber.textContent()) ?? "")) {
+        await page.keyboard.press("PageDown");
+      }
+      await expect(pageNumber).toHaveText(new RegExp(`^Page ${at + 1} of`), { timeout: 2_000 });
+    }).toPass();
+  }
 
   // Another admin's browser asks for the join while this one reads.
   await joinElsewhere(page);

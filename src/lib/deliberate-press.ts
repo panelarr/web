@@ -34,6 +34,14 @@ if (typeof window !== "undefined") {
     },
     true,
   );
+  // However long it was held, a press counts from its release: the click comes right after.
+  window.addEventListener(
+    "pointerup",
+    ({ timeStamp }) => {
+      if (run) run.at = timeStamp;
+    },
+    true,
+  );
 }
 
 /**

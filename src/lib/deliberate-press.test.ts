@@ -53,6 +53,17 @@ describe("deliberatePress", () => {
     expect(taken(2)).toBe(false);
   });
 
+  it("refuses a second press however long it is held", () => {
+    press(opener, 5_000);
+    press(confirm, 100);
+    // Let go well after a run would have ended.
+    clock += 650;
+    const up = new MouseEvent("pointerup", { bubbles: true });
+    Object.defineProperty(up, "timeStamp", { value: clock });
+    confirm.dispatchEvent(up);
+    expect(taken()).toBe(false);
+  });
+
   it("leaves the keyboard and presses without a position alone", () => {
     press(opener, 5_000);
     expect(taken(0)).toBe(true);
