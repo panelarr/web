@@ -325,13 +325,17 @@ export function ReaderScreen({
     return () => clearTimeout(timer);
   }, [zones]);
 
-  const edge = (kind: "start" | "end") => () => (
+  const edge = (kind: "start" | "end") => (goOn?: () => void) => (
     <ChapterEdge
       kind={kind}
       current={data.chapter}
       other={kind === "end" ? next : prev}
       workId={data.work_id}
-      onGo={() => (kind === "end" ? goToChapter(data.next_chapter_id, 0) : goToChapter(data.prev_chapter_id, "last"))}
+      onGo={() => {
+        if (kind === "start") return goToChapter(data.prev_chapter_id, "last");
+        goOn?.();
+        goToChapter(data.next_chapter_id, 0);
+      }}
     />
   );
 
