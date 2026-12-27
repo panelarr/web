@@ -11,6 +11,7 @@ test("set up, add, read, download", async ({ page }) => {
   await page.getByLabel("Username").fill("owner");
   await page.getByLabel("Password", { exact: true }).fill("a-good-password");
   await page.getByLabel("Repeat the password").fill("a-good-password");
+  await page.getByLabel("Setup code").fill("acde-fghj-kmnp-qrtv");
   await page.getByRole("button", { name: "Create and continue" }).click();
   await page.getByLabel("Metadata service URL").fill("http://meta:8901");
   await page.getByLabel("Admin API key").fill("meta-admin-key");
