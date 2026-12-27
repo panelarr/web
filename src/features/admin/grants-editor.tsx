@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { useQuery } from "@tanstack/react-query";
 import { useId, useMemo, useState } from "react";
 import { $api } from "@/api/client";
 import type { components } from "@/api/schema.gen";
@@ -10,9 +11,12 @@ import { ErrorAlert } from "@/components/states";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { CONTENT_RATINGS, type ContentRating, type Grants } from "./grants";
+import { contentLimitOptions } from "./content-limit";
+import { CONTENT_RATINGS, type ContentRating, type Grants, ratingLabel } from "./grants";
 
 type Source = components["schemas"]["SourceInfo"];
+
+const rank = (rating: ContentRating) => CONTENT_RATINGS.findIndex((r) => r.id === rating);
 
 const PERMISSIONS: ReadonlyArray<{
   key: "may_add" | "may_download" | "may_manage_matches";
@@ -40,6 +44,7 @@ export function GrantsEditor({
   isAdmin?: boolean;
 }) {
   const allSourcesId = useId();
+  const limit = useQuery(contentLimitOptions()).data?.max_content_rating;
   return (
     <div className="grid gap-5">
       {isAdmin ? (
@@ -58,7 +63,14 @@ export function GrantsEditor({
           />
         ))}
       </div>
-      <Field label="Content up to" hint="Works rated above this are hidden everywhere: search, browse and library.">
+      <Field
+        label="Content up to"
+        hint={
+          limit && rank(limit) < rank(value.content_rating_ceiling)
+            ? `The instance's content limit is lower: the catalogue shows nothing above ${ratingLabel(limit).toLowerCase()}, whatever is chosen here.`
+            : "Works rated above this are hidden everywhere: search, browse and library."
+        }
+      >
         {(aria) => (
           <NativeSelect
             {...aria}

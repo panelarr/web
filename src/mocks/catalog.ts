@@ -154,6 +154,12 @@ export function coverSvg(entry: S["CatalogEntry"], i: number): string {
 
 const RATING_ORDER: S["EntryContentRating"][] = ["safe", "suggestive", "erotic", "pornographic"];
 
+/** Whether the instance's content limit, if any, lets an entry show. */
+export function withinLimit(rating: S["EntryContentRating"], limit: S["CatalogSettings"]): boolean {
+  if (rating === "unknown") return !limit.hide_unrated;
+  return !limit.max_content_rating || withinCeiling(rating, limit.max_content_rating);
+}
+
 /** Whether a user with this ceiling may see an entry (unknown ratings are shown). */
 export function withinCeiling(rating: S["EntryContentRating"], ceiling: S["ContentRating"]): boolean {
   if (rating === "unknown") return true;

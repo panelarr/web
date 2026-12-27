@@ -21,6 +21,9 @@ import { MetaNetwork } from "@/features/network/meta-network";
 import { MetaConnectionPanel } from "@/features/setup/meta-connection";
 
 // Loaded with its tab: the first visit's download has a budget.
+const ContentLimitCard = lazy(() =>
+  import("@/features/admin/content-limit-card").then((m) => ({ default: m.ContentLimitCard })),
+);
 const JoinsPanel = lazy(() => import("@/features/joins/joins-panel").then((m) => ({ default: m.JoinsPanel })));
 
 /** The metadata service's sections beyond its overview. */
@@ -82,6 +85,9 @@ function MetadataPage() {
             </CardContent>
           </Card>
           <MetaHealthCard />
+          <Suspense fallback={<Loading />}>
+            <ContentLimitCard />
+          </Suspense>
         </TabsContent>
         <TabsContent value="providers" className="mt-4">
           <ProvidersPanel search={search} />

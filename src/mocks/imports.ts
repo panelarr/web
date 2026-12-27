@@ -177,6 +177,8 @@ function visibleItem(found: MockImport, item: S["ImportItem"]): S["ImportItem"] 
   return { ...rest, outcome: "pending", candidates: [] };
 }
 
+export const OVER_LIMIT = "the work is above the content limit of this instance";
+
 function outcomesOf(found: MockImport): S["ImportOutcomeCount"][] {
   const counts = new Map<S["ImportOutcome"], S["ImportOutcomeCount"]>();
   for (const raw of found.items) {
@@ -190,6 +192,10 @@ function outcomesOf(found: MockImport): S["ImportOutcomeCount"][] {
     };
     count.series += 1;
     if (item.result === "skipped") count.skipped = (count.skipped ?? 0) + 1;
+    // As the server: the refusals by the content limit are counted by their message.
+    if (item.outcome === "not_allowed" && item.message === OVER_LIMIT) {
+      count.above_instance_limit = (count.above_instance_limit ?? 0) + 1;
+    }
     count.chapters_read += item.chapters_read;
     count.bookmarks += item.bookmarks;
     counts.set(item.outcome, count);
@@ -790,11 +796,12 @@ export function importOperations(requireUser: () => S["User"] | Response, given:
       const found = mine(params.id);
       if (found instanceof Response) return found;
       const imp = found.import;
-      if (imp.format !== "list" || imp.state === "draft") {
-        return problem(409, "import_state", "Not in that state", "only a list can be matched again");
-      }
       const body = (await request.json()) as S["ImportRematch"];
       const outcomes: string[] = body.outcomes ?? ["not_found"];
+      const refusedOnly = outcomes.every((outcome) => outcome === "not_allowed");
+      if (imp.state === "draft" || (imp.format !== "list" && !refusedOnly)) {
+        return problem(409, "import_state", "Not in that state", "only a list can be matched again");
+      }
       const open = found.items.filter((item) => !item.result && outcomes.includes(item.outcome));
       if (open.length === 0) {
         return problem(409, "import_nothing_to_match", "Nothing to match", "no item with these outcomes is left");
