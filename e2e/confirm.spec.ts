@@ -25,15 +25,29 @@ const box = async (locator: Locator) => {
   return found;
 };
 
+/** A pause, as someone who reads makes it: a busy machine draws late, so it's counted in frames. */
+const pause = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        let left = 45;
+        const drawn = () => (left-- > 0 ? requestAnimationFrame(drawn) : done());
+        drawn();
+      }),
+  );
+
+/** The page stops answering between the taps: before the question is painted, or once it shows. */
+type Stall = "before it shows" | "once it shows";
+
 /**
  * Two quick taps on the opener, placed where the question's confirm button appears; then one
  * more, meant, after a pause.
  */
-async function doubleTap(page: Page, opener: Locator, confirm: Locator, sent: string[]) {
+async function doubleTap(page: Page, opener: Locator, confirm: Locator, sent: string[], stall?: Stall) {
   // Where the button opens.
   await opener.click();
   await expect(confirm).toBeEnabled();
-  await page.waitForTimeout(500);
+  await pause(page);
   const target = await box(confirm);
   await page.keyboard.press("Escape");
   await expect(confirm).toBeHidden();
@@ -54,10 +68,22 @@ async function doubleTap(page: Page, opener: Locator, confirm: Locator, sent: st
   expect(Math.abs(y - (target.y + target.height / 2))).toBeLessThan(target.height / 2);
   const before = sent.length;
 
-  await page.touchscreen.tap(x, y);
+  // Long enough since the last press here, too.
+  await pause(page);
+  if (stall) {
+    await page.evaluate((shown) => {
+      const block = () => {
+        const until = performance.now() + 900;
+        while (performance.now() < until);
+      };
+      window.addEventListener("click", () => (shown ? setTimeout(block, 80) : block()), { capture: true, once: true });
+    }, stall === "once it shows");
+  }
+  // Not waited for: a stalled page answers the first one late.
+  const first = page.touchscreen.tap(x, y);
   await page.waitForTimeout(150);
-  await page.touchscreen.tap(x, y);
-  await page.waitForTimeout(500);
+  await Promise.all([first, page.touchscreen.tap(x, y)]);
+  await pause(page);
   expect(sent.slice(before)).toEqual([]);
   await expect(confirm).toBeVisible();
 
@@ -71,6 +97,25 @@ test("a double tap joins nothing: one pair", async ({ page }) => {
   const opener = page.getByRole("button", { name: /^Join: The Lantern Keeper/ });
   await doubleTap(page, opener, page.getByRole("dialog").getByRole("button", { name: "Join", exact: true }), sent);
 });
+
+for (const stall of ["before it shows", "once it shows"] as const) {
+  test(`a double tap joins nothing: the page stalls ${stall}`, async ({ page }) => {
+    const sent = writes(page);
+    await page.goto("/admin/metadata?tab=joins&mock=joins");
+    const opener = page.getByRole("button", { name: /^Join: The Lantern Keeper/ });
+    const confirm = page.getByRole("dialog").getByRole("button", { name: "Join", exact: true });
+    await doubleTap(page, opener, confirm, sent, stall);
+  });
+
+  test(`a double tap merges nothing: the page stalls ${stall}`, async ({ page }) => {
+    const sent = writes(page);
+    await page.goto("/admin/metadata?tab=duplicates&mock=ready");
+    await page.getByRole("list", { name: "Pairs" }).getByRole("link").first().click();
+    const opener = page.getByRole("button", { name: "Merge", exact: true });
+    const confirm = page.getByRole("dialog").getByRole("button", { name: "Merge for good" });
+    await doubleTap(page, opener, confirm, sent, stall);
+  });
+}
 
 test("a double tap joins nothing: all safe pairs", async ({ page }) => {
   const sent = writes(page);

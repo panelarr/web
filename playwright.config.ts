@@ -7,8 +7,8 @@ const port = Number(process.env.E2E_PORT || 5174);
 const previewPort = Number(process.env.E2E_PREVIEW_PORT || 4174);
 
 /**
- * The reader's, the library views', the imports' and single sign-on's specs also run on iOS Safari's engine whenever WebKit is installed
- * (`pnpm exec playwright install webkit`); `E2E_WEBKIT=0` leaves it out, `E2E_WEBKIT=1` insists on it.
+ * The reader's, the library views', the imports', single sign-on's and the confirm buttons' specs also run on
+ * iOS Safari's engine whenever WebKit is installed (`pnpm exec playwright install webkit`); `E2E_WEBKIT=0` leaves it out, `E2E_WEBKIT=1` insists on it.
  */
 function webkitInstalled(): boolean {
   try {
@@ -50,12 +50,14 @@ export default defineConfig({
       testIgnore: /csp\.spec/,
       use: { ...devices["Pixel 7"], viewport: { width: 360, height: 740 } },
     },
-    // The reader, library views, imports and single sign-on on iOS Safari's engine, when WebKit is installed (see above).
+    // The reader, library views, imports, single sign-on and confirm buttons on iOS Safari's engine, when WebKit is
+    // installed (see above).
     ...(webkit
       ? [
           {
             name: "phone-webkit",
-            testMatch: /(reader(-stability|-resume)?|strip-preload|library-views|imports|import-lists|sso)\.spec/,
+            testMatch:
+              /(reader(-stability|-resume)?|strip-preload|library-views|imports|import-lists|sso|confirm)\.spec/,
             use: { ...devices["iPhone 13"], viewport: { width: 375, height: 740 } },
           },
         ]
