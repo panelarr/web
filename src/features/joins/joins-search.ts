@@ -6,7 +6,7 @@
 export const JOIN_STATES = ["open", "safe", "held", "queued", "apart", "joined"] as const;
 export type JoinState = (typeof JOIN_STATES)[number];
 
-/** Which pairs the joins page lists (?tab=joins&show=…). */
+/** Which pairs the joins page lists (?tab=joins&state=…). */
 export interface JoinsSearch {
   /** Everything still to decide or waiting, unless set. */
   state?: Exclude<JoinState, "open">;

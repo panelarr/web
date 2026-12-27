@@ -130,7 +130,7 @@ pair with the settings in the form, without saving them.
 
 Merging two catalogue entries (above, or by the metadata service itself) leaves a library with a
 title for each. The server finds these pairs and the Joins tab, next to Duplicates, lists them
-(`show` in the URL: to decide, safe, need a look, waiting, kept apart, joined): the title that
+(`state` in the URL: to decide, safe, need a look, waiting, kept apart, joined): the title that
 stays and the one that joins it side by side, with cover, followers, chapters, files and the
 attached series of each source. A pair the server doesn't join with the others says why.
 
@@ -140,7 +140,21 @@ backup. A pair with reasons against it also asks the admin to confirm that the t
 title. A pair is sent with the revision the admin saw: when the server answers that it changed,
 the dialog shows it anew and waits for another press. "Join all safe" sends the time of the list
 (`found_before`), so pairs found or changed since are left out. **Keep apart** needs no
-confirmation: it can be taken back.
+confirmation: it can be taken back. **Stop keeping apart** asks first while joining automatically
+is on (or can't be read), since the pair may then be joined by itself.
+
+When a reply is lost, the app reads the server again before saying what happened: the pair after
+**Join**, the setting after turning automatic joining on or off. The setting is also read again
+when the page is come back to, and is called unknown while it can't be read.
+
+### Confirming what can't be undone
+
+A question opens where the finger or the pointer already is, so the second press of a double tap
+or double click could answer it unread. The confirm buttons of joining, merging and applying an
+import, and every `AlertDialogAction`, refuse a press that carries on from one made elsewhere and
+take only one press of a double click (`src/lib/deliberate-press.ts`). There is no waiting time,
+and the keyboard and assistive technology aren't affected. Use it (`onClickCapture`) on any new
+button of this kind.
 
 Open pages follow the `work.joined` event. The series page moves to the address of the title that
 stayed (old addresses do too), the library and lists reload, and the reader stays on the page

@@ -3,7 +3,7 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Layers, Loader2, Merge, RotateCcw, Split } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import { $api, api } from "@/api/client";
 import { errorMessage, isApiError } from "@/api/errors";
@@ -14,8 +14,9 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
+import { deliberatePress } from "@/lib/deliberate-press";
 import { formatDateTime, formatNumber } from "@/lib/format";
-import { AutomaticDialog, JoinDialog, JoinSafeDialog, pairs, refreshJoins } from "./dialogs";
+import { AutomaticDialog, findJoin, JoinDialog, JoinSafeDialog, pairs, refreshJoins, TakeBackDialog } from "./dialogs";
 import { JOIN_STATES, type JoinState, type JoinsSearch } from "./joins-search";
 import { problemText, reasonText } from "./reasons";
 import { type Join, Sides } from "./sides";
@@ -149,20 +150,64 @@ export function JoinsPanel({ search, onSearch }: { search: JoinsSearch; onSearch
   );
 }
 
+const settingsOptions = () => $api.queryOptions("get", "/system/joins/settings");
+
+/** Whether safe pairs are joined automatically, read from the server now; unset when it can't be. */
+function useReadAutomatic() {
+  const queryClient = useQueryClient();
+  return () =>
+    queryClient.fetchQuery({ ...settingsOptions(), staleTime: 0, retry: false }).then(
+      (settings) => settings.automatic,
+      () => undefined,
+    );
+}
+
 function AutomaticSetting() {
   const id = useId();
   const queryClient = useQueryClient();
-  const settings = $api.useQuery("get", "/system/joins/settings");
+  // Another admin may change it: read again when the page is come back to.
+  const settings = $api.useQuery("get", "/system/joins/settings", {}, { refetchOnWindowFocus: "always" });
+  const { refetch } = settings;
+  useEffect(() => {
+    const read = () => void refetch({ cancelRefetch: false });
+    window.addEventListener("focus", read);
+    return () => window.removeEventListener("focus", read);
+  }, [refetch]);
   const [asking, setAsking] = useState(false);
+  // What was asked for when saving failed, and why.
+  const [failure, setFailure] = useState<{ wanted: boolean; error: unknown }>();
+  const saved = (automatic: boolean) => {
+    setAsking(false);
+    void refreshJoins(queryClient);
+    toast.success(automatic ? "Safe pairs are now joined automatically." : "Joining automatically is off.");
+  };
   const save = $api.useMutation("put", "/system/joins/settings", {
-    onSuccess: (saved) => {
-      setAsking(false);
-      queryClient.setQueryData($api.queryOptions("get", "/system/joins/settings").queryKey, saved);
-      void refreshJoins(queryClient);
-      toast.success(saved.automatic ? "Safe pairs are now joined automatically." : "Joining automatically is off.");
+    onSuccess: (answer) => {
+      queryClient.setQueryData(settingsOptions().queryKey, answer);
+      saved(answer.automatic);
+    },
+    // A lost reply doesn't say whether it was saved: the server is asked what it has.
+    onError: async (error, { body }) => {
+      const read = await refetch();
+      if (!read.isError && read.data?.automatic === body.automatic) saved(body.automatic);
+      else setFailure({ wanted: body.automatic, error });
     },
   });
+  // A failed read leaves the last answer behind: it isn't shown as how things are.
+  const unknown = settings.isError;
   const on = settings.data?.automatic === true;
+  const send = (automatic: boolean) => {
+    if (save.isPending) return;
+    setFailure(undefined);
+    save.mutate({ body: { automatic } });
+  };
+  const problem =
+    failure && (unknown || failure.wanted !== on) ? (
+      <ErrorAlert
+        error={failure.error}
+        title={unknown ? "It isn't known whether it was saved" : failure.wanted ? "Not turned on" : "Not turned off"}
+      />
+    ) : null;
   return (
     <Card>
       <CardContent className="grid gap-2">
@@ -170,31 +215,34 @@ function AutomaticSetting() {
           <Switch
             id={id}
             checked={on}
-            disabled={!settings.data || save.isPending}
+            disabled={!settings.data || unknown}
             aria-describedby={`${id}-help`}
             onCheckedChange={(next) => {
-              save.reset();
+              if (save.isPending) return;
+              setFailure(undefined);
               if (next) setAsking(true);
-              else save.mutate({ body: { automatic: false } });
+              else send(false);
             }}
             className="mt-0.5"
           />
           <div className="grid gap-1">
             <Label htmlFor={id}>Join safe pairs automatically</Label>
             <p id={`${id}-help`} className="text-sm text-muted-foreground">
-              Off unless you turn it on. Turning it off stops what hasn't started.
+              {unknown
+                ? "It isn't known whether this is on: the setting couldn't be read."
+                : "Off unless you turn it on. Turning it off stops what hasn't started."}
             </p>
           </div>
         </div>
-        {settings.error ? <ErrorAlert error={settings.error} onRetry={() => void settings.refetch()} /> : null}
-        {save.error && !asking ? <ErrorAlert error={save.error} title="Not saved" /> : null}
+        {settings.error ? <ErrorAlert error={settings.error} onRetry={() => void refetch()} /> : null}
+        {asking ? null : problem}
       </CardContent>
       {asking ? (
         <AutomaticDialog
           onClose={() => setAsking(false)}
-          onConfirm={() => save.mutate({ body: { automatic: true } })}
+          onConfirm={() => send(true)}
           pending={save.isPending}
-          error={save.error}
+          problem={problem}
         />
       ) : null}
     </Card>
@@ -241,6 +289,16 @@ function JoinTask({ taskId }: { taskId: string }) {
   );
 }
 
+/** What happens to a pair that isn't kept apart any more. */
+function afterTakingBack(automatic: boolean | undefined, pair: Join) {
+  if (automatic === false) return "Listed to decide again.";
+  if (pair.state === "asked") return "No longer kept apart. It is waiting to be joined.";
+  if (pair.reasons.length > 0) return "Listed to decide again. With reasons against it, it isn't joined by itself.";
+  return automatic
+    ? "No longer kept apart. Joining automatically is on, so it may be joined by itself."
+    : "No longer kept apart. If joining automatically is on, it may be joined by itself.";
+}
+
 function PairCard({ join, onJoin }: { join: Join; onJoin: () => void }) {
   const queryClient = useQueryClient();
   const name = `${join.kept.title} and ${join.joined.title}`;
@@ -261,14 +319,30 @@ function PairCard({ join, onJoin }: { join: Join; onJoin: () => void }) {
     },
     onError: failed,
   });
+  const readAutomatic = useReadAutomatic();
+  const [takingBack, setTakingBack] = useState<{ automatic: boolean | undefined }>();
+  const [reading, setReading] = useState(false);
   const allow = $api.useMutation("delete", "/system/joins/{join_id}/apart", {
-    onSuccess: () => {
+    onSuccess: async () => {
+      setTakingBack(undefined);
       void refreshJoins(queryClient);
-      toast.success("Listed to decide again.");
+      // Read after the fact: another admin may have changed the setting meanwhile.
+      const [automatic, now] = await Promise.all([readAutomatic(), findJoin(join.id).catch(() => undefined)]);
+      toast.success(afterTakingBack(automatic, now ?? join));
     },
-    onError: failed,
+    onError: (error) => {
+      setTakingBack(undefined);
+      failed(error);
+    },
   });
   const params = { params: { path: { join_id: join.id } } };
+  const takeBack = async () => {
+    setReading(true);
+    const automatic = await readAutomatic();
+    setReading(false);
+    if (automatic === false) allow.mutate(params);
+    else setTakingBack({ automatic });
+  };
   // A task that gave up leaves its pairs waiting: they can be asked for again.
   const task = useTask(join.state === "asked" ? join.task_id : undefined);
   const stalled = task.data?.state === "failed" || task.data?.state === "cancelled";
@@ -310,8 +384,9 @@ function PairCard({ join, onJoin }: { join: Join; onJoin: () => void }) {
             {join.state === "apart" ? (
               <Button
                 variant="outline"
-                disabled={allow.isPending}
-                onClick={() => allow.mutate(params)}
+                disabled={allow.isPending || reading}
+                onClickCapture={deliberatePress}
+                onClick={() => void takeBack()}
                 aria-label={`Stop keeping apart: ${name}`}
               >
                 <RotateCcw aria-hidden />
@@ -321,6 +396,7 @@ function PairCard({ join, onJoin }: { join: Join; onJoin: () => void }) {
               <Button
                 variant="outline"
                 disabled={apart.isPending}
+                onClickCapture={deliberatePress}
                 onClick={() => apart.mutate(params)}
                 aria-label={`Keep apart: ${name}`}
               >
@@ -337,6 +413,15 @@ function PairCard({ join, onJoin }: { join: Join; onJoin: () => void }) {
           </div>
         )}
       </CardContent>
+      {takingBack ? (
+        <TakeBackDialog
+          join={join}
+          automatic={takingBack.automatic}
+          onClose={() => setTakingBack(undefined)}
+          onConfirm={() => allow.mutate(params)}
+          pending={allow.isPending}
+        />
+      ) : null}
     </Card>
   );
 }

@@ -204,6 +204,137 @@ describe("titles that became one", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  /** The switch, once the setting is read. */
+  const automaticSwitch = async () => {
+    const toggle = await screen.findByRole("switch", { name: "Join safe pairs automatically" });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    return toggle;
+  };
+  /** The setting is saved, and the answer never arrives. */
+  const replyLost = () =>
+    server.use(
+      http.put(
+        mockUrl("/system/joins/settings"),
+        async ({ request }) => {
+          db().joinAutomatic = ((await request.json()) as { automatic: boolean }).automatic;
+          return HttpResponse.error();
+        },
+        { once: true },
+      ),
+    );
+  const unreadable = () => server.use(http.get(mockUrl("/system/joins/settings"), () => HttpResponse.error()));
+
+  it.each([true, false])("shows what the server has when the reply to a save is lost (turning on: %s)", async (on) => {
+    db().joinAutomatic = !on;
+    await renderApp("/admin/metadata?tab=joins");
+    const toggle = await automaticSwitch();
+    replyLost();
+    await userEvent.click(toggle);
+    if (on) await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Turn on" }));
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", String(on)));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Not (turned|saved)/)).not.toBeInTheDocument();
+  });
+
+  it("says it isn't known whether automatic joining is on when it can't be read", async () => {
+    await renderApp("/admin/metadata?tab=joins");
+    const toggle = await automaticSwitch();
+    replyLost();
+    unreadable();
+    await userEvent.click(toggle);
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Turn on" }));
+    expect(
+      await within(dialog).findByText("It isn't known whether it was saved", {}, { timeout: 15_000 }),
+    ).toBeVisible();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("It isn't known whether this is on: the setting couldn't be read.")).toBeInTheDocument();
+    expect(toggle).toBeDisabled();
+  }, 30_000);
+
+  it("notices that another admin turned automatic joining on, when the window is come back to", async () => {
+    await renderApp("/admin/metadata?tab=joins");
+    const toggle = await automaticSwitch();
+    db().joinAutomatic = true;
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(toggle).toBeChecked());
+  });
+
+  it("asks before letting a pair go while safe pairs are joined automatically", async () => {
+    pair(3).state = "apart";
+    db().joinAutomatic = true;
+    let taken = 0;
+    server.events.on("request:start", ({ request }) => {
+      if (request.method === "DELETE") taken++;
+    });
+    await renderApp("/admin/metadata?tab=joins&state=apart");
+    const button = within(await card(3)).getByRole("button", { name: /^Stop keeping apart:/ });
+    await userEvent.click(button);
+    const dialog = await screen.findByRole("dialog", { name: "Stop keeping these two apart?" });
+    expect(dialog).toHaveTextContent(/may then be joined into .* by itself/);
+    expect(within(dialog).getByText("Joining can't be undone with a button")).toBeInTheDocument();
+    expect(taken).toBe(0);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(button).toHaveFocus());
+    expect(pair(3).state).toBe("apart");
+
+    await userEvent.click(button);
+    await userEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Stop keeping apart" }),
+    );
+    expect(
+      await screen.findByText("No longer kept apart. Joining automatically is on, so it may be joined by itself."),
+    ).toBeInTheDocument();
+    expect(taken).toBe(1);
+  });
+
+  it("says a join was queued when only its reply was lost", async () => {
+    await renderApp("/admin/metadata?tab=joins");
+    await userEvent.click(within(await card(0)).getByRole("button", { name: /^Join:/ }));
+    server.use(
+      http.post(mockUrl("/system/joins/:id/join"), () => {
+        askJoins(db(), [pair(0)]);
+        return HttpResponse.error();
+      }),
+    );
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Join" }));
+    expect(await screen.findByText("Queued to be joined.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText("Not joined")).not.toBeInTheDocument();
+  });
+
+  it("doesn't say nothing was queued when no answer came", async () => {
+    await renderApp("/admin/metadata?tab=joins");
+    server.use(http.post(mockUrl("/system/joins/join-safe"), () => HttpResponse.error()));
+    await userEvent.click(await screen.findByRole("button", { name: "Join all safe (2)" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Join 2 pairs" }));
+    expect(await within(dialog).findByText("No answer: the pairs may have been queued")).toBeInTheDocument();
+  });
+
+  it("sends one join for a double click, and keeps one pair apart for another", async () => {
+    const sent = sentJoins();
+    await renderApp("/admin/metadata?tab=joins");
+    // A press with a position, as a mouse makes it: see deliberatePress.
+    const at = (target: Element) => ({ target, coords: { clientX: 40, clientY: 300 } });
+    const keep = within(await card(0)).getByRole("button", { name: /^Keep apart:/ });
+    const next = within(await card(2)).getByRole("button", { name: /^Keep apart:/ });
+    await userEvent.pointer({ keys: "[MouseLeft]", ...at(keep) });
+    // The list moved up: the next pair's button is under the pointer now.
+    await userEvent.pointer({ keys: "[MouseLeft]", ...at(next) });
+    await waitFor(() => expect(pair(0).state).toBe("apart"));
+    expect(pair(2).state).toBe("found");
+
+    await userEvent.click(within(await card(2)).getByRole("button", { name: /^Join:/ }));
+    const confirm = within(await screen.findByRole("dialog")).getByRole("button", { name: "Join" });
+    await userEvent.pointer([
+      { keys: "[MouseLeft]", target: confirm, coords: { clientX: 200, clientY: 600 } },
+      { keys: "[MouseLeft]", target: confirm, coords: { clientX: 200, clientY: 600 } },
+    ]);
+    expect(await screen.findByText("Queued to be joined.")).toBeInTheDocument();
+    expect(sent).toHaveLength(1);
+  });
+
   it("links to and from the duplicate catalogue entries", async () => {
     const { router } = await renderApp("/admin/metadata?tab=joins");
     await userEvent.click(await screen.findByRole("link", { name: "Duplicates" }));

@@ -37,6 +37,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { deliberatePress } from "@/lib/deliberate-press";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { type AnswerStore, forgetAnswers, useAnswers } from "./answers";
 import { AnswersBar, LeaveGuard } from "./answers-bar";
@@ -553,7 +554,11 @@ function ApplyQuestion({
         ) : null}
         <AlertDialogFooter>
           <AlertDialogCancel>Not yet</AlertDialogCancel>
-          <Button disabled={first === undefined || apply.pending || saving > 0} onClick={answer}>
+          <Button
+            disabled={first === undefined || apply.pending || saving > 0}
+            onClickCapture={deliberatePress}
+            onClick={answer}
+          >
             {apply.pending ? <Loader2 className="animate-spin" aria-hidden /> : null}
             Apply
           </Button>

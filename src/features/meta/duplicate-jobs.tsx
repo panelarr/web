@@ -25,6 +25,7 @@ import { CancelRunButton } from "@/features/jobs/run-job";
 import { ProgressLine } from "@/features/jobs/run-status";
 import { metaJobs, serverJobs } from "@/features/jobs/service";
 import { JobsContext, POLL, useRun } from "@/features/jobs/use-jobs";
+import { deliberatePress } from "@/lib/deliberate-press";
 
 type Run = components["schemas"]["JobRun"];
 
@@ -629,6 +630,7 @@ function MergeDialog({
                 type="button"
                 variant="destructive"
                 disabled={busy || count === 0}
+                onClickCapture={deliberatePress}
                 onClick={() => check && onMerge(check)}
               >
                 <Merge aria-hidden />

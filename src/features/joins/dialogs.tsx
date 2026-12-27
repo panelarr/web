@@ -19,6 +19,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import { deliberatePress } from "@/lib/deliberate-press";
 import { formatNumber } from "@/lib/format";
 import { reasonText } from "./reasons";
 import type { Join } from "./sides";
@@ -35,7 +36,7 @@ export function CantUndo() {
   return (
     <Alert variant="destructive">
       <AlertTriangle aria-hidden />
-      <AlertTitle>Joining can't be undone with a button</AlertTitle>
+      <AlertTitle className="line-clamp-none">Joining can't be undone with a button</AlertTitle>
       <AlertDescription>Back up the database first. Only a backup brings the two titles back.</AlertDescription>
     </Alert>
   );
@@ -60,16 +61,19 @@ function Confirm({
   disabled?: boolean;
   children?: ReactNode;
 }) {
+  // There is no trigger for the dialog to give focus back to: it remembers what had it.
+  const [opener] = useState(() => document.activeElement);
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[85dvh] overflow-y-auto">
-        <form
-          className="grid gap-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!pending && !disabled) onConfirm();
-          }}
-        >
+      <DialogContent
+        className="max-h-[85dvh] overflow-y-auto"
+        onCloseAutoFocus={(event) => {
+          if (!(opener instanceof HTMLElement) || !opener.isConnected) return;
+          event.preventDefault();
+          opener.focus();
+        }}
+      >
+        <div className="grid gap-4">
           <DialogHeader>
             <DialogTitle className="[overflow-wrap:anywhere]">{title}</DialogTitle>
             <DialogDescription className="[overflow-wrap:anywhere]">{description}</DialogDescription>
@@ -81,23 +85,24 @@ function Confirm({
             <Button type="button" variant="ghost" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={pending || disabled}>
+            {/* Not a form's submit button: Enter elsewhere in the dialog must not join. */}
+            <Button type="button" disabled={pending || disabled} onClickCapture={deliberatePress} onClick={onConfirm}>
               {pending ? <Loader2 className="animate-spin" aria-hidden /> : <Merge aria-hidden />}
               {confirm}
             </Button>
           </DialogFooter>
-        </form>
+        </div>
       </DialogContent>
     </Dialog>
   );
 }
 
-/** The pair as it is now, wherever it is listed. */
-async function findJoin(id: string): Promise<Join | undefined> {
+/** The pair as it is now, among the open ones or in another list. */
+export async function findJoin(id: string, state: "open" | "joined" = "open"): Promise<Join | undefined> {
   let token = "";
   do {
     const { data } = await api.GET("/system/joins", {
-      params: { query: { state: "open", page_size: 100, ...(token ? { page_token: token } : {}) } },
+      params: { query: { state, page_size: 100, ...(token ? { page_token: token } : {}) } },
     });
     const found = data?.joins.find((j) => j.id === id);
     if (found) return found;
@@ -105,6 +110,9 @@ async function findJoin(id: string): Promise<Join | undefined> {
   } while (token);
   return undefined;
 }
+
+/** No answer, or none from the server itself: it may have done what was asked. */
+const unanswered = (error: unknown) => !isApiError(error) || error.status < 400 || error.status >= 500;
 
 const line = (side: Join["kept"]) =>
   [
@@ -135,6 +143,8 @@ export function JoinDialog({
   const [changed, setChanged] = useState(false);
   const [sure, setSure] = useState(false);
   const [reading, setReading] = useState(false);
+  // After a failure that doesn't say what the server did, whether reading the pair told.
+  const [unknown, setUnknown] = useState(false);
   const held = shown.reasons.length > 0;
   const send = $api.useMutation("post", "/system/joins/{join_id}/join", {
     onSuccess: (queued) => {
@@ -155,6 +165,25 @@ export function JoinDialog({
           return;
         }
         toast.error("This pair changed and is listed anew. Nothing was joined.");
+      } else if (unanswered(error)) {
+        setReading(true);
+        try {
+          const now = await findJoin(join.id);
+          if (now?.state === "asked") {
+            toast.success("Queued to be joined.");
+            onQueued(now.task_id);
+          } else if (!now) {
+            if (!(await findJoin(join.id, "joined"))) setUnknown(true);
+            else {
+              toast.success("These two are joined.");
+              onClose();
+            }
+          }
+        } catch {
+          setUnknown(true);
+        }
+        setReading(false);
+        return;
       } else if (isApiError(error, "kept_apart")) {
         toast.error("The two are kept apart. Nothing was joined.");
       } else if (isApiError(error, "already_joined")) {
@@ -180,6 +209,7 @@ export function JoinDialog({
       onClose={onClose}
       onConfirm={() => {
         setChanged(false);
+        setUnknown(false);
         send.mutate({
           params: { path: { join_id: shown.id } },
           body: { revision: shown.revision ?? "", ...(held ? { force: true } : {}) },
@@ -192,11 +222,13 @@ export function JoinDialog({
       {changed ? (
         <Alert>
           <AlertTriangle aria-hidden />
-          <AlertTitle>This pair changed since you looked</AlertTitle>
+          <AlertTitle className="line-clamp-none">This pair changed since you looked</AlertTitle>
           <AlertDescription>Nothing was joined. Compare it again, then decide.</AlertDescription>
         </Alert>
       ) : null}
-      {send.error && !handled ? <ErrorAlert error={send.error} title="Not joined" /> : null}
+      {send.error && !handled && !reading ? (
+        <ErrorAlert error={send.error} title={unknown ? "No answer: it may have been queued" : "Not joined"} />
+      ) : null}
       <dl className="grid gap-2 text-sm [overflow-wrap:anywhere]">
         <div>
           <dt className="font-medium">Stays: {shown.kept.title}</dt>
@@ -252,6 +284,7 @@ export function JoinSafeDialog({
       );
       onQueued(task_id);
     },
+    onError: () => void refreshJoins(queryClient),
   });
   return (
     <Confirm
@@ -262,7 +295,12 @@ export function JoinSafeDialog({
       confirm={`Join ${pairs(count)}`}
       pending={send.isPending}
     >
-      {send.error ? <ErrorAlert error={send.error} title="Nothing was queued" /> : null}
+      {send.error ? (
+        <ErrorAlert
+          error={send.error}
+          title={unanswered(send.error) ? "No answer: the pairs may have been queued" : "Nothing was queued"}
+        />
+      ) : null}
     </Confirm>
   );
 }
@@ -271,12 +309,12 @@ export function AutomaticDialog({
   onClose,
   onConfirm,
   pending,
-  error,
+  problem,
 }: {
   onClose: () => void;
   onConfirm: () => void;
   pending: boolean;
-  error: unknown;
+  problem: ReactNode;
 }) {
   return (
     <Confirm
@@ -287,7 +325,41 @@ export function AutomaticDialog({
       confirm="Turn on"
       pending={pending}
     >
-      {error ? <ErrorAlert error={error} title="Not turned on" /> : null}
+      {problem}
     </Confirm>
+  );
+}
+
+/** Before a pair kept apart is let go while safe pairs are joined without asking. */
+export function TakeBackDialog({
+  join,
+  automatic,
+  onClose,
+  onConfirm,
+  pending,
+}: {
+  join: Join;
+  /** Unset when the setting couldn't be read. */
+  automatic: boolean | undefined;
+  onClose: () => void;
+  onConfirm: () => void;
+  pending: boolean;
+}) {
+  return (
+    <Confirm
+      title="Stop keeping these two apart?"
+      description={
+        <>
+          {automatic
+            ? "Joining automatically is on, so "
+            : "It isn't known whether joining automatically is on. If it is, "}
+          “{join.joined.title}” may then be joined into “{join.kept.title}” by itself, without asking again.
+        </>
+      }
+      onClose={onClose}
+      onConfirm={onConfirm}
+      confirm="Stop keeping apart"
+      pending={pending}
+    />
   );
 }
