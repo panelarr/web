@@ -11,12 +11,15 @@ export function Field({
   label,
   hint,
   error,
+  announce,
   className,
   children,
 }: {
   label: ReactNode;
   hint?: ReactNode;
   error?: string | undefined;
+  /** Reads the error out as it appears, for one that isn't about what was just typed. */
+  announce?: boolean;
   className?: string;
   children: (props: { id: string; "aria-invalid"?: true; "aria-describedby"?: string }) => ReactNode;
 }) {
@@ -40,7 +43,7 @@ export function Field({
         </p>
       ) : null}
       {error ? (
-        <p id={errorId} className="text-xs text-destructive">
+        <p id={errorId} role={announce ? "alert" : undefined} className="text-xs text-destructive">
           {error}
         </p>
       ) : null}

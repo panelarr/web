@@ -58,7 +58,7 @@ behave as on a real server. Pick a starting point with `?mock=<scenario>` (it la
 | Scenario | Starts as |
 |---|---|
 | `ready` (default) | Set up, signed in as the admin (`admin` / `password123`) |
-| `fresh` | A new install: no accounts, nothing connected |
+| `fresh` | A new install: no accounts, nothing connected; the setup code is `ACDE-FGHJ-KMNP-QRTV` |
 | `signed-out` | Set up, nobody signed in |
 | `user` | Signed in as `reader`, a user without admin rights |
 | `degraded` | Signed in, but the metadata service has no entries yet |

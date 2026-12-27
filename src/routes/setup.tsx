@@ -3,16 +3,17 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { Check, Loader2 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { $api, api } from "@/api/client";
-import { isApiError } from "@/api/errors";
+import { type ApiError, isApiError } from "@/api/errors";
 import { hasSessionHint, setupQuery } from "@/auth/session";
 import { AuthLayout } from "@/components/auth-layout";
-import { formValues, PasswordConfirm, TextField } from "@/components/form";
+import { Field, formValues, PasswordConfirm, TextField } from "@/components/form";
 import { ErrorAlert } from "@/components/states";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { MetaConnectionPanel } from "@/features/setup/meta-connection";
 import { PluginsPanel } from "@/features/setup/plugins-panel";
 import { cn } from "@/lib/utils";
@@ -82,7 +83,7 @@ function SetupPage() {
           </li>
         ))}
       </ol>
-      {step === "admin" ? <AdminStep /> : null}
+      {step === "admin" ? <AdminStep codeRequired={status.setup_code_required} /> : null}
       {step === "meta" ? <MetaStep ready={status.meta_ready} configured={status.meta_configured} /> : null}
       {step === "plugins" ? <PluginsStep /> : null}
       {step === "finish" ? <FinishStep ready={status.meta_ready} /> : null}
@@ -118,16 +119,41 @@ function useGoTo() {
   return (step: Step) => navigate({ to: "/setup", search: { step } });
 }
 
-function AdminStep() {
+/** What the server refused about the setup code, if that's what the error is. */
+function setupCodeError(error: ApiError | null): string | undefined {
+  if (!error) return undefined;
+  if (error.code === "setup_code_invalid") return "That isn't the setup code. Check the latest one and try again.";
+  if (error.code === "rate_limited") {
+    const wait = error.retryAfter;
+    const when = wait ? `in ${wait} ${wait === 1 ? "second" : "seconds"}` : "in a moment";
+    return `Too many wrong codes. Try again ${when}.`;
+  }
+  return error.fieldError("setup_code");
+}
+
+function AdminStep({ codeRequired }: { codeRequired: boolean }) {
   const queryClient = useQueryClient();
   const goTo = useGoTo();
   const [mismatch, setMismatch] = useState(false);
+  // A server updated while this page was open asks for a code the page didn't know about.
+  const [refused, setRefused] = useState(false);
+  const codeInput = useRef<HTMLInputElement>(null);
   const create = $api.useMutation("post", "/setup/admin", {
     onSuccess: async () => {
       await queryClient.invalidateQueries();
       await goTo("meta");
     },
+    onError: (error) => {
+      if (isApiError(error, "setup_code_invalid")) setRefused(true);
+    },
   });
+  const askCode = codeRequired || refused;
+  const codeError = askCode ? setupCodeError(create.error as ApiError | null) : undefined;
+  useEffect(() => {
+    if (!codeError) return;
+    codeInput.current?.focus();
+    codeInput.current?.select();
+  }, [codeError]);
   return (
     <StepCard
       title="Create the admin account"
@@ -137,13 +163,59 @@ function AdminStep() {
         className="grid gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          const { username = "", password = "", confirm = "", display_name = "" } = formValues(event.currentTarget);
+          const {
+            username = "",
+            password = "",
+            confirm = "",
+            display_name = "",
+            setup_code = "",
+          } = formValues(event.currentTarget);
           setMismatch(password !== confirm);
           if (password !== confirm) return;
-          create.mutate({ body: { username, password, ...(display_name ? { display_name } : {}) } });
+          create.mutate({
+            body: {
+              username,
+              password,
+              ...(display_name ? { display_name } : {}),
+              ...(setup_code ? { setup_code } : {}),
+            },
+          });
         }}
       >
-        {create.error && !isApiError(create.error, "invalid_request") ? <ErrorAlert error={create.error} /> : null}
+        {create.error && !codeError && !isApiError(create.error, "invalid_request") ? (
+          <ErrorAlert error={create.error} />
+        ) : null}
+        {askCode ? (
+          <Field
+            label="Setup code"
+            error={codeError}
+            announce
+            hint={
+              <>
+                It's in the server's log, on the line starting “first-run setup code:”. With Docker, see{" "}
+                <code className="font-mono">docker compose logs server</code> or{" "}
+                <code className="font-mono">docker logs &lt;container&gt;</code>. A restart makes a new one. If
+                PANELARR_SETUP_CODE is set, enter its value. Capitals, spaces and dashes don't matter.
+              </>
+            }
+          >
+            {(props) => (
+              <Input
+                {...props}
+                ref={codeInput}
+                name="setup_code"
+                className="font-mono"
+                autoComplete="off"
+                autoCapitalize="characters"
+                autoCorrect="off"
+                spellCheck={false}
+                required
+                maxLength={128}
+                autoFocus
+              />
+            )}
+          </Field>
+        ) : null}
         <div className="grid gap-4 sm:grid-cols-2">
           <TextField
             label="Username"
@@ -155,7 +227,7 @@ function AdminStep() {
             minLength={2}
             maxLength={64}
             pattern="[A-Za-z0-9][A-Za-z0-9._\-]*"
-            autoFocus
+            autoFocus={!askCode}
           />
           <TextField label="Display name" name="display_name" error={create.error} maxLength={100} hint="Optional." />
         </div>

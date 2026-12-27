@@ -9,6 +9,12 @@ test("sets up a new install and lands in the library", async ({ page }) => {
   await page.getByLabel("Username").fill("owner");
   await page.getByLabel("Password", { exact: true }).fill("a-good-password");
   await page.getByLabel("Repeat the password").fill("a-good-password");
+  // A wrong setup code is refused at its field; the right one is typed any way.
+  const code = page.getByLabel("Setup code");
+  await code.fill("wrong code");
+  await page.getByRole("button", { name: "Create and continue" }).click();
+  await expect(code).toHaveAccessibleDescription(/That isn't the setup code/);
+  await code.fill("acde fghj-kmnp qrtv");
   await page.getByRole("button", { name: "Create and continue" }).click();
 
   await page.getByLabel("Metadata service URL").fill("http://meta:8901");
