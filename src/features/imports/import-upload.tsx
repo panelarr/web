@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { FileUp, Loader2 } from "lucide-react";
 import { type DragEvent, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/api/client";
-import { ApiError, errorMessage } from "@/api/errors";
+import { ApiError, errorMessage, isApiError } from "@/api/errors";
 import { ErrorAlert } from "@/components/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -80,6 +80,8 @@ export function ImportUpload({ kind, running }: { kind: Kind; running: Import | 
   const inputId = useId();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  // A mutation, so an ended session leads to sign-in, as with every other request.
+  const { mutateAsync } = useMutation({ mutationFn: (file: File) => uploadFile(kind, file) });
 
   const send = async (file: File) => {
     // The server says the same; checking first saves sending 64 MiB for nothing.
@@ -93,13 +95,18 @@ export function ImportUpload({ kind, running }: { kind: Kind; running: Import | 
     }
     setUpload({ kind: "uploading", file });
     try {
-      const { created, earlier } = await uploadFile(kind, file);
+      const { created, earlier } = await mutateAsync(file);
       queryClient.setQueryData(importQuery(created.id).queryKey, created);
       void queryClient.invalidateQueries({ queryKey: importsQuery().queryKey });
       setUpload({ kind: "idle" });
       if (earlier) toast.info("You imported this file before: here is that import.");
       await navigate({ to: "/settings/imports/$importId", params: { importId: created.id } });
     } catch (error) {
+      // On the way to sign-in: trying again here could never work.
+      if (isApiError(error, "unauthenticated")) {
+        setUpload({ kind: "idle" });
+        return;
+      }
       if (error instanceof ApiError && error.code === "import_running") {
         void queryClient.invalidateQueries({ queryKey: importsQuery().queryKey });
       }

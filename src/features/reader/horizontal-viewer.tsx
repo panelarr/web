@@ -34,13 +34,19 @@ export function HorizontalViewer({
   settings: ReaderSettings;
   onMenu: () => void;
   renderStart: () => ReactNode;
-  renderEnd: () => ReactNode;
+  /** `goOn` is for the end's way to the next chapter: call it before leaving. */
+  renderEnd: (goOn: () => void) => ReactNode;
   scroll?: { to: number | "forward" | "back"; id: number } | undefined;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const rtl = settings.direction === "rtl";
   const [height, setHeight] = useState(0);
   const sizes = useRef(new Map<number, { width: number; height: number }>());
+  // Which way the reader's latest move went: on (1), back (-1), or nowhere (0). Only their input
+  // says so: pages changing width, images arriving and a resized screen are no moves of theirs.
+  const way = useRef(0);
+  /** Their latest input tells no direction (the scrollbar, focus): the scroll it causes does. */
+  const byScroll = useRef(false);
   const count = urls.length + 2;
   /** How wide a page is, or the space kept for one not seen yet. One mounted again starts at its own
    * width: at any other it would move what a turn is heading for, over and over. */
@@ -52,7 +58,17 @@ export function HorizontalViewer({
   useLayoutEffect(() => {
     const element = container.current;
     if (!element) return;
-    const update = () => setHeight(element.clientHeight);
+    let width = element.clientWidth;
+    let tall = element.clientHeight;
+    const update = () => {
+      if (element.clientWidth !== width || element.clientHeight !== tall) {
+        width = element.clientWidth;
+        tall = element.clientHeight;
+        way.current = 0;
+        byScroll.current = false;
+      }
+      setHeight(element.clientHeight);
+    };
     update();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(update);
@@ -96,7 +112,51 @@ export function HorizontalViewer({
   // Until the reader moves, nothing is reported: opening saves no progress of its own.
   const moved = useRef(false);
   const last = useRef(0);
+  // The chapter is read once its last page has been shown to a reader going on: where the last
+  // pages fit beside the chapter's end, they never get to the middle of the screen. A screen that
+  // changes size moves the pages by itself, so it says nothing until the reader's next move.
+  // Asking for the next chapter is going on too.
+  /** The last page has been reported, and nothing before it since. */
+  const told = useRef(false);
+  const lastLoaded = () => sizes.current.has(urls.length - 1);
+  /** The last page's box, loaded or not. */
+  const lastPage = () => container.current?.querySelector(`[data-index="${urls.length}"]`)?.firstElementChild;
+  /** Its far edge is on the screen: all of it has been. */
+  const endOnScreen = (page: Element) => {
+    const screen = container.current?.getBoundingClientRect();
+    if (!screen) return false;
+    const box = page.getBoundingClientRect();
+    return rtl
+      ? box.left >= screen.left - 1 && box.left < screen.right
+      : box.right <= screen.right + 1 && box.right > screen.left;
+  };
+  const tellEnd = () => {
+    told.current = true;
+    reported.current = urls.length - 1;
+    onIndexChange(urls.length - 1);
+  };
+  const showEnd = () => {
+    if (way.current <= 0 || landing.current || told.current) return;
+    if (reported.current > urls.length - 1 || !lastLoaded()) return;
+    const page = lastPage();
+    if (page && endOnScreen(page)) tellEnd();
+  };
+  /** The reader asks for the next chapter from the end: with the last page there, this one is read.
+   * One that failed counts, as it does page by page; one still loading doesn't. */
+  const goOn = () => {
+    const page = lastPage();
+    if (told.current || !page || (page.querySelector("img") && !lastLoaded())) return;
+    if (endOnScreen(page)) tellEnd();
+  };
+  const showEndRef = useRef(showEnd);
+  showEndRef.current = showEnd;
+  /** Looks once the screen has been drawn. */
+  const lookSoon = useRef(() => {
+    requestAnimationFrame(() => showEndRef.current());
+  }).current;
 
+  /** The chapter's width when `last` was taken: a place can't be compared across a change of it. */
+  const measured = useRef(0);
   const placeAt = (offset: number): Place | undefined => {
     const item = virtualizer.getVirtualItemForOffset(offset);
     return item && { index: item.index, part: (offset - item.start) / item.size };
@@ -128,6 +188,15 @@ export function HorizontalViewer({
     const lead = placeAt(Math.abs(element.scrollLeft));
     if (lead) last.current = lead.index + lead.part;
   });
+  // Pages changing size shift the place without the reader: it's taken anew.
+  useLayoutEffect(() => {
+    const element = container.current;
+    const total = virtualizer.getTotalSize();
+    if (!element || height === 0 || total === measured.current) return;
+    measured.current = total;
+    const lead = placeAt(Math.abs(element.scrollLeft));
+    if (lead) last.current = lead.index + lead.part;
+  });
 
   // A turn is put where it was going once the scroll has stopped: pages arriving while it runs
   // move the target, and a smooth scroll can end short of it or not start at all (WebKit, right to
@@ -148,6 +217,7 @@ export function HorizontalViewer({
       }
       landing.current = false;
       hold(element);
+      lookSoon();
       // Where it came to rest is where the reader is, even if that took no further scrolling.
       element.dispatchEvent(new Event("scroll"));
     };
@@ -166,11 +236,47 @@ export function HorizontalViewer({
       held.current = undefined;
       landing.current = false;
     };
+    // A wheel or a finger says which way the reader is going, even where nothing is left to scroll.
+    const goes = (along: number) => {
+      way.current = Math.sign(along);
+      lookSoon();
+    };
+    const onWheel = (event: WheelEvent) => {
+      move();
+      byScroll.current = false;
+      // With Ctrl it zooms.
+      if (event.ctrlKey) return;
+      const sideways = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+      const along = sideways ? event.deltaX * (rtl ? -1 : 1) : event.deltaY;
+      if (along !== 0) goes(along);
+    };
+    let touched: number | undefined;
+    const onTouchStart = (event: TouchEvent) => {
+      touched = event.touches.length === 1 ? event.touches[0]?.clientX : undefined;
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      move();
+      byScroll.current = false;
+      const x = event.touches[0]?.clientX;
+      if (touched === undefined || x === undefined || event.touches.length !== 1) return;
+      const along = (touched - x) * (rtl ? -1 : 1);
+      // More than a finger that only rests. Measured from where it last counted, so that a finger
+      // going back says so at once.
+      if (Math.abs(along) <= 10) return;
+      touched = x;
+      goes(along);
+    };
+    // The scrollbar, or the middle button's scrolling.
     const onPress = (event: MouseEvent) => {
-      if (event.target === element) move();
+      if (event.target !== element && event.button !== 1) return;
+      move();
+      way.current = 0;
+      byScroll.current = true;
     };
     const onFocus = (event: FocusEvent) => {
-      if (event.target !== element) move();
+      if (event.target === element) return;
+      move();
+      byScroll.current = true;
     };
     const onScroll = () => {
       if (!moved.current || landing.current) return;
@@ -184,34 +290,55 @@ export function HorizontalViewer({
         const item = virtualizer.getVirtualItems().find((v) => v.start <= middle && v.end > middle);
         if (!item) return;
         // The middle of the screen can be behind the page opened at (near the chapter's end):
-        // going on never takes the place back, nor going back on. Which way it moved is judged by
-        // the page at the start edge and how far into it: pages loading before it don't count.
+        // going on never takes the place back, nor going back on. Where input told no direction,
+        // it's judged by the page at the start edge and how far into it.
         const lead = virtualizer.getVirtualItemForOffset(at);
         if (!lead) return;
         const place = lead.index + (at - lead.start) / lead.size;
-        const bound = place < last.current - 0.01 ? Math.min : Math.max;
+        const total = virtualizer.getTotalSize();
+        if (byScroll.current && total === measured.current && Math.abs(place - last.current) > 0.01)
+          way.current = Math.sign(place - last.current);
+        measured.current = total;
         last.current = place;
-        const page = bound(reported.current, Math.min(urls.length, Math.max(-1, item.index - 1)));
+        const bound = way.current < 0 ? Math.min : Math.max;
+        let page =
+          way.current === 0
+            ? reported.current
+            : bound(reported.current, Math.min(urls.length, Math.max(-1, item.index - 1)));
+        // Nothing reads the chapter but going on, past a last page that has loaded.
+        if (
+          page > reported.current &&
+          page >= urls.length - 1 &&
+          !(way.current > 0 && sizes.current.has(urls.length - 1))
+        )
+          page = Math.max(reported.current, urls.length - 2);
         if (page !== reported.current) {
           reported.current = page;
+          told.current = page >= urls.length - 1;
           onIndexChange(page);
         }
+        showEndRef.current();
       });
     };
     element.addEventListener("scroll", onScroll, { passive: true });
-    element.addEventListener("wheel", move, { passive: true });
-    element.addEventListener("touchmove", move, { passive: true });
+    element.addEventListener("wheel", onWheel, { passive: true });
+    element.addEventListener("touchstart", onTouchStart, { passive: true });
+    element.addEventListener("touchmove", onTouchMove, { passive: true });
     element.addEventListener("mousedown", onPress);
     element.addEventListener("focusin", onFocus);
     return () => {
       element.removeEventListener("scroll", onScroll);
-      element.removeEventListener("wheel", move);
-      element.removeEventListener("touchmove", move);
+      element.removeEventListener("wheel", onWheel);
+      element.removeEventListener("touchstart", onTouchStart);
+      element.removeEventListener("touchmove", onTouchMove);
       element.removeEventListener("mousedown", onPress);
       element.removeEventListener("focusin", onFocus);
       cancelAnimationFrame(frame);
     };
-  }, [virtualizer, urls.length, onIndexChange]);
+  }, [virtualizer, urls.length, onIndexChange, rtl, lookSoon]);
+
+  // A last page can arrive, or come into place, after the reader has turned to it.
+  useEffect(() => lookSoon());
 
   // Most of a screen on or back, landing on a page's edge where that skips nothing. The virtualizer
   // follows its target while pages load; a plain scroll by pixels would be cut short.
@@ -219,6 +346,8 @@ export function HorizontalViewer({
     const element = container.current;
     if (!element) return;
     moved.current = true;
+    way.current = direction === "forward" ? 1 : -1;
+    byScroll.current = false;
     const at = Math.abs(element.scrollLeft);
     const to = Math.max(0, at + (direction === "forward" ? 0.8 : -0.8) * element.clientWidth);
     const item = virtualizer.getVirtualItemForOffset(to);
@@ -248,11 +377,16 @@ export function HorizontalViewer({
     if (!scroll || height === 0 || done.current === scroll.id) return;
     done.current = scroll.id;
     if (typeof scroll.to !== "number") return turnRef.current(scroll.to);
+    // Asked for a page: going on or back to it from here.
+    const from = container.current && virtualizer.getVirtualItemForOffset(Math.abs(container.current.scrollLeft));
+    // Before the page last reported is back, though it can be past the one at the screen's start edge.
+    way.current = scroll.to >= reported.current && scroll.to + 1 > (from?.index ?? 0) ? 1 : -1;
+    byScroll.current = false;
     moved.current = true;
     landing.current = false;
     held.current = { index: scroll.to + 1, part: 0 };
     if (container.current) holdRef.current(container.current);
-  }, [scroll, height]);
+  }, [scroll, height, virtualizer]);
 
   const items = virtualizer.getVirtualItems();
   return (
@@ -265,6 +399,8 @@ export function HorizontalViewer({
       className="absolute inset-0 overflow-x-auto overflow-y-hidden overscroll-contain outline-none"
       data-testid="horizontal-viewer"
       onClick={(event) => {
+        // A button on a page (trying again) does its own thing: it turns nothing.
+        if ((event.target as Element).closest("button, a")) return;
         const rect = event.currentTarget.getBoundingClientRect();
         const x = (event.clientX - rect.left) / rect.width;
         if (settings.tapZones === "off" || (x > 1 / 3 && x < 2 / 3)) onMenu();
@@ -293,7 +429,7 @@ export function HorizontalViewer({
             {item.index === 0 ? (
               <div className="flex h-full w-80 items-center justify-center">{renderStart()}</div>
             ) : item.index === count - 1 ? (
-              <div className="flex h-full w-80 items-center justify-center">{renderEnd()}</div>
+              <div className="flex h-full w-80 items-center justify-center">{renderEnd(goOn)}</div>
             ) : (
               <PageImage
                 url={urls[item.index - 1] as string}
@@ -305,7 +441,8 @@ export function HorizontalViewer({
                 placeholderHeight="100%"
                 placeholderWidth={`${pageWidth(item.index - 1, height || 700)}px`}
                 onSize={(size) => {
-                  if (!sizes.current.has(item.index - 1)) sizes.current.set(item.index - 1, size);
+                  if (size.width > 0 && !sizes.current.has(item.index - 1)) sizes.current.set(item.index - 1, size);
+                  lookSoon();
                 }}
               />
             )}

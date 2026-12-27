@@ -7,6 +7,9 @@ import type { components } from "@/api/schema.gen";
 type S = components["schemas"];
 
 export function pageCount(chapter: S["UnifiedChapter"]): number {
+  // A browser test can ask for chapters of a given length, for this tab.
+  const asked = typeof sessionStorage === "undefined" ? 0 : Number(sessionStorage.getItem("panelarr-mock-pages"));
+  if (asked > 0) return asked;
   return 10 + (Math.round(chapter.number ?? 3) % 5);
 }
 

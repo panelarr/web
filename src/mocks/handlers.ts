@@ -2255,6 +2255,19 @@ export const operations: MockOperation[] = [
     const chapter = found?.list[found.index]?.chapter;
     if (!found || !chapter) return problem(404, "not_found", "Not found");
     const strip = ["manhwa", "manhua", "webtoon"].includes(found.work.type ?? "");
+    // A browser test can ask for one page not to load, for this tab.
+    if (typeof sessionStorage !== "undefined" && sessionStorage.getItem("panelarr-mock-broken-page") === params.index) {
+      return problem(404, "not_found", "Not found");
+    }
+    // Or for one page to be held back until the test lets it go. It then comes narrower than the
+    // space kept for it, as real pages can.
+    if (typeof sessionStorage !== "undefined" && sessionStorage.getItem("panelarr-mock-held-page") === params.index) {
+      while (sessionStorage.getItem("panelarr-mock-held-page") === params.index) await delay(50);
+      return new HttpResponse(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="500" height="1150"><rect width="500" height="1150" fill="#888"/></svg>',
+        { headers: { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" } },
+      );
+    }
     const slow = db().slowPages === true;
     if (slow) await delay(100 + Math.floor(Math.random() * 1400));
     return new HttpResponse(pageSvg(chapter, Number(params.index), strip, slow), {
