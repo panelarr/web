@@ -13,13 +13,16 @@ export interface ReaderState {
   fromWork?: string;
   /** Scrolling on into another chapter in a long strip: the same reader stays. */
   continuing?: boolean;
+  /** A long strip opened again in place: how far into the page it was, in pixels. */
+  offset?: number;
 }
 
 export function readerState(state: unknown): ReaderState {
-  const { fromWork, continuing } = (state ?? {}) as ReaderState;
+  const { fromWork, continuing, offset } = (state ?? {}) as ReaderState;
   return {
     ...(typeof fromWork === "string" ? { fromWork } : {}),
     ...(continuing === true ? { continuing } : {}),
+    ...(typeof offset === "number" && Number.isFinite(offset) ? { offset } : {}),
   };
 }
 

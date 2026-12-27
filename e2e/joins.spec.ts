@@ -51,9 +51,14 @@ test("pairs compared, one joined by keyboard, the safe rest joined, one kept apa
   await all.getByRole("button", { name: "Join 1 pair" }).click();
   await expect(list.getByRole("article")).toHaveCount(1);
 
+  // Also on a short phone.
+  const size = page.viewportSize() ?? { width: 0, height: 0 };
+  if (size.width < 500) await page.setViewportSize({ width: size.width, height: 560 });
   await list.getByRole("button", { name: /^Join anyway:/ }).click();
   const anyway = page.getByRole("dialog", { name: "Join in spite of the reasons against it?" });
   await expect(anyway.getByRole("button", { name: "Join anyway" })).toBeDisabled();
+  // What has to be ticked is in sight with the button, without scrolling.
+  await expect(anyway.getByRole("checkbox", { name: /they are the same title/ })).toBeInViewport({ ratio: 1 });
   expect(await sideways(page)).toBeLessThanOrEqual(0);
   await page.keyboard.press("Escape");
   // Focus is back where the question was asked from.
@@ -89,12 +94,58 @@ test("a series page follows a join without losing its place", async ({ page }) =
   expect(await page.evaluate(() => window.scrollY)).toBe(400);
 });
 
+test("a long strip follows a join to the same place in the page", async ({ page }) => {
+  await page.goto("/admin/metadata?tab=joins&mock=joins");
+  await expect(page.getByRole("list", { name: "Pairs of titles" })).toBeVisible();
+  await page.evaluate(async () => {
+    const token = /panelarr_csrf=([^;]+)/.exec(document.cookie)?.[1] ?? "";
+    await fetch("/api/v1/me/reader-settings/global", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": token },
+      body: JSON.stringify({ mode: "vertical" }),
+    });
+  });
+  const other = page
+    .getByRole("article", { name: /^The Lantern Keeper and/ })
+    .getByRole("region", { name: "Joins it" });
+  await other.getByRole("link", { name: /old listing/ }).click();
+  const listening = page.waitForResponse((response) => response.url().endsWith("/api/v1/events"));
+  await page
+    .getByRole("button", { name: /^(Start reading|Continue)/ })
+    .or(page.getByRole("link", { name: /^(Start reading|Continue)/ }))
+    .first()
+    .click();
+  await expect(page).toHaveURL(/\/read\//);
+  const before = new URL(page.url()).pathname;
+  await listening;
+  const strip = page.getByTestId("strip-viewer");
+  const second = strip.getByRole("img", { name: "Page 2", exact: true });
+  await expect(strip.getByRole("img", { name: "Page 1", exact: true })).toBeVisible();
+  // Some way into the second page.
+  await strip.evaluate((el) => {
+    const first = el.querySelector("[data-key$=':1']") as HTMLElement;
+    el.scrollTop += first.getBoundingClientRect().top - el.getBoundingClientRect().top + 250;
+  });
+  const top = async () => Math.round((await second.boundingBox())?.y ?? 0);
+  await page.waitForTimeout(1000);
+  const was = await top();
+
+  await joinElsewhere(page);
+  await expect(page).not.toHaveURL(new RegExp(before));
+  await expect(second).toBeVisible();
+  await page.waitForTimeout(1500);
+  // Within a few pixels: the sizes around it are estimates until the pages have loaded.
+  expect(Math.abs((await top()) - was)).toBeLessThanOrEqual(16);
+});
+
 test("an open reader follows a join to the chapter that stayed, on the same page", async ({ page }) => {
   await page.goto("/admin/metadata?tab=joins&mock=joins");
   const other = page
     .getByRole("article", { name: /^The Lantern Keeper and/ })
     .getByRole("region", { name: "Joins it" });
   await other.getByRole("link", { name: /old listing/ }).click();
+  // The reader opens an event stream of its own: a join asked before it listens would go unheard.
+  const listening = page.waitForResponse((response) => response.url().endsWith("/api/v1/events"));
   await page
     .getByRole("button", { name: /^(Start reading|Continue)/ })
     .or(page.getByRole("link", { name: /^(Start reading|Continue)/ }))
@@ -104,15 +155,17 @@ test("an open reader follows a join to the chapter that stayed, on the same page
   const before = new URL(page.url()).pathname;
   const pageNumber = page.getByText(/^Page \d+ of \d+$/);
   await expect(pageNumber).toHaveText(/^Page 1 of/);
-  // The number shows before the reader listens for keys: press again while it still says 1.
-  await expect(async () => {
-    if (/^Page 1 /.test((await pageNumber.textContent()) ?? "")) await page.keyboard.press("PageDown");
-    await expect(pageNumber).toHaveText(/^Page 2 of/, { timeout: 2_000 });
-  }).toPass();
-  // A key while the page still slides is ignored.
-  await page.waitForTimeout(500);
-  await page.keyboard.press("PageDown");
-  await expect(pageNumber).toHaveText(/^Page 3 of/);
+  await listening;
+  // The number shows before the reader listens for keys, and a key while a page still slides is
+  // ignored: press again while it still says the page before.
+  for (const at of [1, 2]) {
+    await expect(async () => {
+      if (new RegExp(`^Page ${at} `).test((await pageNumber.textContent()) ?? "")) {
+        await page.keyboard.press("PageDown");
+      }
+      await expect(pageNumber).toHaveText(new RegExp(`^Page ${at + 1} of`), { timeout: 2_000 });
+    }).toPass();
+  }
 
   // Another admin's browser asks for the join while this one reads.
   await joinElsewhere(page);

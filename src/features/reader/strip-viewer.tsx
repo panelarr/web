@@ -53,6 +53,7 @@ export const chapterPagesOptions = (chapterId: string) =>
 export function StripViewer({
   first,
   startIndex,
+  startOffset = 0,
   onPosition,
   settings,
   onMenu,
@@ -62,6 +63,8 @@ export function StripViewer({
 }: {
   first: ChapterPages;
   startIndex: number;
+  /** How far into that page to open, in pixels. */
+  startOffset?: number | undefined;
   /** Where the reader is: a chapter and a page in it (-1 before its first, its length after its last). */
   onPosition: (chapterId: string, page: number) => void;
   settings: ReaderSettings;
@@ -168,15 +171,6 @@ export function StripViewer({
   // The strip keeps the page being read in place itself (below), not the virtualizer.
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => false;
 
-  // Open at the page asked for (by its key: the previous chapter may be above it already).
-  const started = useRef(false);
-  useEffect(() => {
-    if (started.current || width === 0) return;
-    started.current = true;
-    const index = items.findIndex((item) => item.key === `${first.chapter.id}:${startIndex}`);
-    if (startIndex > 0 && index >= 0) virtualizer.scrollToIndex(index, { align: "start" });
-  }, [width, startIndex, virtualizer, items, first.chapter.id]);
-
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const virtualizerRef = useRef(virtualizer);
@@ -187,6 +181,22 @@ export function StripViewer({
   const anchor = useRef<{ key: string; top: number } | undefined>(undefined);
   /** The scroll position the anchor has taken into account. */
   const seen = useRef(0);
+  // Open at the page asked for (by its key: the previous chapter may be above it already).
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current || width === 0) return;
+    started.current = true;
+    const index = items.findIndex((item) => item.key === `${first.chapter.id}:${startIndex}`);
+    if ((startIndex <= 0 && startOffset === 0) || index < 0) return;
+    const start = virtualizer.getOffsetForIndex(index, "start")?.[0] ?? 0;
+    if (startOffset === 0) virtualizer.scrollToIndex(index, { align: "start" });
+    else virtualizer.scrollToOffset(start + startOffset);
+    // That page, at the top of the screen, is the one to keep in place from now: not whatever
+    // showed before the scroll, which would pull the strip about while pages arrive.
+    anchor.current = { key: `${first.chapter.id}:${startIndex}`, top: -startOffset };
+    seen.current = container.current?.scrollTop ?? 0;
+  }, [width, startIndex, startOffset, virtualizer, items, first.chapter.id]);
+
   // The reader's own scrolling moves the page being read with it. Browsers fire "scroll" a frame
   // after the position changed, so this is also checked before every correction: anything that
   // re-renders in between must not pull the page back.
@@ -251,7 +261,8 @@ export function StripViewer({
       // scrolled): place it from the layout, then the next pass places it exactly.
       const index = itemsRef.current.findIndex((item) => item.key === kept.key);
       const start = index >= 0 ? virtualizerRef.current.getOffsetForIndex(index, "start")?.[0] : undefined;
-      if (start === undefined) return;
+      // While the strip moves, setting the position would end the movement: the next pass will.
+      if (start === undefined || busy()) return;
       // Placed from the layout: a pending transform no longer applies.
       const d = deferred.current;
       if (d.shift !== 0) {
@@ -475,21 +486,34 @@ export function StripViewer({
   }, [firstShown, aheadTo, preload, pageItems, segments]);
   useEffect(() => loaderRef.current?.want(wanted), [wanted]);
 
+  /** Most of a screen on or back, smoothly. */
+  const scrollScreen = (direction: 1 | -1) => {
+    const element = container.current;
+    if (!element) return;
+    // Moving from now on: pages arriving meanwhile must not set the position, which would end it.
+    deferred.current.last = performance.now();
+    // Through the virtualizer, so that it stops heading for the page the strip opened at.
+    virtualizer.scrollToOffset(element.scrollTop + direction * element.clientHeight * 0.8, { behavior: "smooth" });
+  };
+  const scrollScreenRef = useRef(scrollScreen);
+  scrollScreenRef.current = scrollScreen;
+
   // A scroll asked for from outside, read against the latest strip.
   const latest = useRef({ items, segments, position });
   latest.current = { items, segments, position };
+  // One asked for while the strip is still opening waits until it has.
+  const done = useRef<number | undefined>(undefined);
   useEffect(() => {
     const element = container.current;
-    if (!scroll || !element) return;
+    if (!scroll || !element || width === 0 || done.current === scroll.id) return;
+    done.current = scroll.id;
     if (typeof scroll.to === "number") {
       const { items, segments, position } = latest.current;
       const chapter = segments[position.seg]?.chapter.id;
       const index = items.findIndex((item) => item.key === `${chapter}:${scroll.to}`);
       if (index >= 0) virtualizer.scrollToIndex(index, { align: "start" });
-    } else {
-      element.scrollBy({ top: (scroll.to === "forward" ? 1 : -1) * element.clientHeight * 0.8, behavior: "smooth" });
-    }
-  }, [scroll, virtualizer]);
+    } else scrollScreenRef.current(scroll.to === "forward" ? 1 : -1);
+  }, [scroll, width, virtualizer]);
 
   const virtualItems = virtualizer.getVirtualItems();
   const shown =
@@ -511,7 +535,7 @@ export function StripViewer({
         const rect = event.currentTarget.getBoundingClientRect();
         const y = (event.clientY - rect.top) / rect.height;
         if (settings.tapZones === "off" || (y > 1 / 3 && y < 2 / 3)) onMenu();
-        else event.currentTarget.scrollBy({ top: (y < 1 / 3 ? -1 : 1) * rect.height * 0.8, behavior: "smooth" });
+        else scrollScreen(y < 1 / 3 ? -1 : 1);
       }}
     >
       <div className="relative mx-auto" style={{ height: virtualizer.getTotalSize(), width: width || "100%" }}>

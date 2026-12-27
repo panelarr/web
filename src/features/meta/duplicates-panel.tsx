@@ -527,7 +527,7 @@ function MergeDialog({
             <Textarea id={`${id}-note`} rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
           </div>
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="ghost" onClickCapture={deliberatePress} onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
             {/* Not a form's submit button: Enter elsewhere in the dialog must not merge. */}
@@ -600,7 +600,7 @@ function DismissDialog({
             />
           </div>
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="ghost" onClickCapture={deliberatePress} onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
             <Button type="submit" disabled={dismiss.isPending}>

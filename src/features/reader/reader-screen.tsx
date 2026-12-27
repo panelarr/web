@@ -83,6 +83,7 @@ export function ReaderScreen({
   // Where the reader was opened from, carried over as it replaces its entry chapter by chapter.
   const fromWork = useRouterState({ select: (state) => readerState(state.location.state).fromWork });
   const carried: ReaderState = fromWork ? { fromWork } : {};
+  const offset = useRouterState({ select: (state) => readerState(state.location.state).offset });
   const carriedRef = useRef(carried);
   carriedRef.current = carried;
   const queryClient = useQueryClient();
@@ -126,6 +127,16 @@ export function ReaderScreen({
   const [level, setLevel] = useState<SaveLevel>("work");
   const [turn, setTurn] = useState<{ direction: "next" | "prev"; id: number }>();
   const [scroll, setScroll] = useState<{ to: number | "forward" | "back"; id: number }>();
+  // A new viewer (another mode or direction) doesn't repeat what the one before it was asked.
+  const viewer = reader.loading ? undefined : `${settings.mode}-${settings.direction}`;
+  const [shown, setShown] = useState(viewer);
+  if (viewer !== shown) {
+    setShown(viewer);
+    if (shown !== undefined) {
+      setTurn(undefined);
+      setScroll(undefined);
+    }
+  }
   const save = useProgressSaver(data.chapter.id, total);
   useFollowJoin(data, index);
   // The chapter's bookmark, shown at once and saved in the background.
@@ -235,12 +246,14 @@ export function ReaderScreen({
     );
   }, [index, total, data.next_chapter_id, queryClient]);
 
+  const settingsUnknown = reader.loading;
   const step = useCallback(
     (direction: "next" | "prev") => {
-      if (continuous) setScroll({ to: direction === "next" ? "forward" : "back", id: Date.now() });
-      else setTurn({ direction, id: Date.now() });
+      // Pressed before the settings arrived, it isn't known yet what reads: both are asked.
+      if (continuous || settingsUnknown) setScroll({ to: direction === "next" ? "forward" : "back", id: Date.now() });
+      if (!continuous || settingsUnknown) setTurn({ direction, id: Date.now() });
     },
-    [continuous],
+    [continuous, settingsUnknown],
   );
 
   // Keyboard: arrows follow the reading direction; Space and Page keys go forward and back.
@@ -385,6 +398,7 @@ export function ReaderScreen({
           key={`strip-${settings.mode}`}
           first={data}
           startIndex={index}
+          startOffset={offset}
           onPosition={onStripPosition}
           settings={settings}
           onMenu={() => setOverlay((v) => !v)}

@@ -16,7 +16,16 @@ import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
 import { deliberatePress } from "@/lib/deliberate-press";
 import { formatDateTime, formatNumber } from "@/lib/format";
-import { AutomaticDialog, findJoin, JoinDialog, JoinSafeDialog, pairs, refreshJoins, TakeBackDialog } from "./dialogs";
+import {
+  AutomaticDialog,
+  findJoin,
+  JoinDialog,
+  JoinSafeDialog,
+  pairs,
+  refreshJoins,
+  TakeBackDialog,
+  unanswered,
+} from "./dialogs";
 import { JOIN_STATES, type JoinState, type JoinsSearch } from "./joins-search";
 import { problemText, reasonText } from "./reasons";
 import { type Join, Sides } from "./sides";
@@ -322,17 +331,28 @@ function PairCard({ join, onJoin }: { join: Join; onJoin: () => void }) {
   const readAutomatic = useReadAutomatic();
   const [takingBack, setTakingBack] = useState<{ automatic: boolean | undefined }>();
   const [reading, setReading] = useState(false);
+  const tookBack = async (now: Join | undefined) => {
+    // Read after the fact: another admin may have changed the setting meanwhile.
+    toast.success(afterTakingBack(await readAutomatic(), now ?? join));
+  };
   const allow = $api.useMutation("delete", "/system/joins/{join_id}/apart", {
     onSuccess: async () => {
       setTakingBack(undefined);
       void refreshJoins(queryClient);
-      // Read after the fact: another admin may have changed the setting meanwhile.
-      const [automatic, now] = await Promise.all([readAutomatic(), findJoin(join.id).catch(() => undefined)]);
-      toast.success(afterTakingBack(automatic, now ?? join));
+      await tookBack(await findJoin(join.id).catch(() => undefined));
     },
-    onError: (error) => {
+    // A lost reply doesn't say whether it was done: the server is asked what it has.
+    onError: async (error) => {
       setTakingBack(undefined);
-      failed(error);
+      if (!unanswered(error)) return failed(error);
+      void refreshJoins(queryClient);
+      try {
+        const now = await findJoin(join.id);
+        if (now && now.state !== "apart") await tookBack(now);
+        else toast.error(errorMessage(error));
+      } catch {
+        toast.error("No answer: the two may no longer be kept apart.");
+      }
     },
   });
   const params = { params: { path: { join_id: join.id } } };

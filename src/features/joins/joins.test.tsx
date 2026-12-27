@@ -288,6 +288,27 @@ describe("titles that became one", () => {
     expect(taken).toBe(1);
   });
 
+  it.each([true, false])(
+    "says what the server has when the reply to stop keeping apart is lost (done: %s)",
+    async (done) => {
+      pair(3).state = "apart";
+      await renderApp("/admin/metadata?tab=joins&state=apart");
+      server.use(
+        http.delete(mockUrl("/system/joins/:id/apart"), () => {
+          if (done) pair(3).state = "found";
+          return HttpResponse.error();
+        }),
+      );
+      await userEvent.click(within(await card(3)).getByRole("button", { name: /^Stop keeping apart:/ }));
+      if (done) {
+        expect(await screen.findByText(/^(Listed to decide again|No longer kept apart)/)).toBeInTheDocument();
+      } else {
+        await waitFor(() => expect(document.querySelector("[data-sonner-toast][data-type=error]")).not.toBeNull());
+        expect(screen.queryByText(/^(Listed to decide again|No longer kept apart)/)).not.toBeInTheDocument();
+      }
+    },
+  );
+
   it("says a join was queued when only its reply was lost", async () => {
     await renderApp("/admin/metadata?tab=joins");
     await userEvent.click(within(await card(0)).getByRole("button", { name: /^Join:/ }));

@@ -104,10 +104,18 @@ export function PagedViewer({
     else onIndexChange(target);
   };
 
+  // A turn asked for before this viewer was there (the reader was still opening) happens at once:
+  // nothing is on screen to slide from, and a slide that never starts would never end.
+  const early = useRef(turn?.id);
   const goRef = useRef(go);
   goRef.current = go;
+  const jumpRef = useRef((_: "next" | "prev") => {});
+  jumpRef.current = (direction) => {
+    const target = direction === "next" ? index + 1 : index - 1;
+    if (target >= min && target <= max) onIndexChange(target);
+  };
   useEffect(() => {
-    if (turn) goRef.current(turn.direction);
+    if (turn) (turn.id === early.current ? jumpRef : goRef).current(turn.direction);
   }, [turn]);
 
   const sizes = () => {

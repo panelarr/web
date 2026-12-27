@@ -50,6 +50,7 @@ function Confirm({
   confirm,
   pending,
   disabled,
+  check,
   children,
 }: {
   title: string;
@@ -59,6 +60,8 @@ function Confirm({
   confirm: string;
   pending: boolean;
   disabled?: boolean;
+  /** What has to be ticked first: it stays with the buttons, in sight however long the dialog is. */
+  check?: ReactNode;
   children?: ReactNode;
 }) {
   // There is no trigger for the dialog to give focus back to: it remembers what had it.
@@ -81,8 +84,11 @@ function Confirm({
           {/* First, so a phone shows it without scrolling. */}
           <CantUndo />
           {children}
-          <DialogFooter>
-            <Button type="button" variant="ghost" onClick={onClose}>
+          <DialogFooter className="sm:flex-wrap">
+            {/* Above the buttons on a phone too, where they stack from the bottom up. */}
+            {check ? <div className="order-last sm:order-first sm:w-full">{check}</div> : null}
+            {/* A double tap's second press can land here while the dialog is still moving into place. */}
+            <Button type="button" variant="ghost" onClickCapture={deliberatePress} onClick={onClose}>
               Cancel
             </Button>
             {/* Not a form's submit button: Enter elsewhere in the dialog must not join. */}
@@ -112,7 +118,7 @@ export async function findJoin(id: string, state: "open" | "joined" = "open"): P
 }
 
 /** No answer, or none from the server itself: it may have done what was asked. */
-const unanswered = (error: unknown) => !isApiError(error) || error.status < 400 || error.status >= 500;
+export const unanswered = (error: unknown) => !isApiError(error) || error.status < 400 || error.status >= 500;
 
 const line = (side: Join["kept"]) =>
   [
@@ -218,6 +224,16 @@ export function JoinDialog({
       confirm={held ? "Join anyway" : "Join"}
       pending={send.isPending || reading}
       disabled={held && !sure}
+      check={
+        held ? (
+          <div className="flex items-start gap-2">
+            <Checkbox id={checkId} checked={sure} onCheckedChange={(on) => setSure(on === true)} className="mt-0.5" />
+            <Label htmlFor={checkId} className="leading-snug font-normal">
+              I compared the two: they are the same title
+            </Label>
+          </div>
+        ) : null
+      }
     >
       {changed ? (
         <Alert>
@@ -249,12 +265,6 @@ export function JoinDialog({
           <p className="text-sm">
             If they aren't the same, their chapters and what people have read of them get mixed up.
           </p>
-          <div className="flex items-start gap-2">
-            <Checkbox id={checkId} checked={sure} onCheckedChange={(on) => setSure(on === true)} className="mt-0.5" />
-            <Label htmlFor={checkId} className="leading-snug font-normal">
-              I compared the two: they are the same title
-            </Label>
-          </div>
         </>
       ) : null}
     </Confirm>
