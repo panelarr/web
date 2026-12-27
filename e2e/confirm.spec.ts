@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { expect, type Locator, type Page, test } from "@playwright/test";
+
+// What can't be undone needs its own press: on a phone the confirm button can open right under
+// the finger that asked for the question, and the second tap of a double tap mustn't answer it.
+
+test.beforeEach(({ isMobile }) => {
+  test.skip(!isMobile, "taps: the phone only");
+});
+
+/** What the page sends that changes something. */
+function writes(page: Page) {
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (request.method() !== "GET" && /\/(join|join-safe|settings|confirm|apply)$/.test(pathname)) sent.push(pathname);
+  });
+  return sent;
+}
+
+const box = async (locator: Locator) => {
+  const found = await locator.boundingBox();
+  if (!found) throw new Error("not on screen");
+  return found;
+};
+
+/**
+ * Two quick taps on the opener, placed where the question's confirm button appears; then one
+ * more, meant, after a pause.
+ */
+async function doubleTap(page: Page, opener: Locator, confirm: Locator, sent: string[]) {
+  // Where the button opens.
+  await opener.click();
+  await expect(confirm).toBeEnabled();
+  await page.waitForTimeout(500);
+  const target = await box(confirm);
+  await page.keyboard.press("Escape");
+  await expect(confirm).toBeHidden();
+  // The opener is brought there.
+  await opener.scrollIntoViewIfNeeded();
+  let from = await box(opener);
+  const by = target.y + target.height / 2 - (from.y + from.height / 2);
+  await page.evaluate((down) => {
+    const main = document.querySelector("main");
+    if (!main) throw new Error("no main");
+    main.style.paddingBottom = "100vh";
+    if (down > 0) main.style.paddingTop = `${down + Number.parseFloat(getComputedStyle(main).paddingTop)}px`;
+    else window.scrollBy(0, -down);
+  }, by);
+  from = await box(opener);
+  const x = (Math.max(from.x, target.x) + Math.min(from.x + from.width, target.x + target.width)) / 2;
+  const y = from.y + from.height / 2;
+  expect(Math.abs(y - (target.y + target.height / 2))).toBeLessThan(target.height / 2);
+  const before = sent.length;
+
+  await page.touchscreen.tap(x, y);
+  await page.waitForTimeout(150);
+  await page.touchscreen.tap(x, y);
+  await page.waitForTimeout(500);
+  expect(sent.slice(before)).toEqual([]);
+  await expect(confirm).toBeVisible();
+
+  await page.touchscreen.tap(x, y);
+  await expect.poll(() => sent.length).toBe(before + 1);
+}
+
+test("a double tap joins nothing: one pair", async ({ page }) => {
+  const sent = writes(page);
+  await page.goto("/admin/metadata?tab=joins&mock=joins");
+  const opener = page.getByRole("button", { name: /^Join: The Lantern Keeper/ });
+  await doubleTap(page, opener, page.getByRole("dialog").getByRole("button", { name: "Join", exact: true }), sent);
+});
+
+test("a double tap joins nothing: all safe pairs", async ({ page }) => {
+  const sent = writes(page);
+  await page.goto("/admin/metadata?tab=joins&mock=joins");
+  const opener = page.getByRole("button", { name: "Join all safe (2)" });
+  await doubleTap(page, opener, page.getByRole("dialog").getByRole("button", { name: "Join 2 pairs" }), sent);
+});
+
+test("a double tap joins nothing: automatic joining", async ({ page }) => {
+  const sent = writes(page);
+  await page.goto("/admin/metadata?tab=joins&mock=joins");
+  const opener = page.getByRole("switch", { name: "Join safe pairs automatically" });
+  await expect(opener).toBeEnabled();
+  await doubleTap(page, opener, page.getByRole("dialog").getByRole("button", { name: "Turn on" }), sent);
+});
+
+test("a double tap merges nothing", async ({ page }) => {
+  const sent = writes(page);
+  await page.goto("/admin/metadata?tab=duplicates&mock=ready");
+  await page.getByRole("list", { name: "Pairs" }).getByRole("link").first().click();
+  const opener = page.getByRole("button", { name: "Merge", exact: true });
+  await doubleTap(page, opener, page.getByRole("dialog").getByRole("button", { name: "Merge for good" }), sent);
+});
+
+test("a double tap applies no import", async ({ page }) => {
+  const sent = writes(page);
+  await page.goto("/settings?tab=import&mock=ready");
+  const items = Array.from({ length: 3 }, (_, i) => ({ ref: String(i + 1), title: `Made-up title ${i + 1}` }));
+  await page.getByLabel("List file").setInputFiles({
+    name: "list.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ name: "Tapped shelf", items })),
+  });
+  await expect(page.getByTestId("import-state")).toHaveText("Ready to review", { timeout: 40_000 });
+  const opener = page.getByRole("button", { name: "Apply import" });
+  await doubleTap(page, opener, page.getByRole("alertdialog").getByRole("button", { name: "Apply" }), sent);
+});
+
+test("someone quick loses no confirm", async ({ page }) => {
+  const sent = writes(page);
+  await page.goto("/admin/metadata?tab=joins&mock=joins");
+  await page.getByRole("button", { name: "Join all safe (2)" }).tap();
+  // Straight away, without waiting for anything but the button.
+  await page.getByRole("dialog").getByRole("button", { name: "Join 2 pairs" }).tap();
+  await expect.poll(() => sent.length).toBe(1);
+});

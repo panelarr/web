@@ -37,6 +37,7 @@ const PAGES = [
   "/admin/storage",
   "/admin/health",
   "/admin/updates",
+  "/admin/metadata?tab=joins&mock=joins",
   // Single sign-on (last: these reset the mock to its scenarios).
   "/login?mock=sso-admins&sso_error=not_linked",
   "/login?mock=sso-signed-out",

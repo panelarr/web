@@ -25,6 +25,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Cover } from "@/features/catalog/cover";
 import { label, TYPE_LABELS } from "@/features/catalog/labels";
+import { deliberatePress } from "@/lib/deliberate-press";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { DuplicatesSearch } from "./duplicates-search";
@@ -102,6 +103,14 @@ function PairList({
   const judgedId = useId();
   return (
     <div className="grid gap-4">
+      <p className="text-sm text-muted-foreground">
+        Here two catalogue entries are merged into one. When the library has a title for each, the two titles are joined
+        under{" "}
+        <Link to={to} search={{ tab: "joins" }} className="underline underline-offset-4">
+          Joins
+        </Link>
+        .
+      </p>
       <JudgeCard />
       <Suspense>
         <DuplicateJobs />
@@ -481,16 +490,7 @@ function MergeDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
-        <form
-          className="grid gap-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            merge.mutate({
-              params: { path: { pair_id: pair.id } },
-              body: { ...(keep ? { keep } : {}), ...(note.trim() ? { note: note.trim() } : {}) },
-            });
-          }}
-        >
+        <div className="grid gap-4">
           <DialogHeader>
             <DialogTitle>Merge into one entry?</DialogTitle>
             <DialogDescription>
@@ -524,12 +524,23 @@ function MergeDialog({
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={merge.isPending}>
+            {/* Not a form's submit button: Enter elsewhere in the dialog must not merge. */}
+            <Button
+              type="button"
+              disabled={merge.isPending}
+              onClickCapture={deliberatePress}
+              onClick={() =>
+                merge.mutate({
+                  params: { path: { pair_id: pair.id } },
+                  body: { ...(keep ? { keep } : {}), ...(note.trim() ? { note: note.trim() } : {}) },
+                })
+              }
+            >
               {merge.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Merge aria-hidden />}
               Merge for good
             </Button>
           </DialogFooter>
-        </form>
+        </div>
       </DialogContent>
     </Dialog>
   );

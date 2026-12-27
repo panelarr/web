@@ -2505,6 +2505,134 @@ export interface paths {
         patch: operations["updateQueueKind"];
         trace?: never;
     };
+    "/system/joins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Pairs of works whose catalogue entries became one
+         * @description Newest first; joined pairs by when they were joined. Each side is
+         *     given as numbers, never who follows or reads it. `revision` goes
+         *     back with a request to join a pair. `as_of` goes back with
+         *     `POST /system/joins/join-safe`, to leave out pairs that were found
+         *     or changed since.
+         *     A page can hold fewer pairs than asked for while works change.
+         */
+        get: operations["listWorkJoins"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/joins/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether safe pairs are joined automatically */
+        get: operations["getWorkJoinSettings"];
+        /**
+         * Turn joining automatically on or off
+         * @description Off unless an admin turns it on. While on, pairs nothing speaks
+         *     against are joined one at a time, behind what people ask for,
+         *     including those listed already. **A join can't be undone** with a
+         *     button: back up the database before turning this on the first
+         *     time. Turning it off stops what hasn't started.
+         */
+        put: operations["setWorkJoinSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/joins/join-safe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Join every safe pair
+         * @description Queues one task that joins them one after the other, with its
+         *     progress in `task.progress` events and `GET /tasks/{task_id}`.
+         *     Pairs that the setting queued are included. Each pair is looked at
+         *     again when its turn comes: one that isn't safe any more stays. **A join can't be undone** with a button: back
+         *     up the database before the first time.
+         */
+        post: operations["joinSafeWorks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/joins/{join_id}/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Join one pair
+         * @description Queues a task that joins the pair. **It can't be undone** with a
+         *     button: back up the database before the first time. `409` with code
+         *     `pair_changed` when `revision` isn't the pair's any more (read the
+         *     list again), `pair_held` when there are reasons against it and
+         *     `force` isn't set, `kept_apart` or `already_joined`. A pair that
+         *     changes while the task waits isn't joined: it is listed with
+         *     `problem`.
+         */
+        post: operations["joinWorks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/joins/{join_id}/apart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Keep the two works of a pair apart
+         * @description A join that waits is dropped, and the two works aren't joined until
+         *     an admin takes this back, whatever entries are merged later. When
+         *     one of them is joined with a third work, the work that stays is kept
+         *     apart from the other. `404` when the pair isn't listed any more:
+         *     read the list again. `409`, code `already_joined`, when it is done.
+         */
+        put: operations["keepWorksApart"];
+        post?: never;
+        /**
+         * Take "keep apart" back
+         * @description The pair is listed as open again, or its works with another one when they were found to be one with that since. With joining automatically on, a safe pair is then joined like any other.
+         */
+        delete: operations["allowWorksJoin"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/events": {
         parameters: {
             query?: never;
@@ -2533,6 +2661,7 @@ export interface paths {
          *     | `chapters.new` | admins, the work's followers | `WorkEvent` (`new`) |
          *     | `chapter.downloaded` | admins, the work's followers | `WorkEvent` (`chapter_id`) |
          *     | `library.changed` | the user | `WorkEvent` |
+         *     | `work.joined` | admins, the followers of either work | `WorkJoinedEvent` (`work_id` is now `into`) |
          *     | `progress.synced` | the user (all devices) | `WorkEvent` (`chapter_id`, `page`, `completed` when one chapter changed) |
          *     | `bookmarks.changed` | the user (all devices) | `WorkEvent` |
          *     | `library_views.changed` | the user (all devices) | `LibraryViewsEvent` |
@@ -5750,6 +5879,120 @@ export interface components {
         DuplicateNote: {
             note?: string;
         };
+        /** @description One work of a pair. The counts are left out once the pair is joined. */
+        WorkJoinSide: {
+            /** Format: uuid */
+            work_id: string;
+            title: string;
+            /**
+             * Format: int64
+             * @description How many users have it in their library.
+             */
+            followers?: number;
+            /** Format: int64 */
+            chapters?: number;
+            /**
+             * Format: int64
+             * @description Downloaded files.
+             */
+            files?: number;
+            /**
+             * Format: int64
+             * @description Attached source series.
+             */
+            sources?: number;
+        };
+        WorkJoin: {
+            /** Format: uuid */
+            id: string;
+            /** @description `found` (open), `asked` (queued), `apart` or `joined`. */
+            state: string;
+            /**
+             * @description Why it isn't joined without an admin saying so; empty when it is
+             *     safe. `different_series`: a source has a different series on
+             *     each. `rejected_series`: a person rejected the series the other
+             *     work has. `hides_work`: a follower could no longer see it.
+             *     `apart_from_third`: one of the two is kept apart from a third
+             *     work and the other isn't.
+             */
+            reasons: string[];
+            kept: components["schemas"]["WorkJoinSide"];
+            joined: components["schemas"]["WorkJoinSide"];
+            /** @description Send back to join the pair. Left out for joined pairs. */
+            revision?: string;
+            /**
+             * @description Why the last attempt didn't join it: `held` (there are reasons
+             *     against it now), `changed` or `failed` (see the server's log).
+             */
+            problem?: string;
+            /**
+             * Format: uuid
+             * @description The task that joins it, while queued.
+             */
+            task_id?: string;
+            /** @description Queued or joined because of the setting. */
+            automatic: boolean;
+            /** @description Joined in spite of the reasons. */
+            forced: boolean;
+            /** Format: date-time */
+            found_at: string;
+            /** Format: date-time */
+            joined_at?: string;
+        };
+        WorkJoinCounts: {
+            /** Format: int64 */
+            safe: number;
+            /** Format: int64 */
+            held: number;
+            /** Format: int64 */
+            queued: number;
+            /** Format: int64 */
+            apart: number;
+            /** Format: int64 */
+            joined: number;
+        };
+        WorkJoinList: {
+            joins: components["schemas"]["WorkJoin"][];
+            counts: components["schemas"]["WorkJoinCounts"];
+            /** Format: date-time */
+            as_of: string;
+            next_page_token: string;
+        };
+        WorkJoinSettings: {
+            /** @description Join safe pairs without asking. Off by default. */
+            automatic: boolean;
+        };
+        JoinRequest: {
+            /** @description The pair's `revision` from the list. */
+            revision: string;
+            /** @description Join it although there are reasons against it. */
+            force?: boolean;
+        };
+        JoinSafeRequest: {
+            /**
+             * Format: date-time
+             * @description The list's `as_of`: leaves out pairs that were found or changed
+             *     after it. A pair that changes later, before its turn, isn't
+             *     joined either; it stays listed with `problem` `changed`.
+             */
+            found_before?: string;
+        };
+        JoinQueued: {
+            /** @description How many pairs the task has. */
+            queued: number;
+            /** Format: uuid */
+            task_id?: string;
+        };
+        /** @description Data of `work.joined`. */
+        WorkJoinedEvent: {
+            /**
+             * Format: uuid
+             * @description The work that is gone; its ID keeps working.
+             */
+            work_id: string;
+            /** Format: uuid */
+            into: string;
+        };
         ConfirmedDuplicate: {
             pair: components["schemas"]["DuplicatePair"];
             /** @description The entry the two are now. */
@@ -6573,6 +6816,8 @@ export interface components {
         Reverse: boolean;
         /** @description Entries per page, 1 to 100. Default 30. */
         CatalogPageSize: number;
+        /** @description A pair from `GET /system/joins`. */
+        JoinId: string;
         Id: string;
         /** @description Items per page, 1 to 200. Default 50. */
         PageSize: number;
@@ -10153,6 +10398,182 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["QueueState"];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listWorkJoins: {
+        parameters: {
+            query?: {
+                /**
+                 * @description `open` (the default): safe, held and queued. `safe`: nothing
+                 *     speaks against joining. `held`: left apart, with reasons.
+                 *     `queued`: asked for and waiting. `apart`: kept apart by an
+                 *     admin. `joined`: done.
+                 */
+                state?: "open" | "safe" | "held" | "queued" | "apart" | "joined";
+                /** @description Items per page, 1 to 200. Default 50. */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description The `next_page_token` of the previous page. */
+                page_token?: components["parameters"]["PageToken"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pairs, with how many there are of each kind. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkJoinList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getWorkJoinSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkJoinSettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setWorkJoinSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkJoinSettings"];
+            };
+        };
+        responses: {
+            /** @description Saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkJoinSettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    joinSafeWorks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["JoinSafeRequest"];
+            };
+        };
+        responses: {
+            /** @description Queued; without a task when there was nothing to join. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoinQueued"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    joinWorks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A pair from `GET /system/joins`. */
+                join_id: components["parameters"]["JoinId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JoinRequest"];
+            };
+        };
+        responses: {
+            /** @description Queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoinQueued"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    keepWorksApart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A pair from `GET /system/joins`. */
+                join_id: components["parameters"]["JoinId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Kept apart. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    allowWorksJoin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A pair from `GET /system/joins`. */
+                join_id: components["parameters"]["JoinId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Open again. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };

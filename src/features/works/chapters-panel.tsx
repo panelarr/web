@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   Bookmark,
@@ -92,11 +92,17 @@ export function ChaptersPanel({
   onViewChange: (change: Partial<ChapterView>) => void;
 }) {
   const path = { params: { path: { work_id: work.id } } };
+  // When the work is joined into another under this page, what was listed stays until the
+  // other's is read: an empty list would shorten the page and lose the place on it.
+  const stay = { placeholderData: keepPreviousData };
   // Always in reading order: the view arranges it here, so changing it needs no request.
-  const chapters = $api.useQuery("get", "/works/{work_id}/chapters", {
-    params: { path: { work_id: work.id }, query: { order: "asc" } },
-  });
-  const progress = $api.useQuery("get", "/works/{work_id}/progress", path);
+  const chapters = $api.useQuery(
+    "get",
+    "/works/{work_id}/chapters",
+    { params: { path: { work_id: work.id }, query: { order: "asc" } } },
+    stay,
+  );
+  const progress = $api.useQuery("get", "/works/{work_id}/progress", path, stay);
   const invalidate = useInvalidateWork(work.id);
   const onError = (error: unknown) => toast.error(errorMessage(error));
   const refresh = $api.useMutation("post", "/works/{work_id}/refresh", {

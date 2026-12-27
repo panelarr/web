@@ -6,6 +6,7 @@ import { tickDownloads } from "./downloads";
 import { createEventsHandler, operations } from "./handlers";
 import { tickImports } from "./imports";
 import { tickJobs } from "./jobs";
+import { tickJoins } from "./joins";
 import { tickMetaSyncs } from "./meta";
 import { isDraft } from "./op";
 import { tickPackages } from "./packages";
@@ -35,7 +36,8 @@ export async function startMockWorker(mode: "all" | "drafts"): Promise<void> {
       const packages = tickPackages(db());
       const syncs = tickMetaSyncs(db());
       const imports = tickImports(db());
-      if (jobs || matching || downloads || packages || syncs || imports) commit();
+      const joins = tickJoins(db());
+      if (jobs || matching || downloads || packages || syncs || imports || joins) commit();
     }, 1_000);
   }
   await worker.start({

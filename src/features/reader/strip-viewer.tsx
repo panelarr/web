@@ -77,6 +77,14 @@ export function StripViewer({
   const [width, setWidth] = useState(0);
   const gap = settings.mode === "webtoon" ? 0 : settings.pageGap;
   const [segments, setSegments] = useState<ChapterPages[]>([first]);
+  // Its work was joined with another while open: the chapter has a new work and neighbours.
+  useEffect(() => {
+    setSegments((prev) =>
+      prev.some((s) => s.chapter.id === first.chapter.id && s.work_id !== first.work_id)
+        ? prev.map((s) => (s.chapter.id === first.chapter.id ? first : s))
+        : prev,
+    );
+  }, [first]);
   const sizes = useRef(new Map<string, Size>());
   /** Pages loaded ahead: true once loaded, false if they failed. */
   const [loaded, setLoaded] = useState<ReadonlyMap<string, boolean>>(() => new Map());

@@ -13,6 +13,7 @@
 //                   password) have linked logins, admin groups decide roles, logout at the provider
 //   sso-signed-out  like sso, nobody signed in
 //   sso-admins      like sso-signed-out, with password sign-in for admins only
+//   joins           like ready, with titles the library has twice, to be joined
 //
 // In the browser, pick one with `?mock=<scenario>`; it lasts for the tab (sessionStorage).
 import type { components } from "@/api/schema.gen";
@@ -34,6 +35,7 @@ import { initialDuplicates } from "./duplicates";
 import type { OwnRetries } from "./image-retries";
 import type { MockImport } from "./imports";
 import { initialJobs, initialMetaJobs, initialPluginJobs, initialRuns, initialTasks, type JobsState } from "./jobs";
+import { initialJoins, type JoinsState, seedJoins } from "./joins";
 import { initialMetaSyncRuns, initialSearchEngine } from "./meta";
 import { initialNetwork, type NetworkState } from "./network";
 import { initialIdentities, initialOidc, type MockIdentity, type MockOidc, ssoUser } from "./oidc";
@@ -52,6 +54,7 @@ export const SCENARIOS = [
   "sso",
   "sso-signed-out",
   "sso-admins",
+  "joins",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
@@ -68,7 +71,7 @@ export interface MockLibraryEntry {
 /** A saved library view and whose it is. */
 export type MockLibraryView = S["LibraryView"] & { user_id: string };
 
-export interface MockDb extends JobsState, NetworkState {
+export interface MockDb extends JobsState, NetworkState, JoinsState {
   users: S["User"][];
   passwords: Record<string, string>;
   /** The signed-in user's ID; undefined when signed out. */
@@ -164,6 +167,7 @@ export function createDb(scenario: Scenario = "ready"): MockDb {
     syncing: [],
     metaSyncRuns: initialMetaSyncRuns(),
     ...initialDuplicates(),
+    ...initialJoins(),
     searchEngine: initialSearchEngine(),
     searchEngineKey: undefined,
     plugins: [clone(plugin), clone(storePlugin)],
@@ -266,6 +270,9 @@ export function createDb(scenario: Scenario = "ready"): MockDb {
           },
         },
       };
+    case "joins":
+      seedJoins(ready);
+      return ready;
     default:
       return ready;
   }
