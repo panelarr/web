@@ -83,6 +83,7 @@ export function ReaderScreen({
   // Where the reader was opened from, carried over as it replaces its entry chapter by chapter.
   const fromWork = useRouterState({ select: (state) => readerState(state.location.state).fromWork });
   const carried: ReaderState = fromWork ? { fromWork } : {};
+  const offset = useRouterState({ select: (state) => readerState(state.location.state).offset });
   const carriedRef = useRef(carried);
   carriedRef.current = carried;
   const queryClient = useQueryClient();
@@ -397,6 +398,7 @@ export function ReaderScreen({
           key={`strip-${settings.mode}`}
           first={data}
           startIndex={index}
+          startOffset={offset}
           onPosition={onStripPosition}
           settings={settings}
           onMenu={() => setOverlay((v) => !v)}

@@ -53,6 +53,7 @@ export const chapterPagesOptions = (chapterId: string) =>
 export function StripViewer({
   first,
   startIndex,
+  startOffset = 0,
   onPosition,
   settings,
   onMenu,
@@ -62,6 +63,8 @@ export function StripViewer({
 }: {
   first: ChapterPages;
   startIndex: number;
+  /** How far into that page to open, in pixels. */
+  startOffset?: number | undefined;
   /** Where the reader is: a chapter and a page in it (-1 before its first, its length after its last). */
   onPosition: (chapterId: string, page: number) => void;
   settings: ReaderSettings;
@@ -184,13 +187,15 @@ export function StripViewer({
     if (started.current || width === 0) return;
     started.current = true;
     const index = items.findIndex((item) => item.key === `${first.chapter.id}:${startIndex}`);
-    if (startIndex <= 0 || index < 0) return;
-    virtualizer.scrollToIndex(index, { align: "start" });
+    if ((startIndex <= 0 && startOffset === 0) || index < 0) return;
+    const start = virtualizer.getOffsetForIndex(index, "start")?.[0] ?? 0;
+    if (startOffset === 0) virtualizer.scrollToIndex(index, { align: "start" });
+    else virtualizer.scrollToOffset(start + startOffset);
     // That page, at the top of the screen, is the one to keep in place from now: not whatever
     // showed before the scroll, which would pull the strip about while pages arrive.
-    anchor.current = { key: `${first.chapter.id}:${startIndex}`, top: 0 };
+    anchor.current = { key: `${first.chapter.id}:${startIndex}`, top: -startOffset };
     seen.current = container.current?.scrollTop ?? 0;
-  }, [width, startIndex, virtualizer, items, first.chapter.id]);
+  }, [width, startIndex, startOffset, virtualizer, items, first.chapter.id]);
 
   // The reader's own scrolling moves the page being read with it. Browsers fire "scroll" a frame
   // after the position changed, so this is also checked before every correction: anything that

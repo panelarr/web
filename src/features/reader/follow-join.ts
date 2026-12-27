@@ -41,6 +41,13 @@ async function prepare(client: QueryClient, pages: ChapterPages): Promise<void> 
   ]).catch(() => undefined);
 }
 
+/** How far the long strip on screen is into a page, if it's one that's there. */
+function intoPage(chapterId: string, page: number): number | undefined {
+  const strip = document.querySelector('[data-testid="strip-viewer"]');
+  const at = strip?.querySelector(`[data-key="${chapterId}:${page}"]`);
+  return strip && at ? Math.round(strip.getBoundingClientRect().top - at.getBoundingClientRect().top) : undefined;
+}
+
 /**
  * Keeps the open reader on the page being read when its work is joined with another. A chapter
  * that keeps its ID only learns its work and neighbours, in place. One that became another
@@ -77,6 +84,7 @@ export function useFollowJoin(data: ChapterPages, page: number): void {
     const id = now.pages.chapter.id;
     const at = Math.min(Math.max(0, latest.current.page), Math.max(0, now.pages.pages.length - 1));
     const options = chapterPagesOptions(id);
+    const offset = intoPage(before.chapter.id, latest.current.page);
     queryClient.setQueryData(
       now.variant
         ? $api.queryOptions("get", "/chapters/{chapter_id}/pages", {
@@ -90,7 +98,7 @@ export function useFollowJoin(data: ChapterPages, page: number): void {
       params: { chapterId: id },
       search: { ...(at ? { page: at } : {}), ...(now.variant ? { variant: now.variant } : {}) },
       replace: true,
-      state: { ...carried },
+      state: { ...carried, ...(offset === undefined ? {} : { offset }) },
     });
   });
 }
