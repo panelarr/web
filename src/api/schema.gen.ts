@@ -719,6 +719,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/system/catalog/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the instance's catalogue shows */
+        get: operations["getCatalogSettings"];
+        /**
+         * Limit the content the instance shows
+         * @description The limit holds for every user, admins included, on top of each
+         *     user's own ceiling: catalogue search and browsing, entries and covers
+         *     by ID, import candidates and the duplicate review leave out what is
+         *     above it. Works already in a user's library stay as they are for that
+         *     user. Nothing is deleted; raising the limit shows everything again.
+         *     Off until an admin sets it.
+         */
+        put: operations["setCatalogSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/catalog/search": {
         parameters: {
             query?: never;
@@ -3741,13 +3767,16 @@ export interface paths {
          * Match items of your list again
          * @description Matches the `not_found` items of a list once more, or those with the
          *     `outcomes` you give: after duplicates in the catalogue were merged,
-         *     for example, or when an item's IDs couldn't be checked before. Items
-         *     you chose or skipped, and those applied, stay as they are.
+         *     for example, when an item's IDs couldn't be checked before, or with
+         *     `not_allowed` once an admin raised the content limit or your grants
+         *     changed. Items you chose or skipped, and those applied, stay as they
+         *     are.
          *
          *     Answers `202` with the import in state `previewing`, then it is in
          *     `preview` again, also when it was `done`: apply it again to import
-         *     what was found, and only that. A list that is a draft, and a
-         *     backup, answer `409`, code `import_state`; when no item is left with
+         *     what was found, and only that. A backup can be matched again for
+         *     `not_allowed` alone. A list that is a draft, and a backup asked for
+         *     anything else, answer `409`, code `import_state`; when no item is left with
          *     these outcomes, `409`, code `import_nothing_to_match`; while an
          *     import of yours runs, `409`, code `import_running`.
          */
@@ -4711,6 +4740,8 @@ export interface components {
             bookmarks: number;
             /** @description How many of these series you skipped; apply leaves them out. Counted in `series` too. */
             skipped?: number;
+            /** @description How many of these `not_allowed` series the instance's content limit refused. Counted in `series` too. */
+            above_instance_limit?: number;
         };
         ImportResultCount: {
             result: components["schemas"]["ImportResult"];
@@ -4839,7 +4870,7 @@ export interface components {
         };
         ImportRematch: {
             /** @description Which items to match again; `not_found` when left out. */
-            outcomes?: ("not_found" | "needs_choice")[];
+            outcomes?: ("not_found" | "needs_choice" | "not_allowed")[];
         };
         ResolveImportItemsRequest: {
             choices: components["schemas"]["ImportChoice"][];
@@ -5808,11 +5839,31 @@ export interface components {
                 [key: string]: string;
             };
         };
+        CatalogSettings: {
+            /**
+             * @description The highest content rating shown; left out, there is no limit.
+             * @enum {string}
+             */
+            max_content_rating?: "safe" | "suggestive" | "erotic" | "pornographic";
+            /**
+             * @description Hide works without a known content rating, admins included,
+             *     outside a user's own library. It is not about where chapters come
+             *     from: a rated work may still be matched to a source without a
+             *     rating, and read from it. Users can't search such a source, or
+             *     attach a series from one themselves.
+             */
+            hide_unrated: boolean;
+        };
         DuplicatePage: {
             pairs: components["schemas"]["DuplicatePair"][];
             next_page_token: string;
             /** Format: int64 */
             total_size: number;
+            /**
+             * Format: int64
+             * @description Pairs the instance's content limit leaves out.
+             */
+            filtered_size?: number;
         };
         DuplicatePair: {
             /** Format: int64 */
@@ -7706,6 +7757,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MetaSyncStarted"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getCatalogSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogSettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setCatalogSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CatalogSettings"];
+            };
+        };
+        responses: {
+            /** @description Saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogSettings"];
                 };
             };
             default: components["responses"]["Problem"];

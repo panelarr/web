@@ -17,6 +17,8 @@ export type MockJoin = S["WorkJoin"];
 export interface JoinsState {
   joins: MockJoin[];
   joinAutomatic: boolean;
+  /** The instance's content limit. */
+  catalogSettings: S["CatalogSettings"];
   /** Works that were joined: old ID to the one that stayed. */
   joinedInto: Record<string, string>;
   /** Chapters that became another one when their works were joined. */
@@ -34,6 +36,7 @@ type State = Parameters<typeof unifiedChapters>[0] &
 export const initialJoins = (): JoinsState => ({
   joins: [],
   joinAutomatic: false,
+  catalogSettings: { hide_unrated: false },
   joinedInto: {},
   chapterAliases: {},
 });

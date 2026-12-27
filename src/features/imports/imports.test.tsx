@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { currentUser, db, resetDb } from "@/mocks/db";
-import { backupItems, receiveBackup, seedImport, tickImports } from "@/mocks/imports";
+import { backupItems, OVER_LIMIT, receiveBackup, seedImport, tickImports } from "@/mocks/imports";
 import { mockUrl } from "@/mocks/op";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
@@ -238,6 +238,18 @@ describe("an import's preview", () => {
     expect(await screen.findAllByText(/2 possible matches/)).toHaveLength(2);
     await userEvent.click(screen.getByRole("tab", { name: /Source missing/ }));
     expect(await screen.findAllByText(/Lantern Reader · /)).not.toHaveLength(0);
+  });
+
+  it("matches what the content limit refused once more", async () => {
+    const created = seedImport(db(), adminId());
+    for (const item of db().imports?.[0]?.items ?? []) {
+      if (item.outcome === "not_allowed") item.message = OVER_LIMIT;
+    }
+    const { router } = await renderApp(`/settings/imports/${created.id}?outcome=not_allowed`);
+    expect(await screen.findByText(/1 of them is left out by the content limit/)).toBeInTheDocument();
+    expect(router.state.location.search).toEqual({ outcome: "not_allowed" });
+    await userEvent.click(screen.getByRole("button", { name: "Match again" }));
+    expect(await screen.findByText(/Matching series: /)).toBeInTheDocument();
   });
 
   it("links admins to the package in Extensions", async () => {

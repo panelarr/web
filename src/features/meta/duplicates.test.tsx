@@ -2,9 +2,12 @@
 
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 import { db } from "@/mocks/db";
+import { mockUrl } from "@/mocks/op";
 import { renderApp } from "@/test/render";
+import { server } from "@/test/server";
 
 const pairs = () => screen.getByRole("list", { name: "Pairs" });
 const pairOf = (id: number) => {
@@ -31,6 +34,16 @@ describe("duplicates", () => {
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Alike at least" }), "0");
     await userEvent.click(screen.getByRole("checkbox", { name: "Rated by the model" }));
     await waitFor(() => expect(within(pairs()).getAllByRole("link")).toHaveLength(2));
+  });
+
+  it("say how many the content limit leaves out", async () => {
+    server.use(
+      http.get(mockUrl("/system/meta/duplicates"), () =>
+        HttpResponse.json({ pairs: [], next_page_token: "", total_size: 0, filtered_size: 3 }),
+      ),
+    );
+    await renderApp("/admin/metadata?tab=duplicates");
+    expect(await screen.findByText("3 pairs are left out by the content limit.")).toBeInTheDocument();
   });
 
   it("show a decided pair with its note", async () => {

@@ -100,6 +100,7 @@ function PairList({
   });
   const list = pairs.data?.pages.flatMap((page) => page.pairs) ?? [];
   const total = pairs.data?.pages[0]?.total_size;
+  const leftOut = pairs.data?.pages[0]?.filtered_size ?? 0;
   const judgedId = useId();
   return (
     <div className="grid gap-4">
@@ -161,6 +162,11 @@ function PairList({
         <p className="text-sm text-muted-foreground">
           {total} {total === 1 ? "pair" : "pairs"}
           {status === "open" ? " to review, most alike first" : ""}
+        </p>
+      ) : null}
+      {leftOut > 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {leftOut === 1 ? "1 pair is" : `${leftOut} pairs are`} left out by the content limit.
         </p>
       ) : null}
       {pairs.error ? <ErrorAlert error={pairs.error} onRetry={() => void pairs.refetch()} /> : null}
