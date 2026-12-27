@@ -9,6 +9,7 @@ export type JobEvent = S["JobEvent"];
 export type PluginEvent = S["PluginEvent"];
 export type TaskEvent = S["TaskEvent"];
 export type WorkEvent = S["WorkEvent"];
+export type WorkJoinedEvent = S["WorkJoinedEvent"];
 export type LibraryViewsEvent = S["LibraryViewsEvent"];
 export type ImportProgressEvent = S["ImportProgressEvent"];
 export type ImportFinishedEvent = S["ImportFinishedEvent"];
@@ -25,6 +26,7 @@ export interface EventMap {
   "plugin.health": PluginEvent;
   "work.updated": WorkEvent;
   "library.changed": WorkEvent;
+  "work.joined": WorkJoinedEvent;
   "chapters.new": WorkEvent;
   "chapter.downloaded": WorkEvent;
   "progress.synced": WorkEvent;

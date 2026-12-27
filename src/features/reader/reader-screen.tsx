@@ -12,6 +12,7 @@ import { useBookmarks } from "@/features/works/use-bookmarks";
 import { serverUrl } from "@/lib/server-url";
 import { cn } from "@/lib/utils";
 import { ChapterEdge, ChapterJumpSheet, PageNumber, ReaderOverlay } from "./chrome";
+import { useFollowJoin } from "./follow-join";
 import { HorizontalViewer } from "./horizontal-viewer";
 import { type ReaderState, readerState, useLeaveReader } from "./leave";
 import { PagedViewer } from "./paged-viewer";
@@ -126,6 +127,7 @@ export function ReaderScreen({
   const [turn, setTurn] = useState<{ direction: "next" | "prev"; id: number }>();
   const [scroll, setScroll] = useState<{ to: number | "forward" | "back"; id: number }>();
   const save = useProgressSaver(data.chapter.id, total);
+  useFollowJoin(data, index);
   // The chapter's bookmark, shown at once and saved in the background.
   const bookmarks = useBookmarks(data.work_id);
   const [bookmarked, setBookmarked] = useState(data.chapter.bookmarked);

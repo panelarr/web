@@ -102,6 +102,14 @@ function PairList({
   const judgedId = useId();
   return (
     <div className="grid gap-4">
+      <p className="text-sm text-muted-foreground">
+        Here two catalogue entries are merged into one. When the library has a title for each, the two titles are joined
+        under{" "}
+        <Link to={to} search={{ tab: "joins" }} className="underline underline-offset-4">
+          Joins
+        </Link>
+        .
+      </p>
       <JudgeCard />
       <Suspense>
         <DuplicateJobs />

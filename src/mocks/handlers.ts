@@ -13,6 +13,7 @@ import { emit, onMockEvent } from "./events";
 import { packageKey, packageRetries, sourceKey, sourceRetries, validDelays } from "./image-retries";
 import { importOperations } from "./imports";
 import { finishRun, type JobStore, queueState, startRun, taskEvent } from "./jobs";
+import { askJoins, joinCounts, listed as listedJoin } from "./joins";
 import { libraryViewOperations } from "./library-views";
 import {
   initialSearchEngine,
@@ -239,19 +240,22 @@ function seriesPage(list: S["SourceSeries"][], page: string | null): S["SourceSe
 
 function workView(user: S["User"], workId: string): S["Work"] | undefined {
   const d = db();
-  const work = d.works.find((w) => w.id === workId);
+  // A joined work's ID answers with the one that stayed.
+  const id = d.joinedInto[workId] ?? workId;
+  const work = d.works.find((w) => w.id === id);
   if (!work) return undefined;
-  const entry = d.library.find((e) => e.user_id === user.id && e.work_id === workId);
+  const entry = d.library.find((e) => e.user_id === user.id && e.work_id === id);
   return {
     ...work,
     in_library: entry !== undefined,
     ...(entry ? { added_at: entry.added_at } : {}),
-    sources: (d.matching[workId] ?? []).filter((row) => canUseSource(user, row.source)),
+    sources: (d.matching[id] ?? []).filter((row) => canUseSource(user, row.source)),
   };
 }
 
 /** A chapter the user may see, with its work and its place in the work's reading order. */
-function findChapter(user: S["User"], chapterId: string) {
+function findChapter(user: S["User"], asked: string) {
+  const chapterId = db().chapterAliases[asked] ?? asked;
   for (const work of db().works) {
     if (!workView(user, work.id)) continue;
     const list = unifiedChapters(db(), work.id, user.id);
@@ -725,6 +729,107 @@ export const operations: MockOperation[] = [
   }),
 
   // meta's duplicates and their judge
+
+  op("get", "/system/joins", ({ request }) => {
+    const user = requireAdmin();
+    if (user instanceof Response) return user;
+    const url = new URL(request.url);
+    const state = url.searchParams.get("state") ?? "open";
+    const d = db();
+    const held = (j: S["WorkJoin"]) => j.reasons.length > 0;
+    const wanted: Record<string, (j: S["WorkJoin"]) => boolean> = {
+      open: (j) => j.state === "found" || j.state === "asked",
+      safe: (j) => j.state === "found" && !held(j),
+      held: (j) => j.state === "found" && held(j),
+      queued: (j) => j.state === "asked",
+      apart: (j) => j.state === "apart",
+      joined: (j) => j.state === "joined",
+    };
+    const when = (j: S["WorkJoin"]) => j.joined_at ?? j.found_at;
+    const all = d.joins.filter(wanted[state] ?? (() => false)).sort((a, b) => when(b).localeCompare(when(a)));
+    const { items, next } = paginate(all, url);
+    return json<S["WorkJoinList"]>({
+      joins: items.map((j) => listedJoin(d, j)),
+      counts: joinCounts(d.joins),
+      as_of: now(),
+      next_page_token: next,
+    });
+  }),
+
+  op("get", "/system/joins/settings", () => {
+    const user = requireAdmin();
+    if (user instanceof Response) return user;
+    return json<S["WorkJoinSettings"]>({ automatic: db().joinAutomatic });
+  }),
+
+  op("put", "/system/joins/settings", async ({ request }) => {
+    const user = requireAdmin();
+    if (user instanceof Response) return user;
+    const { automatic } = (await request.json()) as S["WorkJoinSettings"];
+    const d = db();
+    d.joinAutomatic = automatic;
+    const safe = d.joins.filter((j) => j.state === "found" && j.reasons.length === 0 && !j.problem);
+    if (automatic && safe.length > 0) askJoins(d, safe, { automatic: true });
+    commit();
+    return json<S["WorkJoinSettings"]>({ automatic });
+  }),
+
+  op("post", "/system/joins/join-safe", async ({ request }) => {
+    const user = requireAdmin();
+    if (user instanceof Response) return user;
+    const text = await request.text();
+    const { found_before } = (text ? JSON.parse(text) : {}) as S["JoinSafeRequest"];
+    const d = db();
+    const taken = d.joins.filter(
+      (j) =>
+        ((j.state === "found" && j.reasons.length === 0) || (j.state === "asked" && j.automatic)) &&
+        (!found_before || Date.parse(j.found_at) <= Date.parse(found_before)),
+    );
+    const task = taken.length > 0 ? askJoins(d, taken) : undefined;
+    commit();
+    return json<S["JoinQueued"]>({ queued: taken.length, ...(task ? { task_id: task.id } : {}) }, 202);
+  }),
+
+  op("post", "/system/joins/{join_id}/join", async ({ params, request }) => {
+    const user = requireAdmin();
+    if (user instanceof Response) return user;
+    const body = (await request.json()) as S["JoinRequest"];
+    const d = db();
+    const found = d.joins.find((j) => j.id === params.join_id);
+    if (!found) return problem(404, "not_found", "Not found", "No such pair.");
+    if (found.state === "joined") return problem(409, "already_joined", "Already joined", "They are one already.");
+    if (found.state === "apart") return problem(409, "kept_apart", "Kept apart", "An admin keeps the two apart.");
+    if (found.revision !== body.revision)
+      return problem(409, "pair_changed", "The pair changed", "Read the list again.");
+    if (found.reasons.length > 0 && !body.force)
+      return problem(409, "pair_held", "Left apart", "There are reasons against joining it.");
+    const task = askJoins(d, [found], { force: body.force === true });
+    commit();
+    return json<S["JoinQueued"]>({ queued: 1, task_id: task.id }, 202);
+  }),
+
+  op("put", "/system/joins/{join_id}/apart", ({ params }) => {
+    const user = requireAdmin();
+    if (user instanceof Response) return user;
+    const found = db().joins.find((j) => j.id === params.join_id);
+    if (!found) return problem(404, "not_found", "Not found", "No such pair.");
+    if (found.state === "joined") return problem(409, "already_joined", "Already joined", "They are one already.");
+    found.state = "apart";
+    delete found.task_id;
+    delete found.problem;
+    commit();
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  op("delete", "/system/joins/{join_id}/apart", ({ params }) => {
+    const user = requireAdmin();
+    if (user instanceof Response) return user;
+    const found = db().joins.find((j) => j.id === params.join_id);
+    if (!found) return problem(404, "not_found", "Not found", "No such pair.");
+    if (found.state === "apart") found.state = "found";
+    commit();
+    return new HttpResponse(null, { status: 204 });
+  }),
 
   op("get", "/system/meta/duplicates", ({ request }) => {
     const user = requireAdmin();
@@ -1918,8 +2023,8 @@ export const operations: MockOperation[] = [
   op("get", "/works/{work_id}/chapters", ({ params, request }) => {
     const user = requireUser();
     if (user instanceof Response) return user;
-    const workId = String(params.work_id);
-    if (!workView(user, workId)) return problem(404, "not_found", "Not found");
+    const workId = workView(user, String(params.work_id))?.id;
+    if (!workId) return problem(404, "not_found", "Not found");
     const url = new URL(request.url);
     const bookmarked = url.searchParams.get("bookmarked");
     const chapters = unifiedChapters(db(), workId, user.id)

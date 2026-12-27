@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { Query, QueryClient } from "@tanstack/react-query";
-import type { EventMap, EventType, ImportProgressEvent, PluginEvent, TaskEvent } from "./event-types";
+import type { EventMap, EventType, ImportProgressEvent, PluginEvent, TaskEvent, WorkJoinedEvent } from "./event-types";
 
 /**
  * Which cached queries each server event makes stale: API path prefixes (the second part of
@@ -13,9 +13,20 @@ export const INVALIDATIONS: Partial<Record<EventType, readonly string[]>> = {
   "job.failed": ["/jobs", "/job-runs"],
   "task.queued": ["/tasks", "/queue", "/downloads"],
   "task.started": ["/tasks", "/queue", "/downloads"],
-  "task.updated": ["/tasks", "/queue", "/downloads"],
+  "task.updated": ["/tasks", "/queue", "/downloads", "/system/joins"],
   "work.updated": ["/works", "/library", "library-index"],
   "library.changed": ["/library", "library-index", "/catalog"],
+  // Two works became one: everything that shows either of them.
+  "work.joined": [
+    "/works",
+    "/library",
+    "library-index",
+    "/catalog",
+    "/downloads",
+    "/me/history",
+    "/me/imports",
+    "/system/joins",
+  ],
   "chapters.new": ["/works", "/library"],
   "chapter.downloaded": ["/works", "/downloads", "/chapters"],
   "progress.synced": ["/works", "/me/history", "/chapters"],
@@ -67,6 +78,15 @@ export const PATCHES: Partial<Record<EventType, (client: QueryClient, data: neve
         mapPages(old, (page) =>
           page.items ? { ...page, items: page.items.map((item) => ({ ...item, task: patch(item.task) })) } : page,
         ),
+    );
+  },
+  // Page lists are kept (see MANUAL) and name their work. Those nothing shows are moved to the
+  // work that stayed here; the open reader moves its own once it has what that work needs
+  // (features/reader/follow-join.ts).
+  "work.joined": (client, event: WorkJoinedEvent) => {
+    client.setQueriesData<{ work_id: string }>(
+      { predicate: (q) => keyPath(q) === "/chapters/{chapter_id}/pages" && q.getObserversCount() === 0 },
+      (old) => (old?.work_id === event.work_id ? { ...old, work_id: event.into } : old),
     );
   },
   // An import's progress moves on in place; its outcomes come with `import.finished`.

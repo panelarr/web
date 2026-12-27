@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { expect, type Page, test } from "@playwright/test";
+
+// Titles the library has twice since their catalogue entries became one: compared, joined and
+// kept apart by an admin, and an open reader following a join.
+
+const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+
+test("pairs compared, one joined by keyboard, the safe rest joined, one kept apart", async ({ page }) => {
+  await page.goto("/admin/metadata?tab=joins&mock=joins");
+  const list = page.getByRole("list", { name: "Pairs of titles" });
+  await expect(list.getByRole("article")).toHaveCount(3);
+  const first = list.getByRole("article", { name: /^The Lantern Keeper and/ });
+  const stays = await first.getByRole("region", { name: "Stays" }).boundingBox();
+  const goes = await first.getByRole("region", { name: "Joins it" }).boundingBox();
+  // Side by side on every screen.
+  expect(Math.abs((stays?.y ?? 0) - (goes?.y ?? 100))).toBeLessThan(2);
+  expect(goes?.x ?? 0).toBeGreaterThan(stays?.x ?? 0);
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+
+  await first.getByRole("button", { name: /^Join:/ }).focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Join these two titles?" });
+  await expect(dialog).toContainText("Joining can't be undone with a button");
+  await expect(dialog).toContainText("Back up the database first");
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+  await dialog.getByRole("button", { name: "Join", exact: true }).press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Joining finished" })).toBeVisible();
+  await expect(list.getByRole("article")).toHaveCount(2);
+
+  await page.getByRole("button", { name: "Join all safe (1)" }).click();
+  const all = page.getByRole("dialog", { name: "Join the safe pair?" });
+  await expect(all).toContainText("Back up the database first");
+  await all.getByRole("button", { name: "Join 1 pair" }).click();
+  await expect(list.getByRole("article")).toHaveCount(1);
+
+  await list.getByRole("button", { name: /^Join anyway:/ }).click();
+  const anyway = page.getByRole("dialog", { name: "Join in spite of the reasons against it?" });
+  await expect(anyway.getByRole("button", { name: "Join anyway" })).toBeDisabled();
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+  await page.keyboard.press("Escape");
+  await list.getByRole("button", { name: /^Keep apart:/ }).click();
+  await expect(page.getByText("No title in the library has become one with another.")).toBeVisible();
+
+  await page.getByRole("combobox", { name: "Show" }).selectOption("joined");
+  await expect(list.getByRole("article")).toHaveCount(2);
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+});
+
+test("an open reader follows a join to the chapter that stayed, on the same page", async ({ page }) => {
+  await page.goto("/admin/metadata?tab=joins&mock=joins");
+  const other = page
+    .getByRole("article", { name: /^The Lantern Keeper and/ })
+    .getByRole("region", { name: "Joins it" });
+  await other.getByRole("link", { name: /old listing/ }).click();
+  await page
+    .getByRole("button", { name: /^(Start reading|Continue)/ })
+    .or(page.getByRole("link", { name: /^(Start reading|Continue)/ }))
+    .first()
+    .click();
+  await expect(page).toHaveURL(/\/read\//);
+  const before = new URL(page.url()).pathname;
+  const pageNumber = page.getByText(/^Page \d+ of \d+$/);
+  await expect(pageNumber).toHaveText(/^Page 1 of/);
+  await page.keyboard.press("PageDown");
+  // A key while the page still slides is ignored.
+  await expect(pageNumber).toHaveText(/^Page 2 of/);
+  await page.waitForTimeout(500);
+  await page.keyboard.press("PageDown");
+  await expect(pageNumber).toHaveText(/^Page 3 of/);
+
+  // Another admin's browser asks for the join while this one reads.
+  await page.evaluate(async () => {
+    const token = /panelarr_csrf=([^;]+)/.exec(document.cookie)?.[1] ?? "";
+    const list = await (await fetch("/api/v1/system/joins")).json();
+    const pair = list.joins.find((j: { kept: { title: string } }) => j.kept.title === "The Lantern Keeper");
+    await fetch(`/api/v1/system/joins/${pair.id}/join`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": token },
+      body: JSON.stringify({ revision: pair.revision }),
+    });
+  });
+  await expect(page).not.toHaveURL(new RegExp(before));
+  await expect(page).toHaveURL(/\/read\/.*page=2/);
+  await expect(pageNumber).toHaveText(/^Page 3 of/);
+});

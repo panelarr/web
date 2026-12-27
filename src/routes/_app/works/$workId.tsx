@@ -80,6 +80,7 @@ function WorkPage() {
   const { workId } = Route.useParams();
   const router = useRouter();
   const work = $api.useQuery("get", "/works/{work_id}", { params: { path: { work_id: workId } } });
+  useFollowedAddress(workId, work.data);
   // Back where the page was opened from; opened directly (a link, a bookmark), the library.
   const back = () => (router.history.canGoBack() ? router.history.back() : void router.navigate({ to: "/" }));
   return (
@@ -98,6 +99,30 @@ function WorkPage() {
       {work.data ? <WorkDetails work={work.data} /> : null}
     </>
   );
+}
+
+/**
+ * A work that was joined with another keeps its old address, which answers with the one that
+ * stayed (live, after `work.joined`): the address follows, and the page stays where it is.
+ */
+function useFollowedAddress(workId: string, work: Work | undefined) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate({ from: Route.fullPath });
+  useEffect(() => {
+    if (!work || work.id === workId) return;
+    queryClient.setQueryData(
+      $api.queryOptions("get", "/works/{work_id}", { params: { path: { work_id: work.id } } }).queryKey,
+      work,
+    );
+    void navigate({
+      to: "/works/$workId",
+      params: { workId: work.id },
+      search: true,
+      state: true,
+      replace: true,
+      resetScroll: false,
+    });
+  }, [work, workId, queryClient, navigate]);
 }
 
 function WorkDetails({ work }: { work: Work }) {
