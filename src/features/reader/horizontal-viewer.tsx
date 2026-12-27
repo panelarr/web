@@ -379,7 +379,8 @@ export function HorizontalViewer({
     if (typeof scroll.to !== "number") return turnRef.current(scroll.to);
     // Asked for a page: going on or back to it from here.
     const from = container.current && virtualizer.getVirtualItemForOffset(Math.abs(container.current.scrollLeft));
-    way.current = scroll.to + 1 > (from?.index ?? 0) ? 1 : -1;
+    // Before the page last reported is back, though it can be past the one at the screen's start edge.
+    way.current = scroll.to >= reported.current && scroll.to + 1 > (from?.index ?? 0) ? 1 : -1;
     byScroll.current = false;
     moved.current = true;
     landing.current = false;

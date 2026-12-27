@@ -296,6 +296,37 @@ for (const direction of ["ltr", "rtl"] as const) {
   });
 }
 
+/** The page slider, in the menu that is up when a chapter opens. */
+const slider = (page: Page) => page.getByRole("slider", { name: "Page" });
+
+for (const direction of ["ltr", "rtl"] as const) {
+  for (const back of [1, 2]) {
+    test(`wide ${direction}: the slider moved back by ${back} from the last page doesn't read it`, async ({
+      page,
+      isMobile,
+    }) => {
+      await widen(page, isMobile);
+      const { address, saved } = await prepare(page, direction, 11);
+      await open(page, `${address}?page=10`);
+      const pages = slider(page);
+      await expect(pages).toHaveValue("11");
+      await pages.fill(String(11 - back));
+      await page.waitForTimeout(2500);
+      expect(saved).not.toContain(10);
+    });
+  }
+
+  test(`wide ${direction}: the slider moved to the end reads the chapter`, async ({ page, isMobile }) => {
+    await widen(page, isMobile);
+    const { address, saved } = await prepare(page, direction, 11);
+    await open(page, address);
+    const pages = slider(page);
+    await expect(pages).toHaveValue("1");
+    await pages.fill("11");
+    await expect.poll(() => saved).toContain(10);
+  });
+}
+
 const goOn = (page: Page) => page.getByRole("button", { name: "Read the next chapter" }).click();
 
 const release = (page: Page) => page.evaluate(() => sessionStorage.removeItem("panelarr-mock-held-page"));
