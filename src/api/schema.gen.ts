@@ -5846,9 +5846,11 @@ export interface components {
              */
             max_content_rating?: "safe" | "suggestive" | "erotic" | "pornographic";
             /**
-             * @description Hide entries without a known content rating from the catalogue,
-             *     admins included. Users are also kept from sources without a known
-             *     rating, and from unrated works.
+             * @description Hide works without a known content rating, admins included,
+             *     outside a user's own library. It is not about where chapters come
+             *     from: a rated work may still be matched to a source without a
+             *     rating, and read from it. Users can't search such a source, or
+             *     attach a series from one themselves.
              */
             hide_unrated: boolean;
         };

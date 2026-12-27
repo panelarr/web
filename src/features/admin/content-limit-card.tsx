@@ -117,8 +117,8 @@ function ContentLimitForm({ saved }: { saved: Settings }) {
         <div className="grid gap-1">
           <Label htmlFor={id}>Hide works without a rating</Label>
           <p id={`${id}-help`} className="text-sm text-muted-foreground">
-            Many entries have none. Users also lose sources without a rating. Works already in their libraries stay
-            readable, from the sources already attached to them.
+            Many entries have none. Hides them outside a user's own library. Rated works may still be read from sources
+            without a rating, though users can't search those or add from them.
           </p>
         </div>
       </div>
