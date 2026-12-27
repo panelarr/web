@@ -297,3 +297,22 @@ test("AC12: cancel while applying, reload, and resume", async ({ page }) => {
   await expect(page.getByTestId("import-state")).toHaveText("Imported", { timeout: 30_000 });
   await expect(reportCount(page, "Imported")).toHaveText("37");
 });
+
+test("an upload after the session ended leads to sign-in, and back here", async ({ page }) => {
+  await openImport(page);
+  // Signed out elsewhere, or expired: the page doesn't know until it asks.
+  await page.evaluate(async () => {
+    const token = /panelarr_csrf=([^;]+)/.exec(document.cookie)?.[1] ?? "";
+    await fetch("/api/v1/auth/logout", { method: "POST", headers: { "X-CSRF-Token": token } });
+  });
+  await page.getByLabel("Backup file").setInputFiles(backup("after sign-out"));
+
+  await expect(page).toHaveURL(/\/login\?/);
+  await expect(page.getByText("Your session ended. Sign in again to continue.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await page.getByLabel("Username").fill("admin");
+  await page.getByLabel("Password").fill("password123");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(/\/settings\?tab=import/);
+  await expect(page.getByLabel("Backup file")).toBeAttached();
+});

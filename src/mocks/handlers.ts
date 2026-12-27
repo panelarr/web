@@ -2255,6 +2255,10 @@ export const operations: MockOperation[] = [
     const chapter = found?.list[found.index]?.chapter;
     if (!found || !chapter) return problem(404, "not_found", "Not found");
     const strip = ["manhwa", "manhua", "webtoon"].includes(found.work.type ?? "");
+    // A browser test can ask for one page not to load, for this tab.
+    if (typeof sessionStorage !== "undefined" && sessionStorage.getItem("panelarr-mock-broken-page") === params.index) {
+      return problem(404, "not_found", "Not found");
+    }
     const slow = db().slowPages === true;
     if (slow) await delay(100 + Math.floor(Math.random() * 1400));
     return new HttpResponse(pageSvg(chapter, Number(params.index), strip, slow), {
