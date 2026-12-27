@@ -185,6 +185,35 @@ const stretch = (page: Page) =>
     return { from: at(0), to: at(screen.width - 2) };
   });
 
+/** Lets no page image start loading until `release` is called. */
+async function holdImages(page: Page) {
+  await page.addInitScript(() => {
+    const set = Element.prototype.setAttribute;
+    let open = false;
+    const waiting: Array<() => void> = [];
+    const held = (value: string) => !open && /\/pages\/\d+$/.test(value);
+    Element.prototype.setAttribute = function (name, value) {
+      if (name === "src" && this instanceof HTMLImageElement && held(value))
+        waiting.push(() => set.call(this, name, value));
+      else set.call(this, name, value);
+    };
+    // Set both ways: React does, and so does whatever loads pages ahead.
+    const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src") as PropertyDescriptor;
+    Object.defineProperty(HTMLImageElement.prototype, "src", {
+      ...src,
+      set(value: string) {
+        if (held(value)) waiting.push(() => src.set?.call(this, value));
+        else src.set?.call(this, value);
+      },
+    });
+    window.addEventListener("release-images", () => {
+      open = true;
+      for (const load of waiting) load();
+    });
+  });
+  return () => page.evaluate(() => window.dispatchEvent(new Event("release-images")));
+}
+
 for (const direction of ["ltr", "rtl"] as const) {
   test(`horizontal ${direction}: turning back goes straight there`, async ({ page }) => {
     const { address } = await prepare(page, "horizontal", direction);
@@ -217,4 +246,31 @@ for (const direction of ["ltr", "rtl"] as const) {
       expect(after.to).toBeGreaterThan(before.from - 0.02);
     }
   });
+
+  for (const key of ["PageDown", "PageUp"]) {
+    test(`horizontal ${direction}: ${key} before the pages load skips nothing once they have`, async ({ page }) => {
+      const { address, saved } = await prepare(page, "horizontal", direction);
+      const release = await holdImages(page);
+      await page.goto(address);
+      await expect(page.getByTestId("horizontal-viewer")).toBeVisible();
+      await expect.poll(async () => (await stretch(page)).from).toBeCloseTo(OPENED, 1);
+      const before = await stretch(page);
+      await page.keyboard.press(key);
+      // Turned, and at rest.
+      await page.waitForTimeout(1500);
+      const turned = await stretch(page);
+      await release();
+      await page.waitForTimeout(2500);
+      const after = await stretch(page);
+      const said = JSON.stringify({ before, turned, after });
+      if (key === "PageDown") {
+        expect(after.from, said).toBeGreaterThan(before.from + 0.05);
+        expect(after.from, said).toBeLessThan(before.to + 0.02);
+        expect(saved.filter((at) => at < OPENED)).toEqual([]);
+      } else {
+        expect(after.from, said).toBeLessThan(before.from - 0.05);
+        expect(after.to, said).toBeGreaterThan(before.from - 0.02);
+      }
+    });
+  }
 }

@@ -8,6 +8,12 @@ import type { ReaderSettings } from "./settings";
 /** How long a scroll must not have moved to count as over. */
 const STILL_MS = 150;
 
+/** A place in the chapter: how far into which item (its start, its pages, its end). */
+interface Place {
+  index: number;
+  part: number;
+}
+
 /**
  * Pages side by side, scrolled sideways with native scrolling: left to right, or right to left
  * for manga. Each page fits the screen's height; only pages near the screen are rendered.
@@ -76,25 +82,57 @@ export function HorizontalViewer({
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) =>
     item.end <= (instance.scrollOffset ?? 0) + 1;
 
-  // Until the reader moves, the page it opened at stays at the screen's start edge, whatever
-  // loads around it, and nothing is reported: opening saves no progress of its own.
+  // The place kept at the screen's start edge, whatever loads around it: the page it opened at,
+  // then wherever a turn went, until the reader moves the pages by hand. Turned back, `from` is
+  // where the screen began before: it stays on screen, so that no part between passes unseen when
+  // a page turns out wider than the space kept for it.
+  const held = useRef<(Place & { from?: Place }) | undefined>(
+    startIndex > 0 ? { index: startIndex + 1, part: 0 } : undefined,
+  );
+  /** Where that put the screen. */
+  const placed = useRef(Number.NaN);
+  /** A turn is on its way there. */
+  const landing = useRef(false);
+  // Until the reader moves, nothing is reported: opening saves no progress of its own.
   const moved = useRef(false);
   const last = useRef(0);
+
+  const placeAt = (offset: number): Place | undefined => {
+    const item = virtualizer.getVirtualItemForOffset(offset);
+    return item && { index: item.index, part: (offset - item.start) / item.size };
+  };
+  const offsetOf = ({ index, part }: Place) => {
+    const item = virtualizer.measurementsCache[index];
+    return item ? item.start + part * item.size : 0;
+  };
+  /** Where the screen begins with the held place kept, as far as the chapter goes. */
+  const heldOffset = (element: HTMLElement) => {
+    if (!held.current) return Math.abs(element.scrollLeft);
+    const { from } = held.current;
+    const to = Math.max(offsetOf(held.current), from ? offsetOf(from) - element.clientWidth : 0);
+    return Math.min(Math.max(0, to), element.scrollWidth - element.clientWidth);
+  };
+  const hold = (element: HTMLElement) => {
+    placed.current = heldOffset(element);
+    // Through the virtualizer, which then drops any correction of its own it still had waiting.
+    virtualizer.scrollToOffset(placed.current);
+    virtualizer.cancelScroll();
+  };
   useLayoutEffect(() => {
     const element = container.current;
-    if (!element || height === 0 || moved.current || startIndex <= 0) return;
-    const start = virtualizer.getOffsetForIndex(startIndex + 1, "start")?.[0] ?? 0;
-    element.scrollLeft = rtl ? -start : start;
-    const at = Math.abs(element.scrollLeft);
-    const lead = virtualizer.getVirtualItemForOffset(at);
-    if (lead) last.current = lead.index + (at - lead.start) / lead.size;
+    if (!element || height === 0 || !held.current || landing.current) return;
+    // Once the reader has moved, only pages changing size put it back: anything else that
+    // scrolled was the reader (see onScroll).
+    if (moved.current && Math.abs(heldOffset(element) - placed.current) < 0.5) return;
+    hold(element);
+    const lead = placeAt(Math.abs(element.scrollLeft));
+    if (lead) last.current = lead.index + lead.part;
   });
 
-  // Where a turn is going: how far into which page. Once the scroll has stopped it's put there:
-  // pages arriving while it runs move the target, and a smooth scroll can end short of it or not
-  // start at all (WebKit, right to left, when the content's width changes meanwhile). Nothing is
-  // reported on the way, where WebKit may first run backwards.
-  const landing = useRef<{ index: number; part: number } | undefined>(undefined);
+  // A turn is put where it was going once the scroll has stopped: pages arriving while it runs
+  // move the target, and a smooth scroll can end short of it or not start at all (WebKit, right to
+  // left, when the content's width changes meanwhile). Nothing is reported on the way, where
+  // WebKit may first run backwards.
   const landingTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(landingTimer.current), []);
   const landWhenStill = () => {
@@ -102,16 +140,14 @@ export function HorizontalViewer({
     let seen = Number.NaN;
     const check = () => {
       const element = container.current;
-      const land = landing.current;
-      if (!element || !land) return;
+      if (!element || !landing.current) return;
       if (element.scrollLeft !== seen) {
         seen = element.scrollLeft;
         landingTimer.current = window.setTimeout(check, STILL_MS);
         return;
       }
-      landing.current = undefined;
-      const item = virtualizer.measurementsCache[land.index];
-      if (item) element.scrollLeft = (rtl ? -1 : 1) * (item.start + land.part * item.size);
+      landing.current = false;
+      hold(element);
       // Where it came to rest is where the reader is, even if that took no further scrolling.
       element.dispatchEvent(new Event("scroll"));
     };
@@ -127,7 +163,8 @@ export function HorizontalViewer({
     // a page (which scrolls to it).
     const move = () => {
       moved.current = true;
-      landing.current = undefined;
+      held.current = undefined;
+      landing.current = false;
     };
     const onPress = (event: MouseEvent) => {
       if (event.target === element) move();
@@ -139,7 +176,10 @@ export function HorizontalViewer({
       if (!moved.current || landing.current) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
+        if (landing.current) return;
         const at = Math.abs(element.scrollLeft);
+        // Not where it was put: scrolled some other way (a screen reader, the middle button).
+        if (Math.abs(at - placed.current) > 2) held.current = undefined;
         const middle = at + element.clientWidth / 2;
         const item = virtualizer.getVirtualItems().find((v) => v.start <= middle && v.end > middle);
         if (!item) return;
@@ -187,7 +227,12 @@ export function HorizontalViewer({
     const index = direction === "forward" || item.start >= to - 1 ? item.index : item.index + 1;
     const start = virtualizer.getOffsetForIndex(index, "start")?.[0] ?? to;
     const onEdge = direction === "forward" ? start > at + 1 : start < at - 1;
-    landing.current = onEdge ? { index, part: 0 } : { index: item.index, part: (to - item.start) / item.size };
+    const from = direction === "back" ? placeAt(at) : undefined;
+    held.current = {
+      ...(onEdge ? { index, part: 0 } : { index: item.index, part: (to - item.start) / item.size }),
+      ...(from ? { from } : {}),
+    };
+    landing.current = true;
     landWhenStill();
     if (onEdge) virtualizer.scrollToIndex(index, { align: "start", behavior: "smooth" });
     else virtualizer.scrollToOffset(to, { behavior: "smooth" });
@@ -196,15 +241,18 @@ export function HorizontalViewer({
   // Asked for from outside. One asked for while the viewer is still opening waits until it has.
   const turnRef = useRef(turn);
   turnRef.current = turn;
+  const holdRef = useRef(hold);
+  holdRef.current = hold;
   const done = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (!scroll || height === 0 || done.current === scroll.id) return;
     done.current = scroll.id;
     if (typeof scroll.to !== "number") return turnRef.current(scroll.to);
     moved.current = true;
-    landing.current = undefined;
-    virtualizer.scrollToIndex(scroll.to + 1, { align: "start" });
-  }, [scroll, height, virtualizer]);
+    landing.current = false;
+    held.current = { index: scroll.to + 1, part: 0 };
+    if (container.current) holdRef.current(container.current);
+  }, [scroll, height]);
 
   const items = virtualizer.getVirtualItems();
   return (
