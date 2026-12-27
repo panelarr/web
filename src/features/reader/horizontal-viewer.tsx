@@ -5,6 +5,9 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "re
 import { PageImage } from "./page-image";
 import type { ReaderSettings } from "./settings";
 
+/** How long a scroll must not have moved to count as over. */
+const STILL_MS = 150;
+
 /**
  * Pages side by side, scrolled sideways with native scrolling: left to right, or right to left
  * for manga. Each page fits the screen's height; only pages near the screen are rendered.
@@ -83,17 +86,33 @@ export function HorizontalViewer({
     if (lead) last.current = lead.index + (at - lead.start) / lead.size;
   });
 
-  // A turn that ends inside a page: where in which page, to be put there once the scroll is over
-  // (pages arriving while it runs move it, and nothing corrects for them until then).
-  const landing = useRef<{ index: number; part: number; moving: boolean } | undefined>(undefined);
-  useLayoutEffect(() => {
-    const element = container.current;
-    const land = landing.current;
-    if (!element || !land?.moving || virtualizer.isScrolling) return;
-    landing.current = undefined;
-    const item = virtualizer.measurementsCache[land.index];
-    if (item) element.scrollLeft = (rtl ? -1 : 1) * (item.start + land.part * item.size);
-  });
+  // Where a turn is going: how far into which page. Once the scroll has stopped it's put there:
+  // pages arriving while it runs move the target, and a smooth scroll can end short of it or not
+  // start at all (WebKit, right to left, when the content's width changes meanwhile). Nothing is
+  // reported on the way, where WebKit may first run backwards.
+  const landing = useRef<{ index: number; part: number } | undefined>(undefined);
+  const landingTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(landingTimer.current), []);
+  const landWhenStill = () => {
+    window.clearTimeout(landingTimer.current);
+    let seen = Number.NaN;
+    const check = () => {
+      const element = container.current;
+      const land = landing.current;
+      if (!element || !land) return;
+      if (element.scrollLeft !== seen) {
+        seen = element.scrollLeft;
+        landingTimer.current = window.setTimeout(check, STILL_MS);
+        return;
+      }
+      landing.current = undefined;
+      const item = virtualizer.measurementsCache[land.index];
+      if (item) element.scrollLeft = (rtl ? -1 : 1) * (item.start + land.part * item.size);
+      // Where it came to rest is where the reader is, even if that took no further scrolling.
+      element.dispatchEvent(new Event("scroll"));
+    };
+    landingTimer.current = window.setTimeout(check, STILL_MS);
+  };
 
   const reported = useRef(startIndex);
   useEffect(() => {
@@ -113,8 +132,7 @@ export function HorizontalViewer({
       if (event.target !== element) move();
     };
     const onScroll = () => {
-      if (landing.current) landing.current.moving = true;
-      if (!moved.current) return;
+      if (!moved.current || landing.current) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const at = Math.abs(element.scrollLeft);
@@ -165,7 +183,8 @@ export function HorizontalViewer({
     const index = direction === "forward" || item.start >= to - 1 ? item.index : item.index + 1;
     const start = virtualizer.getOffsetForIndex(index, "start")?.[0] ?? to;
     const onEdge = direction === "forward" ? start > at + 1 : start < at - 1;
-    landing.current = onEdge ? undefined : { index: item.index, part: (to - item.start) / item.size, moving: false };
+    landing.current = onEdge ? { index, part: 0 } : { index: item.index, part: (to - item.start) / item.size };
+    landWhenStill();
     if (onEdge) virtualizer.scrollToIndex(index, { align: "start", behavior: "smooth" });
     else virtualizer.scrollToOffset(to, { behavior: "smooth" });
   };
