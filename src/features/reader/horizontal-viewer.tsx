@@ -100,13 +100,17 @@ export function HorizontalViewer({
     const element = container.current;
     if (!element) return;
     let frame = 0;
-    // The reader's own hand on the page: a wheel, a swipe, or the scrollbar.
+    // The reader's own hand on the page: a wheel, a swipe, the scrollbar, or tabbing to a button on
+    // a page (which scrolls to it).
     const move = () => {
       moved.current = true;
       landing.current = undefined;
     };
     const onPress = (event: MouseEvent) => {
       if (event.target === element) move();
+    };
+    const onFocus = (event: FocusEvent) => {
+      if (event.target !== element) move();
     };
     const onScroll = () => {
       if (landing.current) landing.current.moving = true;
@@ -136,11 +140,13 @@ export function HorizontalViewer({
     element.addEventListener("wheel", move, { passive: true });
     element.addEventListener("touchmove", move, { passive: true });
     element.addEventListener("mousedown", onPress);
+    element.addEventListener("focusin", onFocus);
     return () => {
       element.removeEventListener("scroll", onScroll);
       element.removeEventListener("wheel", move);
       element.removeEventListener("touchmove", move);
       element.removeEventListener("mousedown", onPress);
+      element.removeEventListener("focusin", onFocus);
       cancelAnimationFrame(frame);
     };
   }, [virtualizer, urls.length, onIndexChange]);
