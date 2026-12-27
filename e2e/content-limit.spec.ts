@@ -12,4 +12,5 @@ test("an admin limits what the instance shows", async ({ page }) => {
   await page.getByRole("button", { name: "Save" }).filter({ visible: true }).last().click();
   await expect(page.getByText("Nothing above suggestive is shown now.")).toBeVisible();
   await expect(select).toHaveValue("suggestive");
-  expect(await page.evaluate(sideways)).toBeLessThanOrEqual(0);});
+  expect(await page.evaluate(sideways)).toBeLessThanOrEqual(0);
+});
