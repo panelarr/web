@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PageImage } from "./page-image";
 import type { ReaderSettings } from "./settings";
@@ -49,34 +49,83 @@ export function HorizontalViewer({
     count,
     horizontal: true,
     isRtl: rtl,
+    // It reads right-to-left positions as the browser gives them (negative) but writes them unsigned.
+    scrollToFn: (offset, { adjustments = 0, behavior }, instance) => {
+      const sign = rtl ? -1 : 1;
+      elementScroll(sign * offset, { adjustments: sign * adjustments, behavior }, instance);
+    },
     getScrollElement: () => container.current,
     estimateSize: (i) => {
       if (i === 0 || i === count - 1) return 320;
       const size = sizes.current.get(i - 1);
-      return (size ? (height * size.width) / size.height : (height || 700) * 0.7) + settings.pageGap;
+      // The viewer fills the screen: before it's measured, the window's height is the estimate (it's kept).
+      const h = height || window.innerHeight;
+      return (size ? (h * size.width) / size.height : h * 0.7) + settings.pageGap;
     },
     overscan: Math.max(2, settings.preload),
   });
+  // A page wholly before the screen that turns out another size never moves what's on it. (The
+  // virtualizer's own rule lets it move after a scroll backwards.)
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) =>
+    item.end <= (instance.scrollOffset ?? 0) + 1;
 
-  const started = useRef(false);
-  useEffect(() => {
-    if (started.current || height === 0) return;
-    started.current = true;
-    if (startIndex > 0) virtualizer.scrollToIndex(startIndex + 1, { align: "start" });
-  }, [height, startIndex, virtualizer]);
+  // Until the reader moves, the page it opened at stays at the screen's start edge, whatever
+  // loads around it, and nothing is reported: opening saves no progress of its own.
+  const moved = useRef(false);
+  const last = useRef(0);
+  useLayoutEffect(() => {
+    const element = container.current;
+    if (!element || height === 0 || moved.current || startIndex <= 0) return;
+    const start = virtualizer.getOffsetForIndex(startIndex + 1, "start")?.[0] ?? 0;
+    element.scrollLeft = rtl ? -start : start;
+    const at = Math.abs(element.scrollLeft);
+    const lead = virtualizer.getVirtualItemForOffset(at);
+    if (lead) last.current = lead.index + (at - lead.start) / lead.size;
+  });
 
-  const reported = useRef(-1);
+  // A turn that ends inside a page: where in which page, to be put there once the scroll is over
+  // (pages arriving while it runs move it, and nothing corrects for them until then).
+  const landing = useRef<{ index: number; part: number; moving: boolean } | undefined>(undefined);
+  useLayoutEffect(() => {
+    const element = container.current;
+    const land = landing.current;
+    if (!element || !land?.moving || virtualizer.isScrolling) return;
+    landing.current = undefined;
+    const item = virtualizer.measurementsCache[land.index];
+    if (item) element.scrollLeft = (rtl ? -1 : 1) * (item.start + land.part * item.size);
+  });
+
+  const reported = useRef(startIndex);
   useEffect(() => {
     const element = container.current;
     if (!element) return;
     let frame = 0;
+    // The reader's own hand on the page: a wheel, a swipe, or the scrollbar.
+    const move = () => {
+      moved.current = true;
+      landing.current = undefined;
+    };
+    const onPress = (event: MouseEvent) => {
+      if (event.target === element) move();
+    };
     const onScroll = () => {
+      if (landing.current) landing.current.moving = true;
+      if (!moved.current) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        const middle = Math.abs(element.scrollLeft) + element.clientWidth / 2;
+        const at = Math.abs(element.scrollLeft);
+        const middle = at + element.clientWidth / 2;
         const item = virtualizer.getVirtualItems().find((v) => v.start <= middle && v.end > middle);
         if (!item) return;
-        const page = Math.min(urls.length, Math.max(-1, item.index - 1));
+        // The middle of the screen can be behind the page opened at (near the chapter's end):
+        // going on never takes the place back, nor going back on. Which way it moved is judged by
+        // the page at the start edge and how far into it: pages loading before it don't count.
+        const lead = virtualizer.getVirtualItemForOffset(at);
+        if (!lead) return;
+        const place = lead.index + (at - lead.start) / lead.size;
+        const bound = place < last.current - 0.01 ? Math.min : Math.max;
+        last.current = place;
+        const page = bound(reported.current, Math.min(urls.length, Math.max(-1, item.index - 1)));
         if (page !== reported.current) {
           reported.current = page;
           onIndexChange(page);
@@ -84,21 +133,49 @@ export function HorizontalViewer({
       });
     };
     element.addEventListener("scroll", onScroll, { passive: true });
+    element.addEventListener("wheel", move, { passive: true });
+    element.addEventListener("touchmove", move, { passive: true });
+    element.addEventListener("mousedown", onPress);
     return () => {
       element.removeEventListener("scroll", onScroll);
+      element.removeEventListener("wheel", move);
+      element.removeEventListener("touchmove", move);
+      element.removeEventListener("mousedown", onPress);
       cancelAnimationFrame(frame);
     };
   }, [virtualizer, urls.length, onIndexChange]);
 
-  useEffect(() => {
+  // Most of a screen on or back, landing on a page's edge where that skips nothing. The virtualizer
+  // follows its target while pages load; a plain scroll by pixels would be cut short.
+  const turn = (direction: "forward" | "back") => {
     const element = container.current;
-    if (!scroll || !element) return;
-    if (typeof scroll.to === "number") virtualizer.scrollToIndex(scroll.to + 1, { align: "start" });
-    else {
-      const forward = scroll.to === "forward" ? 1 : -1;
-      element.scrollBy({ left: forward * (rtl ? -1 : 1) * element.clientWidth * 0.8, behavior: "smooth" });
-    }
-  }, [scroll, virtualizer, rtl]);
+    if (!element) return;
+    moved.current = true;
+    const at = Math.abs(element.scrollLeft);
+    const to = Math.max(0, at + (direction === "forward" ? 0.8 : -0.8) * element.clientWidth);
+    const item = virtualizer.getVirtualItemForOffset(to);
+    if (!item) return;
+    // On: the page that begins before there. Back: the first that begins after it.
+    const index = direction === "forward" || item.start >= to - 1 ? item.index : item.index + 1;
+    const start = virtualizer.getOffsetForIndex(index, "start")?.[0] ?? to;
+    const onEdge = direction === "forward" ? start > at + 1 : start < at - 1;
+    landing.current = onEdge ? undefined : { index: item.index, part: (to - item.start) / item.size, moving: false };
+    if (onEdge) virtualizer.scrollToIndex(index, { align: "start", behavior: "smooth" });
+    else virtualizer.scrollToOffset(to, { behavior: "smooth" });
+  };
+
+  // Asked for from outside. One asked for while the viewer is still opening waits until it has.
+  const turnRef = useRef(turn);
+  turnRef.current = turn;
+  const done = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!scroll || height === 0 || done.current === scroll.id) return;
+    done.current = scroll.id;
+    if (typeof scroll.to !== "number") return turnRef.current(scroll.to);
+    moved.current = true;
+    landing.current = undefined;
+    virtualizer.scrollToIndex(scroll.to + 1, { align: "start" });
+  }, [scroll, height, virtualizer]);
 
   const items = virtualizer.getVirtualItems();
   return (
@@ -114,7 +191,7 @@ export function HorizontalViewer({
         const rect = event.currentTarget.getBoundingClientRect();
         const x = (event.clientX - rect.left) / rect.width;
         if (settings.tapZones === "off" || (x > 1 / 3 && x < 2 / 3)) onMenu();
-        else event.currentTarget.scrollBy({ left: (x < 1 / 3 ? -1 : 1) * rect.width * 0.8, behavior: "smooth" });
+        else turn(x < 1 / 3 !== rtl ? "back" : "forward");
       }}
     >
       <div className="relative h-full" style={{ width: virtualizer.getTotalSize() }}>

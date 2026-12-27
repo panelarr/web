@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { expect, type Page, test } from "@playwright/test";
+
+// A chapter opened in the middle (the library's "continue", a chapter reopened after a join):
+// the first turn goes on from there, and opening never takes the saved place back.
+
+type Mode = "single" | "double" | "vertical" | "webtoon" | "horizontal";
+type Direction = "ltr" | "rtl";
+
+/** Page 6, counted from 0 as the address does. */
+const OPENED = 5;
+
+const VIEWERS: Record<Mode, string> = {
+  single: "paged-viewer",
+  double: "paged-viewer",
+  vertical: "strip-viewer",
+  webtoon: "strip-viewer",
+  horizontal: "horizontal-viewer",
+};
+
+const paged = (mode: Mode) => mode === "single" || mode === "double";
+
+/** A chapter's address, the reader set up, and every page saved from now on. */
+async function prepare(page: Page, mode: Mode, direction: Direction) {
+  // Page images that arrive late, each after its own while.
+  await page.goto("/catalog/ent_1001?mock=slow-pages");
+  await page.getByRole("button", { name: "Add to library" }).filter({ visible: true }).click();
+  await expect(page).toHaveURL(/\/works\/[^/?]+\?tab=sources$/);
+  await page.getByRole("tab", { name: "Chapters" }).click();
+  await page.getByRole("link", { name: /Start reading/ }).click({ timeout: 15_000 });
+  await expect(page.getByTestId("strip-viewer")).toBeVisible();
+  const chapter = new URL(page.url()).pathname;
+  // Away from the reader first, so it saves nothing more.
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.evaluate(
+    async (settings) => {
+      const token = /panelarr_csrf=([^;]+)/.exec(document.cookie)?.[1] ?? "";
+      const answer = await fetch("/api/v1/me/reader-settings/global", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": token },
+        body: JSON.stringify(settings),
+      });
+      if (!answer.ok) throw new Error(`settings not saved: ${answer.status} ${await answer.text()}`);
+    },
+    { mode, direction },
+  );
+  const saved: number[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT" && request.url().endsWith("/progress")) saved.push(request.postDataJSON().page);
+  });
+  return { address: `${chapter}?page=${OPENED}`, saved };
+}
+
+/** Presses PageDown the moment the reader listens, before its settings or any page have arrived. */
+async function openAndPress(page: Page, address: string) {
+  await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector("[role=application]")) return;
+      observer.disconnect();
+      // Its key listener is added right after it's first painted.
+      requestAnimationFrame(() =>
+        setTimeout(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown", bubbles: true }))),
+      );
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
+  await page.goto(address);
+}
+
+/**
+ * Where the reader is: page by page, the number it says (from 0); scrolling, the page at the
+ * screen's start edge and how far into it.
+ */
+async function place(page: Page, mode: Mode): Promise<number> {
+  if (paged(mode)) {
+    const said = await page.getByRole("application").locator("[aria-live=polite]").textContent();
+    return Number(/Page (\d+)/.exec(said ?? "")?.[1] ?? 0) - 1;
+  }
+  return page.getByTestId(VIEWERS[mode]).evaluate((viewer, mode) => {
+    const screen = viewer.getBoundingClientRect();
+    const rtl = viewer.getAttribute("dir") === "rtl";
+    for (const item of viewer.querySelectorAll("[data-index]")) {
+      const box = item.getBoundingClientRect();
+      const [before, size] =
+        mode === "horizontal"
+          ? [rtl ? box.right - screen.right : screen.left - box.left, box.width]
+          : [screen.top - box.top, box.height];
+      // Items: the chapter's start, then its pages.
+      if (before > -1 && before < size - 1) return Number(item.getAttribute("data-index")) - 1 + before / size;
+    }
+    return -1;
+  }, mode);
+}
+
+/** The first turn has gone on from the page opened at, and stays gone on once everything has loaded. */
+async function goneOn(page: Page, mode: Mode, saved: number[]) {
+  await expect.poll(() => place(page, mode)).toBeGreaterThan(OPENED + 0.05);
+  await page.waitForTimeout(2500);
+  expect(await place(page, mode)).toBeGreaterThan(OPENED + 0.05);
+  expect(saved.filter((at) => at < OPENED)).toEqual([]);
+}
+
+const CASES: Array<[Mode, Direction]> = [
+  ["single", "ltr"],
+  ["single", "rtl"],
+  ["double", "ltr"],
+  ["double", "rtl"],
+  ["vertical", "ltr"],
+  ["webtoon", "ltr"],
+  ["horizontal", "ltr"],
+  ["horizontal", "rtl"],
+];
+
+for (const [mode, direction] of CASES) {
+  test(`${mode} ${direction}: a key pressed as the reader opens goes on from there`, async ({ page }) => {
+    const { address, saved } = await prepare(page, mode, direction);
+    await openAndPress(page, address);
+    await goneOn(page, mode, saved);
+  });
+
+  test(`${mode} ${direction}: opening keeps the page, and a tap goes on from it`, async ({ page }) => {
+    const { address, saved } = await prepare(page, mode, direction);
+    await page.goto(address);
+    const viewer = page.getByTestId(VIEWERS[mode]);
+    await expect(viewer).toBeVisible();
+    // Everything around the page has loaded: it's still the page on screen.
+    await page.waitForTimeout(2500);
+    expect(Math.floor((await place(page, mode)) + 0.05)).toBe(OPENED);
+    expect(saved.filter((at) => at < OPENED)).toEqual([]);
+    // Scrolling sideways, opening saves nothing at all.
+    if (mode === "horizontal") expect(saved).toEqual([]);
+
+    const size = page.viewportSize() ?? { width: 0, height: 0 };
+    const side = direction === "rtl" ? 0.1 : 0.9;
+    const strip = mode === "vertical" || mode === "webtoon";
+    await page.mouse.click(size.width * (strip ? 0.5 : side), size.height * (strip ? 0.9 : 0.5));
+    await goneOn(page, mode, saved);
+  });
+}
+
+for (const direction of ["ltr", "rtl"] as const) {
+  test(`single ${direction}: a swipe goes on from the page opened at`, async ({ page }) => {
+    const { address, saved } = await prepare(page, "single", direction);
+    await page.goto(address);
+    await expect(page.getByTestId("paged-viewer")).toBeVisible();
+    const size = page.viewportSize() ?? { width: 0, height: 0 };
+    const [from, to] = direction === "rtl" ? [0.2, 0.8] : [0.8, 0.2];
+    await page.mouse.move(size.width * from, size.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(size.width * to, size.height / 2, { steps: 5 });
+    await page.mouse.up();
+    await goneOn(page, "single", saved);
+  });
+}
+
+test("another layout doesn't turn the page again", async ({ page }) => {
+  const { address } = await prepare(page, "single", "ltr");
+  await page.goto(address);
+  await expect(page.getByTestId("paged-viewer")).toBeVisible();
+  await page.keyboard.press("PageDown");
+  await expect.poll(() => place(page, "single")).toBe(OPENED + 1);
+  await page.keyboard.press("m");
+  await page.getByRole("button", { name: /Single page/ }).click();
+  await page.waitForTimeout(1500);
+  // Two pages side by side now: the two that hold the page read, not the two after.
+  expect(await place(page, "double")).toBe(OPENED + 1);
+});
