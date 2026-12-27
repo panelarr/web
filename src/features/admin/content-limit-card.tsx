@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 import { toast } from "sonner";
 import { $api } from "@/api/client";
+import { isApiError } from "@/api/errors";
 import type { components } from "@/api/schema.gen";
 import { Field } from "@/components/form";
 import { NativeSelect } from "@/components/native-select";
@@ -17,6 +18,20 @@ import { contentLimitOptions } from "./content-limit";
 import { CONTENT_RATINGS, type ContentRating, ratingLabel } from "./grants";
 
 type Settings = components["schemas"]["CatalogSettings"];
+
+const same = (a: Settings, b: Settings) =>
+  a.max_content_rating === b.max_content_rating && a.hide_unrated === b.hide_unrated;
+
+/** No answer, or none from the server itself: it may have saved all the same. */
+const unanswered = (error: unknown) => !isApiError(error) || error.status < 400 || error.status >= 500;
+
+function savedMessage({ max_content_rating: max, hide_unrated: hide }: Settings) {
+  if (max) {
+    const unrated = hide ? ", and nothing without a rating," : "";
+    return `Nothing above ${ratingLabel(max).toLowerCase()}${unrated} is shown now.`;
+  }
+  return hide ? "Entries without a rating are hidden now." : "There is no content limit now.";
+}
 
 /** The highest content rating the whole instance shows. */
 export function ContentLimitCard() {
@@ -32,12 +47,7 @@ export function ContentLimitCard() {
       </CardHeader>
       <CardContent className="grid gap-3">
         {settings.error ? <ErrorAlert error={settings.error} onRetry={() => void settings.refetch()} /> : null}
-        {settings.data ? (
-          // Another admin's change, once read, replaces what is shown.
-          <ContentLimitForm key={JSON.stringify(settings.data)} saved={settings.data} />
-        ) : settings.isPending ? (
-          <Loading />
-        ) : null}
+        {settings.data ? <ContentLimitForm saved={settings.data} /> : settings.isPending ? <Loading /> : null}
       </CardContent>
     </Card>
   );
@@ -47,16 +57,28 @@ function ContentLimitForm({ saved }: { saved: Settings }) {
   const id = useId();
   const queryClient = useQueryClient();
   const [value, setValue] = useState<Settings>(saved);
+  // Another admin's change, once read, replaces what is shown. The form stays, and focus with it.
+  const [seen, setSeen] = useState(saved);
+  if (!same(seen, saved)) {
+    setSeen(saved);
+    setValue(saved);
+  }
+  const done = (answer: Settings) => {
+    queryClient.setQueryData(contentLimitOptions().queryKey, answer);
+    // What the catalogue shows changed: read everything again.
+    void queryClient.invalidateQueries();
+    toast.success(savedMessage(answer));
+  };
   const save = $api.useMutation("put", "/system/catalog/settings", {
-    onSuccess: (answer) => {
-      queryClient.setQueryData(contentLimitOptions().queryKey, answer);
-      // What the catalogue shows changed: read everything again.
-      void queryClient.invalidateQueries();
-      toast.success(
-        answer.max_content_rating
-          ? `Nothing above ${ratingLabel(answer.max_content_rating).toLowerCase()} is shown now.`
-          : "There is no content limit now.",
-      );
+    onSuccess: done,
+    onError: async (error, { body }) => {
+      if (!unanswered(error)) return;
+      // Ask what it has now.
+      const now = await queryClient.fetchQuery({ ...contentLimitOptions(), staleTime: 0 }).catch(() => undefined);
+      if (now && same(now, body)) {
+        save.reset();
+        done(now);
+      }
     },
   });
   const submit = (event: FormEvent) => {
@@ -95,12 +117,19 @@ function ContentLimitForm({ saved }: { saved: Settings }) {
         <div className="grid gap-1">
           <Label htmlFor={id}>Hide works without a rating</Label>
           <p id={`${id}-help`} className="text-sm text-muted-foreground">
-            Many entries have none. Users also lose sources without a rating, and unrated works in their libraries.
+            Many entries have none. Users also lose sources without a rating. Works already in their libraries stay
+            readable, from the sources already attached to them.
           </p>
         </div>
       </div>
-      {save.error ? <ErrorAlert error={save.error} title="Not saved" /> : null}
-      <Button type="submit" className="justify-self-start" disabled={save.isPending}>
+      {save.error ? (
+        <ErrorAlert
+          error={save.error}
+          title={unanswered(save.error) ? "No answer: it may not have been saved" : "Not saved"}
+        />
+      ) : null}
+      {/* Not disabled while saving: that would drop the keyboard's focus. */}
+      <Button type="submit" className="justify-self-start aria-disabled:opacity-50" aria-disabled={save.isPending}>
         {save.isPending ? <Loader2 className="animate-spin" aria-hidden /> : null}
         Save
       </Button>

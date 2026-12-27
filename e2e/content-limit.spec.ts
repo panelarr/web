@@ -9,8 +9,10 @@ test("an admin limits what the instance shows", async ({ page }) => {
   const select = page.getByRole("combobox", { name: "Show up to" });
   await select.selectOption("suggestive");
   await page.getByRole("checkbox", { name: "Hide works without a rating" }).click();
-  await page.getByRole("button", { name: "Save" }).filter({ visible: true }).last().click();
-  await expect(page.getByText("Nothing above suggestive is shown now.")).toBeVisible();
+  const save = page.getByRole("button", { name: "Save" }).filter({ visible: true }).last();
+  await save.press("Enter");
+  await expect(page.getByText("Nothing above suggestive, and nothing without a rating, is shown now.")).toBeVisible();
+  await expect(save).toBeFocused();
   await expect(select).toHaveValue("suggestive");
   expect(await page.evaluate(sideways)).toBeLessThanOrEqual(0);
 });
