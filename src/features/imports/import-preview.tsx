@@ -93,6 +93,8 @@ export function ImportPreview({
   // A list names no sources, so nothing of it can miss one.
   const tabs = OUTCOME_TABS.filter((id) => !list || id !== "source_missing");
   const tab = outcome && tabs.includes(outcome) ? outcome : (tabs.find((id) => (counts.get(id) ?? 0) > 0) ?? "ready");
+  // Series this instance's content limit refused: they can be matched again once it allows them.
+  const limited = item.outcomes.find((o) => o.outcome === "not_allowed")?.above_instance_limit ?? 0;
   return (
     <>
       <BackLink />
@@ -155,8 +157,12 @@ export function ImportPreview({
                     <div className="flex flex-wrap items-center gap-3">
                       <p className="min-w-0 flex-1 basis-60 text-sm text-muted-foreground">
                         {(list && OUTCOMES[id].listHint) || OUTCOMES[id].hint}
+                        {id === "not_allowed" && limited > 0
+                          ? ` ${formatNumber(limited)} of them ${limited === 1 ? "is" : "are"} left out by the content limit of this instance. If an admin raises it, match them again.`
+                          : ""}
                       </p>
-                      {(id === "needs_choice" || id === "not_found") && (counts.get(id) ?? 0) > 0 ? (
+                      {((id === "needs_choice" || id === "not_found") && (counts.get(id) ?? 0) > 0) ||
+                      (id === "not_allowed" && limited > 0) ? (
                         <Rematch item={item} outcome={id} store={store} />
                       ) : null}
                     </div>
@@ -222,14 +228,14 @@ function PreviewPanel({ item }: { item: Import }) {
   );
 }
 
-/** Matching a list's open titles once more, e.g. after the catalogue changed. */
+/** Matching open titles once more, e.g. after the catalogue or the content limit changed. */
 function Rematch({
   item,
   outcome,
   store,
 }: {
   item: Import;
-  outcome: "needs_choice" | "not_found";
+  outcome: "needs_choice" | "not_found" | "not_allowed";
   store: AnswerStore;
 }) {
   const queryClient = useQueryClient();
@@ -244,7 +250,9 @@ function Rematch({
       toast.error(`Couldn't match them again: ${errorMessage(error)}`);
     },
   });
-  if (!isList(item) || isRunning(item.state) || isUnfinishedList(item)) return null;
+  // A backup is matched again only for what was refused.
+  const matchable = isList(item) || outcome === "not_allowed";
+  if (!matchable || isRunning(item.state) || isUnfinishedList(item)) return null;
   const run = () => rematch.mutate({ params: { path: { id: item.id } }, body: { outcomes: [outcome] } });
   return (
     <>

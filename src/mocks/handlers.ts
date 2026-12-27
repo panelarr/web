@@ -3,7 +3,7 @@
 import { delay, HttpResponse, sse } from "msw";
 import type { EventType } from "@/api/event-types";
 import type { components } from "@/api/schema.gen";
-import { CATALOG, coverSvg, summary, withinCeiling } from "./catalog";
+import { CATALOG, coverSvg, summary, withinCeiling, withinLimit } from "./catalog";
 import { continueChapter, seriesChapters, unifiedChapters } from "./chapters";
 import { health, sources as sourceFixtures, systemInfo } from "./data";
 import { commit, currentUser, db, type MockInvite, newId, syncSessionCookie } from "./db";
@@ -163,6 +163,7 @@ function visibleCatalog(user: S["User"], url: URL): Array<[S["CatalogEntry"], nu
   const list = CATALOG.map((entry, i) => [entry, i] as [S["CatalogEntry"], number]).filter(
     ([e]) =>
       withinCeiling(e.content_rating, user.grants.content_rating_ceiling) &&
+      withinLimit(e.content_rating, db().catalogSettings) &&
       (types.length === 0 || types.includes(e.type ?? "")) &&
       (statuses.length === 0 || statuses.includes(e.status ?? "")) &&
       genres.every((g) => e.genres.includes(g)) &&
@@ -754,6 +755,20 @@ export const operations: MockOperation[] = [
       as_of: now(),
       next_page_token: next,
     });
+  }),
+
+  op("get", "/system/catalog/settings", () => {
+    const user = requireAdmin();
+    if (user instanceof Response) return user;
+    return json<S["CatalogSettings"]>(db().catalogSettings);
+  }),
+
+  op("put", "/system/catalog/settings", async ({ request }) => {
+    const user = requireAdmin();
+    if (user instanceof Response) return user;
+    db().catalogSettings = (await request.json()) as S["CatalogSettings"];
+    commit();
+    return json<S["CatalogSettings"]>(db().catalogSettings);
   }),
 
   op("get", "/system/joins/settings", () => {
@@ -1834,7 +1849,12 @@ export const operations: MockOperation[] = [
     if (!entry || !withinCeiling(entry.content_rating, user.grants.content_rating_ceiling)) {
       return problem(404, "not_found", "Not found");
     }
-    return json(inLibrary(user, entry));
+    const shown = inLibrary(user, entry);
+    // Above the instance's limit, only an entry in one's library stays open.
+    if (!withinLimit(entry.content_rating, db().catalogSettings) && !shown.library_work_id) {
+      return problem(404, "not_found", "Not found");
+    }
+    return json(shown);
   }),
 
   op("get", "/catalog/entries/{entry_id}/cover", ({ params }) => {
