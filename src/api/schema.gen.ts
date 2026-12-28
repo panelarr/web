@@ -2183,6 +2183,7 @@ export interface paths {
         /**
          * A source's popular series
          * @description Errors from the source answer `502` with code `source_failed` (the detail says why, e.g. a challenge page or the site being down; see docs/api.md), or `429` with code `rate_limited`.
+         *     It waits for its turn in the source's limits, like a user's search: `429 source_busy` with `Retry-After` when that doesn't come in a few seconds.
          *     Admins only since v1's admin-only sources change (users see sources only on a work; see docs/api.md).
          */
         get: operations["sourcePopular"];
@@ -2204,6 +2205,7 @@ export interface paths {
         /**
          * A source's latest updates
          * @description `422`, code `unsupported`, when the source has no latest list.
+         *     It waits for its turn in the source's limits, like a user's search: `429 source_busy` with `Retry-After` when that doesn't come in a few seconds.
          *     Admins only since v1's admin-only sources change (users see sources only on a work; see docs/api.md).
          */
         get: operations["sourceLatest"];
@@ -2227,6 +2229,7 @@ export interface paths {
         /**
          * Search a source
          * @description A POST because filter values are structured; it only reads, so an API key needs `read` (and `admin`), not `write`.
+         *     It waits for its turn in the source's limits, like a user's search: `429 source_busy` with `Retry-After` when that doesn't come in a few seconds.
          *     Admins only since v1's admin-only sources change (users see sources only on a work; see docs/api.md).
          */
         post: operations["sourceSearch"];
@@ -2245,7 +2248,8 @@ export interface paths {
         };
         /**
          * A source's search filters
-         * @description Admins only since v1's admin-only sources change (users see sources only on a work; see docs/api.md).
+         * @description It waits for its turn in the source's limits, like a user's search: `429 source_busy` with `Retry-After` when that doesn't come in a few seconds.
+         *     Admins only since v1's admin-only sources change (users see sources only on a work; see docs/api.md).
          */
         get: operations["sourceFilters"];
         put?: never;
@@ -2265,7 +2269,8 @@ export interface paths {
         };
         /**
          * A series on a source, in full
-         * @description Admins only since v1's admin-only sources change (users see sources only on a work; see docs/api.md).
+         * @description It waits for its turn in the source's limits, like a user's search: `429 source_busy` with `Retry-After` when that doesn't come in a few seconds.
+         *     Admins only since v1's admin-only sources change (users see sources only on a work; see docs/api.md).
          */
         get: operations["sourceSeries"];
         put?: never;
@@ -2285,7 +2290,8 @@ export interface paths {
         };
         /**
          * A series' chapters exactly as the source lists them
-         * @description Admins only since v1's admin-only sources change (users see sources only on a work; see docs/api.md).
+         * @description It waits for its turn in the source's limits, like a user's search: `429 source_busy` with `Retry-After` when that doesn't come in a few seconds.
+         *     Admins only since v1's admin-only sources change (users see sources only on a work; see docs/api.md).
          */
         get: operations["sourceChapters"];
         put?: never;
@@ -2828,6 +2834,10 @@ export interface paths {
          *     `source`, that series is attached to the work (e.g. when you picked
          *     the entry after adding from a source). Needs the `may_add` grant
          *     (`403`, code `grant_required`).
+         *
+         *     Reading `source` waits for its turn in the source's limits: when
+         *     that doesn't come in a few seconds the answer is `429 source_busy`
+         *     with `Retry-After`, and nothing is added.
          */
         post: operations["addToLibrary"];
         delete?: never;
@@ -2860,6 +2870,10 @@ export interface paths {
          *     of a second one. Such a work has no content rating, so it is
          *     treated like every other unrated one. `series_refused` (403): you
          *     can't have the series this way.
+         *
+         *     Reading the series waits for its turn in the source's limits: when
+         *     that doesn't come in a few seconds the answer is `429 source_busy`
+         *     with `Retry-After`, and nothing is added.
          *
          *     Stays open to users although browsing sources is for admins: the
          *     caller's grants and `may_add` still apply, and admins add from
@@ -3072,7 +3086,7 @@ export interface paths {
         put?: never;
         /**
          * Attach a series to the work by source and key, or by its URL
-         * @description The series becomes the work's series on its source (the one attached before becomes a candidate). A URL no plugin recognises answers `404`. Needs `may_manage_matches`.
+         * @description The series becomes the work's series on its source (the one attached before becomes a candidate). A URL no plugin recognises answers `404`. Needs `may_manage_matches`. By source and key, reading the series waits for its turn in the source's limits (`429 source_busy` with `Retry-After`, nothing attached); by URL the source isn't known before the plugins are asked.
          */
         post: operations["attachSeries"];
         delete?: never;
@@ -3099,6 +3113,8 @@ export interface paths {
          *     already knows that series (attached, candidate or rejected); any
          *     result can be attached with `POST /works/{work_id}/series` and its
          *     `key`. A POST because filter values are structured; it only reads.
+         *     It waits for its turn in the source's limits: `429 source_busy`
+         *     with `Retry-After` when that doesn't come in a few seconds.
          */
         post: operations["searchWorkSource"];
         delete?: never;
@@ -3996,12 +4012,15 @@ export interface paths {
          *     changed. Items you chose or skipped, and those applied, stay as they
          *     are.
          *
+         *     A backup takes `not_allowed`, and `needs_choice` for the series its
+         *     source didn't answer for (their message says so): only those are
+         *     asked about again.
+         *
          *     Answers `202` with the import in state `previewing`, then it is in
          *     `preview` again, also when it was `done`: apply it again to import
-         *     what was found, and only that. A backup can be matched again for
-         *     `not_allowed` alone. A list that is a draft, and a backup asked for
-         *     anything else, answer `409`, code `import_state`; when no item is left with
-         *     these outcomes, `409`, code `import_nothing_to_match`; while an
+         *     what was found, and only that. A list that is a draft, and a backup asked
+         *     for `not_found`, answer `409`, code `import_state`; when no item is left
+         *     with these outcomes, `409`, code `import_nothing_to_match`; while an
          *     import of yours runs, `409`, code `import_running`.
          */
         post: operations["rematchMyImport"];
@@ -4033,7 +4052,13 @@ export interface paths {
          *     code `duplicate_choice`.
          *
          *     After the import was applied, each choice is applied right away, so
-         *     a call may take several seconds.
+         *     a call may take some time. Choices that need a source are not all
+         *     made at any price: once a source gave one of them no turn
+         *     (`source_busy`) or no answer (`source_failed`), the later ones for
+         *     that source are refused the same way without asking it, and after
+         *     about 30 seconds every further choice that needs a source is refused,
+         *     code `source_busy`. Skips and the other choices still go through. A
+         *     refused choice changes nothing: send it again.
          *
          *     While an import of yours runs, `409`, code `import_running`, for the
          *     whole call.
@@ -4068,6 +4093,11 @@ export interface paths {
          *     added to your library and the series' reading is placed, without
          *     uploading the backup again. An entry you may not see answers `400`
          *     on `entry_id`; one you may not add, `422`, code `not_allowed`.
+         *     Applying right away reads the series at its source, which waits for
+         *     its turn in the source's limits: `429 source_busy` with
+         *     `Retry-After` when that doesn't come in a few seconds, and `502
+         *     source_failed` when the source doesn't answer in time; then nothing
+         *     changes.
          *
          *     `{"skip": true}` leaves out a series that hasn't been applied.
          *

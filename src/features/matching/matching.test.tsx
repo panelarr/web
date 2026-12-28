@@ -58,12 +58,42 @@ describe("matching a series without metadata", () => {
     await userEvent.click(within(possible).getByRole("button", { name: "Review match" }));
     const dialog = await screen.findByRole("dialog", { name: "What this match does" });
     expect(await within(dialog).findByText("This joins two series and can't be undone")).toBeInTheDocument();
+    // Opened on the match, the focus starts on the heading, not on "Other entries".
+    const heading = within(dialog).getByRole("heading", { name: "What this match does" });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
     expect(dialog).toHaveTextContent(`becomes part of “${entry.title}”, which stays`);
     await userEvent.click(within(dialog).getByRole("button", { name: "Join the two" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     while (tickJoins(db()));
     emit("work.joined", { work_id: MATCHING.twin, into: MATCHING.there });
     await waitFor(() => expect(router.state.location.pathname).toBe(`/works/${MATCHING.there}`), { timeout: 3000 });
+  });
+
+  it("doesn't keep the buttons over an admin's decision, whose message is at the top at large text", async () => {
+    resetDb("matching-fixer");
+    // Held, and with no series to join yet: the message only says the match may join two series.
+    server.use(
+      http.get(mockUrl("/works/{work_id}/entry/preview"), () =>
+        HttpResponse.json({
+          entry: {
+            id: entry.id,
+            title: entry.title,
+            content_rating: entry.content_rating,
+            genres: entry.genres,
+            attribution: entry.attribution,
+          },
+          outcome: "held",
+          revision: "held-without-join",
+        }),
+      ),
+    );
+    await renderApp(`/works/${MATCHING.twin}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Review match" }));
+    const dialog = await screen.findByRole("dialog", { name: "What this match does" });
+    expect(await within(dialog).findByText("An admin has to decide")).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("this may join two series");
+    // Pinned, the footer would cover the message when the text is large; here it scrolls with it.
+    expect(dialog.querySelector('[data-slot="dialog-footer"]')).not.toHaveClass("sticky");
   });
 
   it("lets a fixer join, and leaves an unclear case to an admin without saying why", async () => {
@@ -338,6 +368,10 @@ describe("what has to be read before confirming", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Match" }));
     expect(await within(dialog).findByText("This joins two series and can't be undone")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Join the two" })).toBeInTheDocument();
+    // The warning stays above what the refusal said.
+    const warning = within(dialog).getByText("This joins two series and can't be undone");
+    const said = within(dialog).getByText(/Something changed since you looked/);
+    expect(warning.compareDocumentPosition(said)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it("keeps what somebody is reading while the page changes under it", async () => {

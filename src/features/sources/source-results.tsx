@@ -2,6 +2,7 @@
 
 import { Link } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
+import { useRef } from "react";
 import { SourceIcon } from "@/components/source-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,9 +20,10 @@ export function SourceResults({ source, query }: { source: SearchSource; query: 
   ];
   const heading = `results-${source.id}`;
   const loading = results.isPending && results.isFetching;
+  const title = useRef<HTMLHeadingElement>(null);
   return (
     <section aria-labelledby={heading} className="grid grid-cols-1 gap-3">
-      <h2 id={heading} className="flex min-w-0 items-center gap-2 text-lg font-semibold">
+      <h2 ref={title} id={heading} tabIndex={-1} className="flex min-w-0 items-center gap-2 text-lg font-semibold">
         <SourceIcon name={source.name} url={source.icon_url} className="size-7" />
         <span className="min-w-0 [overflow-wrap:anywhere]">{source.name}</span>
         <Badge variant="outline" className="uppercase">
@@ -50,7 +52,11 @@ export function SourceResults({ source, query }: { source: SearchSource; query: 
           error={results.error}
           at={results.errorUpdatedAt}
           source={source.name}
-          onRetry={() => void results.refetch()}
+          onRetry={() => {
+            // The notice goes while the source is asked: the focus stays on its section.
+            title.current?.focus();
+            void results.refetch();
+          }}
         />
       ) : null}
       {series.length > 0 ? (

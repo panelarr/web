@@ -65,6 +65,13 @@ export function MatchDialog({ work, entryId: initial, onClose }: MatchDialogProp
       <DialogContent
         className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-xl"
         onEscapeKeyDown={escapeClearsSearchFirst}
+        onOpenAutoFocus={(event) => {
+          // Opened on a match to review, it starts on the heading, not on the first button.
+          if (initial !== undefined) {
+            event.preventDefault();
+            heading.current?.focus();
+          }
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           const back = opener instanceof HTMLElement && opener.isConnected ? opener : undefined;
@@ -327,6 +334,8 @@ function Confirmation({
   const busy = send.isPending || reject.isPending || reading || preview.isFetching;
   // A join can't be undone; a held match may be one.
   const joins = plan?.outcome === "join" || (plan?.outcome === "held" && plan.into !== undefined);
+  // The buttons aren't kept in view for a join or a held match: with large text they would cover the message.
+  const inline = joins || plan?.outcome === "held";
   const force = plan?.outcome === "held" && admin;
   const action = !plan
     ? undefined
@@ -342,14 +351,17 @@ function Confirmation({
             : "Ask an admin"
           : undefined;
 
+  // What became of the last confirmation. A join's warning stays above it.
+  const said = notice ? (
+    <Alert role="alert">
+      <AlertTriangle aria-hidden />
+      <AlertDescription className="[overflow-wrap:anywhere]">{notice}</AlertDescription>
+    </Alert>
+  ) : null;
+
   return (
     <div ref={top} className="grid grid-cols-1 gap-4">
-      {notice ? (
-        <Alert role="alert">
-          <AlertTriangle aria-hidden />
-          <AlertDescription className="[overflow-wrap:anywhere]">{notice}</AlertDescription>
-        </Alert>
-      ) : null}
+      {joins ? null : said}
       {preview.error ? (
         <ErrorAlert
           error={preview.error}
@@ -366,6 +378,7 @@ function Confirmation({
         <>
           {/* First: the buttons stay at the bottom, so what comes last can be out of sight behind them. */}
           <Outcome plan={plan} title={work.title} admin={admin} />
+          {joins ? said : null}
           <dl className="grid grid-cols-2 gap-3 text-sm [overflow-wrap:anywhere]">
             <div className="flex min-w-0 flex-col gap-1">
               <dt className="text-xs text-muted-foreground">This series</dt>
@@ -398,8 +411,7 @@ function Confirmation({
           </Label>
         </div>
       ) : null}
-      {/* Before a join the buttons aren't kept in view: with large text they would cover the warning. */}
-      <DialogFooter className={joins ? "static sm:flex-wrap" : "sm:flex-wrap"}>
+      <DialogFooter className={inline ? "static sm:flex-wrap" : "sm:flex-wrap"}>
         <Button type="button" variant="ghost" className="sm:mr-auto" onClick={onBack} disabled={send.isPending}>
           <ArrowLeft aria-hidden />
           Other entries
