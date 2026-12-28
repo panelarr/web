@@ -99,7 +99,10 @@ export function ItemRow({
       : "",
     details?.last_read_at ? `last read ${formatDate(details.last_read_at)}` : "",
   ].filter(Boolean);
-  const placed = applied
+  // The row's own result, not `applied`: a series added by a choice just saved has no count
+  // until the row is read again.
+  const counted = row.result === "applied" || row.result === "already_imported";
+  const placed = counted
     ? [
         `${plural(row.placed, "chapter")} placed`,
         row.pending > 0 ? `${formatNumber(row.pending)} waiting for their chapters` : "",

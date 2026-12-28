@@ -247,6 +247,8 @@ describe("choices a busy source refused", () => {
     expect(within(rows).getAllByText("Being sent: it can be changed once that's done.")).toHaveLength(2);
     release();
     await waitFor(() => expect(within(rows).getAllByText(/It's in your library now/)).toHaveLength(2));
+    // The rows were read before the series was added: they have no count of its chapters.
+    expect(within(rows).queryByText(/chapters? placed/)).not.toBeInTheDocument();
     expect(skips()[0]).toBeDisabled();
     expect(within(rows).queryByRole("button", { name: /Choose the work for/ })).not.toBeInTheDocument();
   });
