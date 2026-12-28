@@ -16,6 +16,7 @@ import { EntryCard, EntryGrid } from "@/features/catalog/entry-card";
 import { CatalogFilters, countFilters } from "@/features/catalog/filters";
 import { label, STATUS_LABELS, TYPE_LABELS } from "@/features/catalog/labels";
 import { type CatalogSearch, validateCatalogSearch } from "@/features/catalog/search-params";
+import { BrowseTabs } from "@/features/sources/browse-tabs";
 
 export const Route = createFileRoute("/_app/browse/")({
   validateSearch: validateCatalogSearch,
@@ -49,6 +50,7 @@ function BrowsePage() {
   return (
     <>
       <PageHeader title="Browse" description="Find works in the catalogue and add them to your library." />
+      <BrowseTabs />
       <div className="sticky top-[var(--safe-top)] z-20 -mx-4 mb-4 bg-background/95 px-4 py-2 backdrop-blur md:static md:mx-0 md:bg-transparent md:px-0 md:py-0 md:backdrop-blur-none">
         <search>
           <form

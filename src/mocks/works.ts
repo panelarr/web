@@ -94,6 +94,11 @@ export function tickMatching(state: WorksState): boolean {
     const entry = CATALOG[i];
     const list = state.matching[work.id] ?? [];
     for (const row of list) {
+      // Without an entry there is nothing to search the other sources for.
+      if (row.status === "pending" && work.unmatched) {
+        row.status = "no_match";
+        changed = true;
+      }
       if (row.status !== "pending" || !entry) continue;
       changed = true;
       row.queries = entry.titles.map((t) => t.text);

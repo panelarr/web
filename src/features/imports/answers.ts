@@ -17,6 +17,11 @@ const MAX_CHOICES = 100;
 /** A catalogue entry, or none to skip the title. */
 export interface Choice {
   entryId?: string | undefined;
+  /**
+   * What the server has for a title that goes to a series without metadata: it has a work and
+   * no entry. Never something to ask for.
+   */
+  workId?: string | undefined;
   /** The server has the entry, but adding it after apply didn't finish: skip it and choose again. */
   unapplied?: boolean | undefined;
 }
@@ -32,11 +37,17 @@ export interface Pick {
   savedAt?: number | undefined;
 }
 
-/** What the server has for a row: an entry, skipped, or nothing yet. */
+export function isSkip(choice: Choice): boolean {
+  return !choice.entryId && !choice.workId;
+}
+
+/** What the server has for a row: an entry, a series without one, skipped, or nothing yet. */
 export function choiceOf(row: ImportItem): Choice | undefined {
   if (row.result === "skipped") return {};
   const matched = row.outcome === "ready" || row.outcome === "in_library" || row.outcome === "source_missing";
-  return !row.result && matched && row.entry_id ? { entryId: row.entry_id } : undefined;
+  if (row.result || !matched) return undefined;
+  if (row.entry_id) return { entryId: row.entry_id };
+  return row.work_id ? { workId: row.work_id } : undefined;
 }
 
 /** The picked answers as `items/resolve` takes them, a call's worth at a time. */
@@ -89,9 +100,9 @@ async function readItems(importId: string, idxs: ReadonlySet<number>): Promise<M
 function compare(item: ImportItem, want: Choice, atOnce: boolean): { left: Choice | undefined; taken: boolean } {
   const imported = item.result === "applied" || item.result === "already_imported";
   let left = choiceOf(item);
-  if (imported) left = { entryId: item.entry_id };
-  else if (left?.entryId && atOnce) left = { ...left, unapplied: true };
-  const taken = left !== undefined && left.entryId === want.entryId && !left.unapplied;
+  if (imported) left = item.entry_id ? { entryId: item.entry_id } : { workId: item.work_id };
+  else if (left && !isSkip(left) && atOnce) left = { ...left, unapplied: true };
+  const taken = left !== undefined && left.entryId === want.entryId && !left.workId && !left.unapplied;
   return { left, taken };
 }
 
@@ -142,11 +153,11 @@ export async function changeChoice(
   const before = left;
   try {
     if (!want.entryId) {
-      if (before && !before.entryId) return { left };
+      if (before && isSkip(before)) return { left };
       return { item: await send({ skip: true }), left: want };
     }
     if (before?.entryId === want.entryId && !before.unapplied) return { left };
-    if (before?.entryId) {
+    if (before && !isSkip(before)) {
       try {
         await send({ skip: true });
         left = {};
@@ -167,7 +178,7 @@ export async function changeChoice(
         unsure = true;
       }
     }
-    if (!unsure && restore && before?.entryId && left && !left.entryId) {
+    if (!unsure && restore && before?.entryId && left && isSkip(left)) {
       try {
         await send({ entry_id: before.entryId });
         left = before;
@@ -342,7 +353,7 @@ export class AnswerStore {
     const picked = [...this.picks].filter(([, p]) => p.status === "picked");
     this.put(picked.map(([idx, p]) => [idx, { ...p, status: "saving" }]));
     // A call for many can't replace an entry: those go one by one, as do titles to read first.
-    const single = picked.filter(([idx, p]) => p.had?.entryId || this.doubts.has(idx)).map(([idx]) => idx);
+    const single = picked.filter(([idx, p]) => (p.had && !isSkip(p.had)) || this.doubts.has(idx)).map(([idx]) => idx);
     const chosen = picked.filter(([idx]) => !single.includes(idx));
     const total = { resolved: 0, skipped: 0, refused: 0 };
     const count = (want: Choice) => {

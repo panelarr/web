@@ -3,13 +3,14 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { FileUp, Loader2 } from "lucide-react";
-import { type DragEvent, useEffect, useId, useRef, useState } from "react";
+import { type DragEvent, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/api/client";
 import { ApiError, errorMessage, isApiError } from "@/api/errors";
 import { ErrorAlert } from "@/components/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { useSecondsUntil } from "@/lib/use-seconds-until";
 import { cn } from "@/lib/utils";
 import { formatBytes, type Import, importQuery, importsQuery, MAX_UPLOAD_BYTES } from "./imports";
 
@@ -54,18 +55,6 @@ async function uploadFile(kind: Kind, file: File): Promise<{ created: Import; ea
   });
   if (!data) throw new Error("The server answered without data.");
   return { created: data, earlier: response.status === 200 };
-}
-
-/** Seconds left until `at`, updated every second while it's in the future. */
-function useSecondsUntil(at: number | undefined): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (at === undefined) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1_000);
-    return () => clearInterval(timer);
-  }, [at]);
-  return at === undefined ? 0 : Math.max(0, Math.ceil((at - now) / 1000));
 }
 
 /**

@@ -11,6 +11,7 @@ const PAGES = [
   "/?mock=ready",
   "/browse",
   "/catalog/ent_1001",
+  "/browse/sources",
   "/admin/sources/example:1001",
   "/admin/plugins/stores?tab=extensions",
   "/downloads",

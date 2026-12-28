@@ -54,6 +54,7 @@ function ContinueButton({ entry, className }: { entry: LibraryEntry; className?:
 
 const meta = (entry: LibraryEntry) =>
   [
+    entry.work.unmatched ? "No metadata" : undefined,
     entry.work.year,
     label(TYPE_LABELS, entry.work.type),
     entry.chapters > 0 ? `${entry.chapters - entry.unread} / ${entry.chapters} read` : undefined,
@@ -75,6 +76,11 @@ export function LibraryCard({ entry, view, compact }: { entry: LibraryEntry; vie
           <Cover url={work.cover_url} title={work.title} className="transition-transform group-hover:scale-[1.02]" />
           {compact ? (
             <div className="pointer-events-none absolute inset-x-0 bottom-0 rounded-b-lg bg-gradient-to-t from-black/85 via-black/50 to-transparent px-2 pt-8 pb-2">
+              {work.unmatched ? (
+                <span className="mb-1 inline-block rounded-full bg-background/90 px-2 py-0.5 text-[11px] font-medium text-foreground">
+                  No metadata
+                </span>
+              ) : null}
               <p
                 className={cn(
                   "line-clamp-2 text-sm leading-snug font-medium text-white",

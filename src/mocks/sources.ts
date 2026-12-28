@@ -15,6 +15,43 @@ const NAMING: Record<string, (entry: S["CatalogEntry"]) => string> = {
   "example:1003": (e) => e.titles.find((t) => t.kind === "native")?.text ?? e.title,
 };
 
+/** Series only a source knows: the catalogue has no entry for them. Found by searching. */
+const UNLISTED: Record<string, Array<{ i: number; title: string; authors: string[] }>> = {
+  "example:1001": [
+    { i: 900, title: "Lanterns of the Quiet Orchard", authors: ["Mira Holloway"] },
+    {
+      i: 901,
+      title: "The Orchard Keeper Who Counted Every Single Falling Leaf Before the Winter Came and Then Began Again",
+      authors: [],
+    },
+  ],
+};
+
+function unlisted(sourceId: string, i: number): S["SourceSeries"] | undefined {
+  const found = UNLISTED[sourceId]?.find((series) => series.i === i);
+  return found
+    ? {
+        key: seriesKey(i),
+        title: found.title,
+        alt_titles: [],
+        authors: found.authors,
+        artists: [],
+        description: "A gardener finds a lantern that only burns at dusk.\n\nNobody else remembers planting the trees.",
+        genres: ["Slice of life", "Mystery"],
+        status: "ongoing",
+        cover_url: "",
+        url: `https://example.com/${sourceId.split(":")[1]}/series/${1000 + i}`,
+      }
+    : undefined;
+}
+
+/** What a search of the source finds: by title, among everything it has. */
+export function searchSeries(sourceId: string, query: string): S["SourceSeries"][] {
+  const wanted = query.toLowerCase();
+  const only = (UNLISTED[sourceId] ?? []).map((series) => unlisted(sourceId, series.i) as S["SourceSeries"]);
+  return [...listSeries(sourceId), ...only].filter((series) => series.title.toLowerCase().includes(wanted));
+}
+
 function has(sourceId: string, i: number): boolean {
   if (sourceId === "example:1001") return i % 5 !== 4;
   if (sourceId === "example:1002") return i % 2 === 0;
@@ -30,6 +67,8 @@ export function seriesIndex(key: string): number {
 }
 
 export function sourceSeries(sourceId: string, i: number): S["SourceSeries"] | undefined {
+  const only = unlisted(sourceId, i);
+  if (only) return only;
   const entry = CATALOG[i];
   const name = NAMING[sourceId];
   if (!entry || !name || !has(sourceId, i)) return undefined;

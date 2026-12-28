@@ -251,6 +251,31 @@ describe("a list's titles", () => {
     await waitFor(() => expect(stored(0)?.entry_id).toBe(CATALOG.find((e) => e.title === "Glass Sea")?.id));
   });
 
+  it("lets a title that goes to a series without metadata be given another work", async () => {
+    const created = seedList(db(), adminId());
+    const item = stored(0);
+    if (!item) throw new Error("no title");
+    // As the server has it: a work, and no catalogue entry.
+    delete item.entry_id;
+    item.work_id = "0f3c5d2e-7a10-4b6c-9d1e-200000000000";
+    item.outcome = "in_library";
+    await renderApp(`/settings/imports/${created.id}?outcome=in_library`);
+    await titles();
+    const row = () => rowOf("Harbor Lights");
+    expect(row()).toHaveTextContent("your series without metadata");
+
+    await userEvent.click(within(row()).getByRole("button", { name: "Change the work for Harbor Lights" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Skip this title" })).toBeInTheDocument();
+    const other = await within(dialog).findByRole("searchbox");
+    await userEvent.clear(other);
+    await userEvent.type(other, "Glass Sea");
+    await userEvent.click(await within(dialog).findByRole("button", { name: "Choose Glass Sea" }));
+    await waitFor(() => expect(stored(0)?.entry_id).toBe(CATALOG.find((e) => e.title === "Glass Sea")?.id));
+    expect(stored(0)?.result).toBeUndefined();
+    expect(screen.queryByText(/can't be changed/)).not.toBeInTheDocument();
+  });
+
   it("says after apply that saving adds works, and adds none before", async () => {
     const created = seedList(db(), adminId());
     const { router } = await renderApp(`/settings/imports/${created.id}?outcome=needs_choice`);

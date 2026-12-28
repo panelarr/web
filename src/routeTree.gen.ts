@@ -41,6 +41,7 @@ import { Route as AppAdminUsersIndexRouteImport } from './routes/_app/admin/user
 import { Route as AppAdminUsersUserIdRouteImport } from './routes/_app/admin/users/$userId'
 import { Route as AppBrowseSourcesIndexRouteImport } from './routes/_app/browse/sources/index'
 import { Route as AppBrowseSourcesSplatRouteImport } from './routes/_app/browse/sources/$'
+import { Route as AppBrowseSourcesPreviewRouteImport } from './routes/_app/browse/sources/preview'
 import { Route as AppSettingsImportsImportIdRouteImport } from './routes/_app/settings_.imports.$importId'
 import { Route as AppAdminJobsJobIdIndexRouteImport } from './routes/_app/admin/jobs/$jobId/index'
 import { Route as AppAdminSourcesSourceIdIndexRouteImport } from './routes/_app/admin/sources/$sourceId/index'
@@ -205,6 +206,11 @@ const AppBrowseSourcesSplatRoute = AppBrowseSourcesSplatRouteImport.update({
   path: '/browse/sources/$',
   getParentRoute: () => AppRoute,
 } as any)
+const AppBrowseSourcesPreviewRoute = AppBrowseSourcesPreviewRouteImport.update({
+  id: '/browse/sources/preview',
+  path: '/browse/sources/preview',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppSettingsImportsImportIdRoute =
   AppSettingsImportsImportIdRouteImport.update({
     id: '/settings_/imports/$importId',
@@ -261,6 +267,7 @@ export interface FileRoutesByFullPath {
   '/admin/plugins/$pluginId': typeof AppAdminPluginsPluginIdRoute
   '/admin/users/$userId': typeof AppAdminUsersUserIdRoute
   '/browse/sources/$': typeof AppBrowseSourcesSplatRoute
+  '/browse/sources/preview': typeof AppBrowseSourcesPreviewRoute
   '/settings/imports/$importId': typeof AppSettingsImportsImportIdRoute
   '/admin/jobs/': typeof AppAdminJobsIndexRoute
   '/admin/plugins/': typeof AppAdminPluginsIndexRoute
@@ -297,6 +304,7 @@ export interface FileRoutesByTo {
   '/admin/plugins/$pluginId': typeof AppAdminPluginsPluginIdRoute
   '/admin/users/$userId': typeof AppAdminUsersUserIdRoute
   '/browse/sources/$': typeof AppBrowseSourcesSplatRoute
+  '/browse/sources/preview': typeof AppBrowseSourcesPreviewRoute
   '/settings/imports/$importId': typeof AppSettingsImportsImportIdRoute
   '/admin/jobs': typeof AppAdminJobsIndexRoute
   '/admin/plugins': typeof AppAdminPluginsIndexRoute
@@ -337,6 +345,7 @@ export interface FileRoutesById {
   '/_app/admin/plugins/$pluginId': typeof AppAdminPluginsPluginIdRoute
   '/_app/admin/users/$userId': typeof AppAdminUsersUserIdRoute
   '/_app/browse/sources/$': typeof AppBrowseSourcesSplatRoute
+  '/_app/browse/sources/preview': typeof AppBrowseSourcesPreviewRoute
   '/_app/settings_/imports/$importId': typeof AppSettingsImportsImportIdRoute
   '/_app/admin/jobs/': typeof AppAdminJobsIndexRoute
   '/_app/admin/plugins/': typeof AppAdminPluginsIndexRoute
@@ -376,6 +385,7 @@ export interface FileRouteTypes {
     | '/admin/plugins/$pluginId'
     | '/admin/users/$userId'
     | '/browse/sources/$'
+    | '/browse/sources/preview'
     | '/settings/imports/$importId'
     | '/admin/jobs/'
     | '/admin/plugins/'
@@ -412,6 +422,7 @@ export interface FileRouteTypes {
     | '/admin/plugins/$pluginId'
     | '/admin/users/$userId'
     | '/browse/sources/$'
+    | '/browse/sources/preview'
     | '/settings/imports/$importId'
     | '/admin/jobs'
     | '/admin/plugins'
@@ -451,6 +462,7 @@ export interface FileRouteTypes {
     | '/_app/admin/plugins/$pluginId'
     | '/_app/admin/users/$userId'
     | '/_app/browse/sources/$'
+    | '/_app/browse/sources/preview'
     | '/_app/settings_/imports/$importId'
     | '/_app/admin/jobs/'
     | '/_app/admin/plugins/'
@@ -697,6 +709,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppBrowseSourcesSplatRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/browse/sources/preview': {
+      id: '/_app/browse/sources/preview'
+      path: '/browse/sources/preview'
+      fullPath: '/browse/sources/preview'
+      preLoaderRoute: typeof AppBrowseSourcesPreviewRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/settings_/imports/$importId': {
       id: '/_app/settings_/imports/$importId'
       path: '/settings/imports/$importId'
@@ -793,6 +812,7 @@ interface AppRouteChildren {
   AppWorksWorkIdRoute: typeof AppWorksWorkIdRoute
   AppBrowseIndexRoute: typeof AppBrowseIndexRoute
   AppBrowseSourcesSplatRoute: typeof AppBrowseSourcesSplatRoute
+  AppBrowseSourcesPreviewRoute: typeof AppBrowseSourcesPreviewRoute
   AppSettingsImportsImportIdRoute: typeof AppSettingsImportsImportIdRoute
   AppBrowseSourcesIndexRoute: typeof AppBrowseSourcesIndexRoute
 }
@@ -809,6 +829,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppWorksWorkIdRoute: AppWorksWorkIdRoute,
   AppBrowseIndexRoute: AppBrowseIndexRoute,
   AppBrowseSourcesSplatRoute: AppBrowseSourcesSplatRoute,
+  AppBrowseSourcesPreviewRoute: AppBrowseSourcesPreviewRoute,
   AppSettingsImportsImportIdRoute: AppSettingsImportsImportIdRoute,
   AppBrowseSourcesIndexRoute: AppBrowseSourcesIndexRoute,
 }

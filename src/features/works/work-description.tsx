@@ -4,6 +4,7 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { $api } from "@/api/client";
 import { shouldRetryOptionalMeta } from "@/api/query-client";
+import type { components } from "@/api/schema.gen";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { descriptionParagraphs, pickDescription } from "@/lib/description";
@@ -26,13 +27,25 @@ export function WorkDescription({ entryId }: { entryId: string }) {
     { params: { path: { entry_id: entryId } } },
     { retry: shouldRetryOptionalMeta },
   );
-  const [expanded, setExpanded] = useState(false);
-  const id = useId();
   const paragraphs = useMemo(() => {
     const description = entry.data ? pickDescription(entry.data.descriptions) : undefined;
     return description ? descriptionParagraphs(description) : [];
   }, [entry.data]);
-  const genres = entry.data?.genres ?? [];
+  return <Description paragraphs={paragraphs} genres={entry.data?.genres ?? []} />;
+}
+
+/** The same for a work without a catalogue entry, from what its source said: plain text only. */
+export function SourceDescription({ details }: { details: components["schemas"]["WorkDetails"] }) {
+  const paragraphs = useMemo(
+    () => (details.description ? descriptionParagraphs({ format: "plain", text: details.description }) : []),
+    [details.description],
+  );
+  return <Description paragraphs={paragraphs} genres={details.genres} />;
+}
+
+function Description({ paragraphs, genres }: { paragraphs: string[]; genres: string[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const id = useId();
   if (paragraphs.length === 0 && genres.length === 0) return null;
 
   const [first = "", ...rest] = paragraphs;
@@ -56,7 +69,8 @@ export function WorkDescription({ entryId }: { entryId: string }) {
         <Button
           variant="link"
           size="sm"
-          className="h-auto justify-self-start p-0"
+          // The accent colour is too light to read as small text on white.
+          className="h-auto justify-self-start p-0 text-foreground underline has-[>svg]:px-0"
           // Named apart from the page's other "More" (the chapters' menu), starting with what it shows.
           aria-label={expanded ? "Less of the description" : "More of the description"}
           aria-expanded={expanded}
@@ -70,8 +84,10 @@ export function WorkDescription({ entryId }: { entryId: string }) {
       {genres.length > 0 ? (
         <ul className="flex flex-wrap gap-1.5" aria-label="Genres">
           {genres.map((genre) => (
-            <li key={genre}>
-              <Badge variant="secondary">{genre}</Badge>
+            <li key={genre} className="max-w-full">
+              <Badge variant="secondary" className="max-w-full">
+                <span className="truncate">{genre}</span>
+              </Badge>
             </li>
           ))}
         </ul>

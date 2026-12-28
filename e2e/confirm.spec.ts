@@ -33,7 +33,13 @@ type Stall = "before it shows" | "once it shows";
  * Two quick taps on the opener, placed where the question's confirm button appears; then one
  * more, meant, after a pause.
  */
-async function doubleTap(page: Page, opener: Locator, confirm: Locator, sent: string[], stall?: Stall) {
+async function doubleTap(
+  page: Page,
+  opener: Locator,
+  confirm: Locator,
+  sent: string[],
+  { stall, reads = false }: { stall?: Stall; reads?: boolean } = {},
+) {
   // Where the button opens.
   await opener.click();
   await expect(confirm).toBeEnabled();
@@ -72,6 +78,9 @@ async function doubleTap(page: Page, opener: Locator, confirm: Locator, sent: st
   // Not waited for: a stalled page answers the first one late.
   const first = page.touchscreen.tap(x, y);
   await page.waitForTimeout(150);
+  // A question that reads something first is shorter meanwhile, so the second tap would land
+  // beside its button (on the one that cancels): it waits for the finished question.
+  if (reads) await expect(confirm).toBeEnabled();
   await Promise.all([first, page.touchscreen.tap(x, y)]);
   await pause(page);
   expect(sent.slice(before)).toEqual([]);
@@ -96,7 +105,7 @@ for (const stall of ["before it shows", "once it shows"] as const) {
     await page.goto("/admin/metadata?tab=joins&mock=joins");
     const opener = page.getByRole("button", { name: /^Join: The Lantern Keeper/ });
     const confirm = page.getByRole("dialog").getByRole("button", { name: "Join", exact: true });
-    await doubleTap(page, opener, confirm, sent, stall);
+    await doubleTap(page, opener, confirm, sent, { stall });
   });
 
   test(`a double tap merges nothing: the page stalls ${stall}`, async ({ page }) => {
@@ -105,7 +114,7 @@ for (const stall of ["before it shows", "once it shows"] as const) {
     await page.getByRole("list", { name: "Pairs" }).getByRole("link").first().click();
     const opener = page.getByRole("button", { name: "Merge", exact: true });
     const confirm = page.getByRole("dialog").getByRole("button", { name: "Merge for good" });
-    await doubleTap(page, opener, confirm, sent, stall);
+    await doubleTap(page, opener, confirm, sent, { stall });
   });
 }
 
@@ -143,7 +152,8 @@ test("a double tap applies no import", async ({ page }) => {
   });
   await expect(page.getByTestId("import-state")).toHaveText("Ready to review", { timeout: 40_000 });
   const opener = page.getByRole("button", { name: "Apply import" });
-  await doubleTap(page, opener, page.getByRole("alertdialog").getByRole("button", { name: "Apply" }), sent);
+  const confirm = page.getByRole("alertdialog").getByRole("button", { name: "Apply" });
+  await doubleTap(page, opener, confirm, sent, { reads: true });
 });
 
 test("someone quick loses no confirm", async ({ page }) => {

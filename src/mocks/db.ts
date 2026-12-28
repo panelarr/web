@@ -101,6 +101,8 @@ export interface MockDb extends JobsState, NetworkState, JoinsState {
   failedLogins: number;
   /** Works are shared: one per catalogue entry. */
   works: S["WorkSummary"][];
+  /** Per work without a catalogue entry: what its source said about it. */
+  details: Record<string, S["WorkDetails"]>;
   /** Each user's library. */
   library: MockLibraryEntry[];
   /** Per work: its matching state on each source. */
@@ -186,6 +188,7 @@ export function createDb(scenario: Scenario = "ready"): MockDb {
     invites: [{ ...clone(invite), token: "open-invite-token" }],
     failedLogins: 0,
     works: [],
+    details: {},
     library: [],
     matching: {},
     pins: {},

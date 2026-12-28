@@ -22,6 +22,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -38,7 +39,7 @@ import type { ChapterView } from "@/features/works/chapter-view";
 import { ChaptersPanel } from "@/features/works/chapters-panel";
 import { SeriesChaptersPanel } from "@/features/works/series-chapters";
 import { SourcesPanel } from "@/features/works/sources-panel";
-import { WorkDescription } from "@/features/works/work-description";
+import { SourceDescription, WorkDescription } from "@/features/works/work-description";
 import { cn } from "@/lib/utils";
 
 type Work = components["schemas"]["Work"];
@@ -85,7 +86,7 @@ function WorkPage() {
   const back = () => (router.history.canGoBack() ? router.history.back() : void router.navigate({ to: "/" }));
   return (
     <>
-      <PhoneTopBar title={work.data?.title} entryId={work.data?.entry_id} onBack={back} />
+      <PhoneTopBar title={work.data?.title} entryId={entryOf(work.data)} onBack={back} />
       <Button variant="ghost" size="sm" className="-ml-2 mb-2 hidden sm:inline-flex" onClick={back}>
         <ArrowLeft aria-hidden />
         Back
@@ -99,6 +100,11 @@ function WorkPage() {
       {work.data ? <WorkDetails work={work.data} /> : null}
     </>
   );
+}
+
+/** The work's catalogue entry; none for a work added without metadata. */
+function entryOf(work: Work | undefined): string | undefined {
+  return work && !work.unmatched ? work.entry_id : undefined;
 }
 
 /**
@@ -136,6 +142,8 @@ function WorkDetails({ work }: { work: Work }) {
       : requested;
   const navigate = useNavigate({ from: Route.fullPath });
   const prefs = useChapterPrefs();
+  // It may change while the page is open: the server matches clear cases by itself.
+  const entryId = entryOf(work);
   const view: ChapterView = {
     order: search.order ?? prefs.saved.order,
     sort: search.sort ?? prefs.saved.sort,
@@ -156,22 +164,38 @@ function WorkDetails({ work }: { work: Work }) {
           >
             {work.title}
           </h1>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground empty:hidden">
             {[label(TYPE_LABELS, work.type), work.year, label(STATUS_LABELS, work.status)].filter(Boolean).join(" · ")}
           </p>
+          {work.unmatched ? (
+            <>
+              <p className="text-sm text-muted-foreground [overflow-wrap:anywhere] empty:hidden">
+                {people(work.details)}
+              </p>
+              <Badge variant="outline" className="self-start">
+                No metadata
+              </Badge>
+            </>
+          ) : null}
           <div className="mt-auto flex flex-wrap gap-2">
             <LibraryButton work={work} />
             {/* On phones, Details is in the top bar's menu. */}
-            <Button variant="ghost" size="sm" asChild className="hidden sm:inline-flex">
-              <Link to="/catalog/$entryId" params={{ entryId: work.entry_id }}>
-                <BookOpen aria-hidden />
-                Details
-              </Link>
-            </Button>
+            {entryId ? (
+              <Button variant="ghost" size="sm" asChild className="hidden sm:inline-flex">
+                <Link to="/catalog/$entryId" params={{ entryId }}>
+                  <BookOpen aria-hidden />
+                  Details
+                </Link>
+              </Button>
+            ) : null}
           </div>
         </div>
       </header>
-      <WorkDescription entryId={work.entry_id} />
+      {entryId ? (
+        <WorkDescription key={entryId} entryId={entryId} />
+      ) : work.unmatched && work.details ? (
+        <SourceDescription details={work.details} />
+      ) : null}
       <Tabs
         value={tab}
         onValueChange={(value) =>
@@ -302,6 +326,11 @@ function PhoneTopBar({
   );
 }
 
+/** Who made it, as its source says. */
+function people(details: Work["details"]): string {
+  return [...new Set([...(details?.authors ?? []), ...(details?.artists ?? [])])].join(", ");
+}
+
 function LibraryButton({ work }: { work: Work }) {
   const { user } = useMe();
   const queryClient = useQueryClient();
@@ -312,6 +341,11 @@ function LibraryButton({ work }: { work: Work }) {
     });
   };
   const add = $api.useMutation("post", "/library", {
+    onSuccess: refresh,
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  // A work without a catalogue entry is added by its own ID.
+  const addExisting = $api.useMutation("put", "/library/{work_id}", {
     onSuccess: refresh,
     onError: (e) => toast.error(errorMessage(e)),
   });
@@ -327,8 +361,12 @@ function LibraryButton({ work }: { work: Work }) {
     return (
       <Button
         size="sm"
-        disabled={!mayAdd || add.isPending}
-        onClick={() => add.mutate({ body: { entry_id: work.entry_id } })}
+        disabled={!mayAdd || add.isPending || addExisting.isPending}
+        onClick={() =>
+          work.unmatched
+            ? addExisting.mutate({ params: { path: { work_id: work.id } } })
+            : add.mutate({ body: { entry_id: work.entry_id } })
+        }
       >
         <Plus aria-hidden />
         Add to library

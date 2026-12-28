@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { Link } from "@tanstack/react-router";
 import { TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { label, TYPE_LABELS } from "@/features/catalog/labels";
 import { formatDate, formatNumber } from "@/lib/format";
-import { type AnswerStore, type Choice, choiceOf, type Pick } from "./answers";
+import { type AnswerStore, type Choice, choiceOf, isSkip, type Pick } from "./answers";
 import { ChooseDialog } from "./choose-dialog";
 import {
   appliesAtOnce,
@@ -50,7 +51,7 @@ export function ItemRow({
   const answerable = askable && choosable && !row.result;
   // What the title gets as far as the page knows: a saved answer is newer than the row.
   const now = pick && pick.status !== "failed" ? pick.want : (pick?.had ?? choiceOf(row));
-  const skipped = now !== undefined && !now.entryId;
+  const skipped = now !== undefined && isSkip(now);
   // A matched title (also a skipped one) shows its work, and can be changed until it's applied.
   const matched = row.outcome === "ready" || row.outcome === "in_library" || row.outcome === "source_missing";
   const entryId = matched ? (now?.entryId ?? row.entry_id) : undefined;
@@ -142,6 +143,18 @@ export function ItemRow({
       </div>
       {entryId ? (
         <Match row={row} entryId={entryId} lead={skipped ? "Was going to" : applied ? "Went to" : "Goes to"} />
+      ) : matched && !skipped && !row.entry_id && row.work_id ? (
+        // A series added without metadata: there's no catalogue entry to show.
+        <p className="text-xs">
+          {applied ? "Went to" : "Goes to"}{" "}
+          <Link
+            to="/works/$workId"
+            params={{ workId: row.work_id }}
+            className="font-medium underline underline-offset-4"
+          >
+            your series without metadata
+          </Link>
+        </p>
       ) : null}
       {changeable ? (
         <div className="flex flex-wrap gap-2">

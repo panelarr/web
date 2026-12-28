@@ -22,7 +22,7 @@ import {
 import { useCatalogSearch } from "@/features/catalog/catalog-search";
 import { Cover } from "@/features/catalog/cover";
 import { label, TYPE_LABELS } from "@/features/catalog/labels";
-import { type AnswerStore, type Choice, choiceOf } from "./answers";
+import { type AnswerStore, type Choice, choiceOf, isSkip } from "./answers";
 import { appliesAtOnce, type Import, type ImportItem, invalidateImports, isList } from "./imports";
 
 const PAGE_SIZE = 20;
@@ -211,7 +211,7 @@ export function ChooseDialog({
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          {(!row.result || row.result === "skipped") && !(had && !had.entryId) ? (
+          {(!row.result || row.result === "skipped") && !(had && isSkip(had)) ? (
             <Button variant="outline" disabled={busy} onClick={skip}>
               {busy && !resolve.variables?.entryId ? <Loader2 className="animate-spin" aria-hidden /> : null}
               Skip this {isList(item) ? "title" : "series"}
