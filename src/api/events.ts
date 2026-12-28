@@ -14,7 +14,9 @@ export const INVALIDATIONS: Partial<Record<EventType, readonly string[]>> = {
   "task.queued": ["/tasks", "/queue", "/downloads"],
   "task.started": ["/tasks", "/queue", "/downloads"],
   "task.updated": ["/tasks", "/queue", "/downloads", "/system/joins"],
-  "work.updated": ["/works", "/library", "library-index"],
+  // A match may have been made, or left for an admin, too.
+  // The history page's pages have a key of their own ("history") and show titles.
+  "work.updated": ["/works", "/library", "library-index", "history", "/system/joins", "/system/entry-matches"],
   "library.changed": ["/library", "library-index", "/catalog"],
   // Two works became one: everything that shows either of them.
   "work.joined": [
@@ -24,12 +26,14 @@ export const INVALIDATIONS: Partial<Record<EventType, readonly string[]>> = {
     "/catalog",
     "/downloads",
     "/me/history",
+    "history",
     "/me/imports",
     "/system/joins",
+    "/system/entry-matches",
   ],
   "chapters.new": ["/works", "/library"],
   "chapter.downloaded": ["/works", "/downloads", "/chapters"],
-  "progress.synced": ["/works", "/me/history", "/chapters"],
+  "progress.synced": ["/works", "/me/history", "history", "/chapters"],
   "bookmarks.changed": ["/works", "/library"],
   "library_views.changed": ["/me/library-views"],
   // The import, its series and the list: outcomes and package hints are known now.

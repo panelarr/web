@@ -14,6 +14,8 @@
 //   sso-signed-out  like sso, nobody signed in
 //   sso-admins      like sso-signed-out, with password sign-in for admins only
 //   joins           like ready, with titles the library has twice, to be joined
+//   matching        like ready, with series without metadata to match to the catalogue
+//   matching-fixer  the same, signed in as a user who may fix matches
 //
 // In the browser, pick one with `?mock=<scenario>`; it lasts for the tab (sessionStorage).
 import type { components } from "@/api/schema.gen";
@@ -32,6 +34,7 @@ import {
 } from "./data";
 import { initialStorages } from "./downloads";
 import { initialDuplicates } from "./duplicates";
+import { type EntryMatchState, initialEntryMatches, seedMatching } from "./entry-matches";
 import type { OwnRetries } from "./image-retries";
 import type { MockImport } from "./imports";
 import { initialJobs, initialMetaJobs, initialPluginJobs, initialRuns, initialTasks, type JobsState } from "./jobs";
@@ -55,6 +58,8 @@ export const SCENARIOS = [
   "sso-signed-out",
   "sso-admins",
   "joins",
+  "matching",
+  "matching-fixer",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
@@ -74,7 +79,7 @@ export interface MockLibraryEntry {
 /** A saved library view and whose it is. */
 export type MockLibraryView = S["LibraryView"] & { user_id: string };
 
-export interface MockDb extends JobsState, NetworkState, JoinsState {
+export interface MockDb extends JobsState, NetworkState, JoinsState, EntryMatchState {
   users: S["User"][];
   passwords: Record<string, string>;
   /** The signed-in user's ID; undefined when signed out. */
@@ -176,6 +181,7 @@ export function createDb(scenario: Scenario = "ready"): MockDb {
     metaSyncRuns: initialMetaSyncRuns(),
     ...initialDuplicates(),
     ...initialJoins(),
+    ...initialEntryMatches(),
     searchEngine: initialSearchEngine(),
     searchEngineKey: undefined,
     plugins: [clone(plugin), clone(storePlugin)],
@@ -283,6 +289,15 @@ export function createDb(scenario: Scenario = "ready"): MockDb {
     case "joins":
       seedJoins(ready);
       return ready;
+    case "matching":
+      seedMatching(ready, adminUser.id);
+      return ready;
+    case "matching-fixer": {
+      const fixer = ready.users.find((u) => u.id === readerUser.id);
+      if (fixer) Object.assign(fixer.grants, { may_manage_matches: true, all_sources: true });
+      seedMatching(ready, readerUser.id);
+      return { ...ready, currentUserId: readerUser.id };
+    }
     default:
       return ready;
   }

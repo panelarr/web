@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { CATALOG } from "@/mocks/catalog";
 import { currentUser, db } from "@/mocks/db";
 import { listTitle, receiveList, seedList, tickImports } from "@/mocks/imports";
-import { mockUrl } from "@/mocks/op";
+import { mockUrl, problem } from "@/mocks/op";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
 import { SpecValidator } from "@/test/spec-validator";
@@ -274,6 +274,35 @@ describe("a list's titles", () => {
     await waitFor(() => expect(stored(0)?.entry_id).toBe(CATALOG.find((e) => e.title === "Glass Sea")?.id));
     expect(stored(0)?.result).toBeUndefined();
     expect(screen.queryByText(/can't be changed/)).not.toBeInTheDocument();
+  });
+
+  it("says how to get a series without metadata back after another work was refused", async () => {
+    const created = seedList(db(), adminId());
+    const item = stored(0);
+    if (!item) throw new Error("no title");
+    delete item.entry_id;
+    item.work_id = "0f3c5d2e-7a10-4b6c-9d1e-200000000000";
+    item.outcome = "in_library";
+    server.use(
+      http.post(mockUrl("/me/imports/{id}/items/{idx}/resolve"), async ({ request }) => {
+        const body = (await request.clone().json()) as { entry_id?: string };
+        return body.entry_id ? problem(422, "not_allowed", "No", "your account may not add works") : undefined;
+      }),
+    );
+    await renderApp(`/settings/imports/${created.id}?outcome=in_library`);
+    await titles();
+    await userEvent.click(
+      within(rowOf("Harbor Lights")).getByRole("button", { name: "Change the work for Harbor Lights" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const other = await within(dialog).findByRole("searchbox");
+    await userEvent.clear(other);
+    await userEvent.type(other, "Glass Sea");
+    await userEvent.click(await within(dialog).findByRole("button", { name: "Choose Glass Sea" }));
+    await within(dialog).findByText("your account may not add works");
+    await userEvent.keyboard("{Escape}{Escape}");
+    await waitFor(() => expect(rowOf("Harbor Lights")).toHaveTextContent("import the file again"));
+    expect(within(rowOf("Harbor Lights")).getByRole("link", { name: "your series without metadata" })).toBeVisible();
   });
 
   it("says after apply that saving adds works, and adds none before", async () => {

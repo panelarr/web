@@ -30,6 +30,7 @@ type State = Parameters<typeof unifiedChapters>[0] &
   JoinsState & {
     library: Array<{ user_id: string; work_id: string }>;
     users: Array<{ id: string }>;
+    entryRequests?: Record<string, unknown>;
     tasks: S["Task"][];
   };
 
@@ -42,7 +43,7 @@ export const initialJoins = (): JoinsState => ({
 });
 
 /** A side's numbers, as the list shows them now. */
-function side(state: State, workId: string): S["WorkJoinSide"] {
+export function joinSide(state: State, workId: string): S["WorkJoinSide"] {
   const work = state.works.find((w) => w.id === workId);
   const user = state.users[0]?.id ?? "";
   return {
@@ -52,6 +53,7 @@ function side(state: State, workId: string): S["WorkJoinSide"] {
     chapters: unifiedChapters(state, workId, user).length,
     files: 0,
     sources: (state.matching[workId] ?? []).filter((row) => row.attached).length,
+    ...(work?.unmatched ? { unmatched: true } : {}),
   };
 }
 
@@ -124,8 +126,8 @@ export function seedJoins(state: State): void {
       id: stableUuid(`join|${i}`),
       state: pair.state,
       reasons: pair.reasons,
-      kept: side(state, kept),
-      joined: side(state, joined),
+      kept: joinSide(state, kept),
+      joined: joinSide(state, joined),
       revision: "r1",
       automatic: false,
       forced: false,
@@ -137,7 +139,7 @@ export function seedJoins(state: State): void {
 /** The pairs as the list gives them: counts as they are now, none once joined. */
 export function listed(state: State, join: MockJoin): MockJoin {
   if (join.state === "joined") return join;
-  return { ...join, kept: side(state, join.kept.work_id), joined: side(state, join.joined.work_id) };
+  return { ...join, kept: joinSide(state, join.kept.work_id), joined: joinSide(state, join.joined.work_id) };
 }
 
 export function joinCounts(joins: MockJoin[]): S["WorkJoinCounts"] {
@@ -183,7 +185,12 @@ function join(state: State, pair: MockJoin): void {
   const user = state.users[0]?.id ?? "";
   const before = unifiedChapters(state, from, user).map((c) => c.chapter);
   const rows = state.matching[into] ?? [];
-  for (const row of state.matching[from] ?? []) if (row.attached) rows.push(row);
+  for (const row of state.matching[from] ?? []) {
+    if (!row.attached) continue;
+    const at = rows.findIndex((r) => r.source.id === row.source.id && !r.attached);
+    if (at >= 0) rows[at] = row;
+    else rows.push(row);
+  }
   state.matching[into] = rows;
   delete state.matching[from];
   const after = unifiedChapters(state, into, user).map((c) => c.chapter);
@@ -204,6 +211,7 @@ function join(state: State, pair: MockJoin): void {
   const kept = state.works.find((w) => w.id === into);
   if (kept) kept.attached_sources = rows.filter((row) => row.attached).length;
   state.joinedInto[from] = into;
+  delete state.entryRequests?.[from];
   Object.assign(pair, {
     state: "joined",
     joined_at: new Date().toISOString(),

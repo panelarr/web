@@ -34,6 +34,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Cover } from "@/features/catalog/cover";
 import { label, STATUS_LABELS, TYPE_LABELS } from "@/features/catalog/labels";
 import { LIBRARY_INDEX_KEY } from "@/features/catalog/library-index";
+import { EntryPanel } from "@/features/matching/entry-panel";
 import { useChapterPrefs } from "@/features/works/chapter-order";
 import type { ChapterView } from "@/features/works/chapter-view";
 import { ChaptersPanel } from "@/features/works/chapters-panel";
@@ -191,6 +192,7 @@ function WorkDetails({ work }: { work: Work }) {
           </div>
         </div>
       </header>
+      <EntryPanel key={work.id} work={work} />
       {entryId ? (
         <WorkDescription key={entryId} entryId={entryId} />
       ) : work.unmatched && work.details ? (

@@ -3,10 +3,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Loader2, Plus } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { $api } from "@/api/client";
-import { ApiError, errorMessage, NETWORK_ERROR } from "@/api/errors";
+import { ApiError, errorMessage, isApiError, NETWORK_ERROR } from "@/api/errors";
 import type { components } from "@/api/schema.gen";
 import { ErrorAlert } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -34,9 +34,19 @@ function catalogueUnasked(error: unknown): boolean {
   return error instanceof ApiError && error.code.startsWith("meta_");
 }
 
-/** No answer, or a failure on the way: the server may have added it all the same. */
+/**
+ * No answer, or a failure on the way: the server may have added it all the same. Not when the
+ * source or the catalogue failed: both are asked before anything is added.
+ */
 function unanswered(error: unknown): boolean {
+  if (catalogueUnasked(error) || isApiError(error, "source_failed")) return false;
   return error instanceof ApiError && (error.status === NETWORK_ERROR || error.status >= 500);
+}
+
+/** What to say about a failed add that nobody is waiting for any more. */
+function lateFailure(error: unknown, title: string): string {
+  const what = unanswered(error) ? `Couldn't tell whether “${title}” was added.` : `“${title}” wasn't added.`;
+  return `${what} ${errorMessage(error)}`;
 }
 
 /**
@@ -65,6 +75,21 @@ export function AddFromSource({
   const addButton = useRef<HTMLButtonElement>(null);
   // Set at once, unlike isPending: a double click sends one request.
   const sending = useRef(false);
+  // Moves on when the dialog is closed or the page left: whatever was asked before has nowhere
+  // to show a failure then, and says it in a toast.
+  const watched = useRef(0);
+  useEffect(
+    () => () => {
+      watched.current++;
+    },
+    [],
+  );
+  const watching = () => ({ at: watched.current, title });
+  const unseen = (error: unknown, asked: ReturnType<typeof watching> | undefined) => {
+    if (!asked || asked.at === watched.current) return false;
+    toast.error(lateFailure(error, asked.title));
+    return true;
+  };
 
   // An answer can take seconds. What was added is always shown and said, even after the dialog
   // was closed or the page left.
@@ -94,7 +119,9 @@ export function AddFromSource({
       if (result.added && result.entry) added(result.entry.work);
       else setQuestion({ candidates: result.candidates });
     },
-    onError: (error, { body }) => {
+    onMutate: watching,
+    onError: (error, { body }, asked) => {
+      if (unseen(error, asked)) return;
       setFailedAt(Date.now());
       if (!body.without_entry && catalogueUnasked(error)) setQuestion({ unasked: error });
     },
@@ -102,6 +129,8 @@ export function AddFromSource({
   });
   const add = $api.useMutation("post", "/library", {
     onSuccess: (entry) => added(entry.work),
+    onMutate: watching,
+    onError: (error, _, asked) => void unseen(error, asked),
     onSettled: settled,
   });
   const busy = find.isPending || add.isPending;
@@ -124,6 +153,7 @@ export function AddFromSource({
     ask(source);
   };
   const close = () => {
+    watched.current++;
     setQuestion(undefined);
     sending.current = false;
     find.reset();

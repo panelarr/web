@@ -52,7 +52,8 @@ function Description({ paragraphs, genres }: { paragraphs: string[]; genres: str
   const collapsible = rest.length > 0 || first.length > LONG;
   const shown = expanded ? paragraphs : paragraphs.slice(0, 1);
   return (
-    <section aria-label="Description" className="mb-4 grid max-w-prose gap-2 sm:mb-6">
+    // minmax(0, 1fr): a long genre truncates instead of widening the page.
+    <section aria-label="Description" className="mb-4 grid max-w-prose grid-cols-[minmax(0,1fr)] gap-2 sm:mb-6">
       {shown.length > 0 ? (
         <div id={id} className="grid gap-2 text-sm leading-relaxed text-muted-foreground">
           {shown.map((paragraph, i) => (

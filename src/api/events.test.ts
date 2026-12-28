@@ -30,6 +30,16 @@ describe("EventStream", () => {
     expect(stale()).toEqual(["/jobs", "/jobs/{job_id}", "/job-runs/{run_id}"]);
   });
 
+  it("reads the history page again when a series may have got another title", () => {
+    for (const event of ["work.joined", "work.updated", "progress.synced"]) {
+      const { queryClient, stream, stale } = setup();
+      queryClient.setQueryData(["history", { per: "series" }], { pages: [] });
+      stream.dispatch(event, JSON.stringify({ work_id: "w", into: "x" }));
+      stream.flush();
+      expect(stale(), event).toContainEqual({ per: "series" });
+    }
+  });
+
   it("refreshes the library marks when the library changes", () => {
     const { stream, stale } = setup();
     stream.dispatch("library.changed", JSON.stringify({ work_id: "w" }));

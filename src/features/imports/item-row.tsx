@@ -155,6 +155,19 @@ export function ItemRow({
             your series without metadata
           </Link>
         </p>
+      ) : row.result === "skipped" && !row.entry_id && row.work_id ? (
+        // The server has no way to choose such a series again for a title once skipped.
+        <p className="text-xs">
+          To put this back on{" "}
+          <Link
+            to="/works/$workId"
+            params={{ workId: row.work_id }}
+            className="font-medium underline underline-offset-4"
+          >
+            your series without metadata
+          </Link>
+          , import the file again.
+        </p>
       ) : null}
       {changeable ? (
         <div className="flex flex-wrap gap-2">
