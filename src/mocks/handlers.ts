@@ -9,6 +9,17 @@ import { health, sources as sourceFixtures, systemInfo } from "./data";
 import { commit, currentUser, db, type MockInvite, newId, syncSessionCookie } from "./db";
 import { downloadItem, queueDownload } from "./downloads";
 import { initialDuplicates, judgeTest } from "./duplicates";
+import {
+  entryMatchView,
+  entryState,
+  isRefusal,
+  previewEntry,
+  type Refusal,
+  rejectEntry,
+  setEntry,
+  takeBack,
+  waitingMatches,
+} from "./entry-matches";
 import { emit, onMockEvent } from "./events";
 import { packageKey, packageRetries, sourceKey, sourceRetries, validDelays } from "./image-retries";
 import { importOperations } from "./imports";
@@ -266,11 +277,13 @@ function workView(user: S["User"], workId: string): S["Work"] | undefined {
   const work = d.works.find((w) => w.id === id);
   if (!work) return undefined;
   const entry = d.library.find((e) => e.user_id === user.id && e.work_id === id);
+  const match = entryMatchView(d, user, id);
   return {
     ...work,
     ...(work.unmatched
       ? { details: d.details[work.id] ?? { alt_titles: [], authors: [], artists: [], genres: [] } }
       : {}),
+    ...(match ? { entry_match: match } : {}),
     in_library: entry !== undefined,
     ...(entry ? { added_at: entry.added_at } : {}),
     sources: (d.matching[id] ?? []).filter((row) => canUseSource(user, row.source)),
@@ -376,6 +389,17 @@ function marked(user: S["User"], sourceId: string, series: S["SourceSeries"]): S
   const inLibrary = db().library.some((e) => e.user_id === user.id && e.work_id === work.id);
   return { ...series, work: { work_id: work.id, in_library: inLibrary } };
 }
+
+/** A call about matching a work: for who may fix matches, on a work they may see. */
+function matching(workId: unknown, answer: (user: S["User"], work: S["WorkSummary"]) => Response): Response {
+  const user = requireMatcher();
+  if (user instanceof Response) return user;
+  const view = workView(user, String(workId));
+  const work = db().works.find((w) => w.id === view?.id);
+  return work ? answer(user, work) : problem(404, "not_found", "Not found", "No such work.");
+}
+
+const refused = ({ status, code, detail }: Refusal) => problem(status, code, "Refused", detail);
 
 /** May the user add series? */
 function requireAdder(): S["User"] | Response {
@@ -2094,6 +2118,66 @@ export const operations: MockOperation[] = [
     if (user instanceof Response) return user;
     const view = workView(user, String(params.work_id));
     return view ? json(view) : problem(404, "not_found", "Not found");
+  }),
+
+  // Matching a series without metadata later
+
+  op("get", "/works/{work_id}/entry", ({ params }) =>
+    matching(params.work_id, (user, work) => json<S["WorkEntryState"]>(entryState(db(), user, work))),
+  ),
+
+  op("get", "/works/{work_id}/entry/preview", ({ params, request }) =>
+    matching(params.work_id, (user, work) => {
+      const entryId = new URL(request.url).searchParams.get("entry_id") ?? "";
+      const plan = previewEntry(db(), user, work, entryId);
+      return isRefusal(plan) ? refused(plan) : json<S["WorkEntryPreview"]>(plan);
+    }),
+  ),
+
+  op("put", "/works/{work_id}/entry", async ({ params, request }) => {
+    const body = (await request.json()) as S["SetWorkEntryRequest"];
+    return matching(params.work_id, (user, work) => {
+      const result = setEntry(db(), user, work, body);
+      if (isRefusal(result)) return refused(result);
+      commit();
+      return json<S["WorkEntryResult"]>(result);
+    });
+  }),
+
+  op("delete", "/works/{work_id}/entry", ({ params, request }) =>
+    matching(params.work_id, (user, work) => {
+      const force = new URL(request.url).searchParams.get("force") === "true";
+      const refusal = takeBack(db(), user, work, force);
+      if (refusal) return refused(refusal);
+      commit();
+      return new HttpResponse(null, { status: 204 });
+    }),
+  ),
+
+  op("put", "/works/{work_id}/entry/rejected/{entry_id}", ({ params }) =>
+    matching(params.work_id, (_, work) => {
+      const refusal = rejectEntry(db(), work, String(params.entry_id));
+      if (refusal) return refused(refusal);
+      commit();
+      return new HttpResponse(null, { status: 204 });
+    }),
+  ),
+
+  op("delete", "/works/{work_id}/entry/rejected/{entry_id}", ({ params }) =>
+    matching(params.work_id, (_, work) => {
+      const list = db().entryRejected[work.id] ?? [];
+      db().entryRejected[work.id] = list.filter((id) => id !== params.entry_id);
+      emit("work.updated", { work_id: work.id });
+      commit();
+      return new HttpResponse(null, { status: 204 });
+    }),
+  ),
+
+  op("get", "/system/entry-matches", ({ request }) => {
+    const user = requireAdmin();
+    if (user instanceof Response) return user;
+    const { items, next } = paginate(waitingMatches(db()), new URL(request.url));
+    return json<S["EntryMatchList"]>({ matches: items, next_page_token: next });
   }),
 
   op("get", "/works/{work_id}/cover", ({ params }) => {

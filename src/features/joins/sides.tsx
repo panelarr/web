@@ -41,6 +41,11 @@ function SideColumn({ side, kept, joined }: { side: Side; kept: boolean; joined:
       <Badge variant={kept ? "default" : "outline"} className="self-start">
         {kept ? (joined ? "Stayed" : "Stays") : joined ? "Joined into it" : "Joins it"}
       </Badge>
+      {side.unmatched ? (
+        <Badge variant="outline" className="self-start">
+          No metadata
+        </Badge>
+      ) : null}
       {gone ? null : <Cover url={work.data?.cover_url} title={side.title} className="w-20 rounded-md sm:w-24" />}
       {gone ? (
         <p className="font-medium [overflow-wrap:anywhere]">{side.title}</p>

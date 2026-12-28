@@ -32,4 +32,4 @@ can be added **without metadata** (`without_entry`), also when the catalogue cou
 Such a work has `unmatched: true` and no `entry_id`. Its page and library card say
 "No metadata"; the page shows what its source said (`details`), has no link to a catalogue
 entry and asks the catalogue nothing. The server matches clear cases by itself, so the page may
-get its entry while it is open.
+get its entry while it is open. Matching one by hand: [matching.md](matching.md).

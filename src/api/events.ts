@@ -14,7 +14,8 @@ export const INVALIDATIONS: Partial<Record<EventType, readonly string[]>> = {
   "task.queued": ["/tasks", "/queue", "/downloads"],
   "task.started": ["/tasks", "/queue", "/downloads"],
   "task.updated": ["/tasks", "/queue", "/downloads", "/system/joins"],
-  "work.updated": ["/works", "/library", "library-index"],
+  // A match may have been made, or left for an admin, too.
+  "work.updated": ["/works", "/library", "library-index", "/system/joins", "/system/entry-matches"],
   "library.changed": ["/library", "library-index", "/catalog"],
   // Two works became one: everything that shows either of them.
   "work.joined": [
@@ -26,6 +27,7 @@ export const INVALIDATIONS: Partial<Record<EventType, readonly string[]>> = {
     "/me/history",
     "/me/imports",
     "/system/joins",
+    "/system/entry-matches",
   ],
   "chapters.new": ["/works", "/library"],
   "chapter.downloaded": ["/works", "/downloads", "/chapters"],

@@ -134,3 +134,7 @@ The first version is done and checked against a real server. Next: the first rel
 ## Titles that became one
 
 - [x] **Joining:** Admin → Metadata → Joins: the pairs side by side, why one is left apart, join one or all safe ones, keep apart, automatic joining (off by default), each join saying first that a button can't undo it; open series pages, readers and lists follow `work.joined` (`docs/admin.md`).
+
+## Matching later
+
+- [x] **Matching a series without metadata:** Match on its page (suggestions, catalogue search, a preview that says before confirming whether two series are joined), Possible match and Not this one, waiting for an admin, taking a match back, and for admins the matches that wait in Metadata → Joins (`docs/matching.md`).

@@ -14,6 +14,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
+import { WaitingMatches } from "@/features/matching/waiting-matches";
 import { deliberatePress } from "@/lib/deliberate-press";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import {
@@ -92,8 +93,9 @@ export function JoinsPanel({ search, onSearch }: { search: JoinsSearch; onSearch
         title="Titles that became one"
         description={
           <>
-            Two titles in the library whose catalogue entries were merged: joining makes them one title. Catalogue
-            entries themselves are merged under{" "}
+            Two titles in the library that are one: their catalogue entries were merged, or somebody matched a title
+            without metadata to the other's entry. Joining makes them one title. Catalogue entries themselves are merged
+            under{" "}
             <Link to="/admin/metadata" search={{ tab: "duplicates" }} className="underline underline-offset-4">
               Duplicates
             </Link>
@@ -102,6 +104,7 @@ export function JoinsPanel({ search, onSearch }: { search: JoinsSearch; onSearch
         }
       />
       <AutomaticSetting />
+      {state === "open" || state === "held" ? <WaitingMatches /> : null}
       {tasks.map((id) => (
         <JoinTask key={id} taskId={id} />
       ))}
@@ -324,7 +327,11 @@ function PairCard({ join, onJoin }: { join: Join; onJoin: () => void }) {
   const apart = $api.useMutation("put", "/system/joins/{join_id}/apart", {
     onSuccess: () => {
       void refreshJoins(queryClient);
-      toast.success("Kept apart. You can take it back under Kept apart.");
+      toast.success(
+        join.joined.unmatched || join.kept.unmatched
+          ? "Kept apart, and the entry counts as not this series. You can take it back under Kept apart."
+          : "Kept apart. You can take it back under Kept apart.",
+      );
     },
     onError: failed,
   });
