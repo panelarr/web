@@ -2296,6 +2296,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/search/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The sources you may search
+         * @description For users with `may_add` (and admins): the sources that are turned on,
+         *     that your source grants and content-rating ceiling allow and that can
+         *     search. Where the instance hides unrated works, only sources rated
+         *     safe (for admins too).
+         */
+        get: operations["userSourceList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/search/sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search one source for something to add
+         * @description For users with `may_add` (and admins), on a source from
+         *     `GET /search/sources`; any other answers `404`. A result that is
+         *     already a work you may see carries `work`. The search takes part in
+         *     the source's rate limit: when its turn doesn't come in a few seconds
+         *     the answer is `429 source_busy` with `Retry-After`. A POST like the
+         *     other source searches; it only reads.
+         */
+        post: operations["userSourceSearch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/search/sources/{source_id}/series": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One series on a source, with its chapters
+         * @description For users with `may_add` (and admins), on a source from
+         *     `GET /search/sources`. It takes part in the source's rate limit like
+         *     a search.
+         */
+        get: operations["userSourceSeries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sources/{source_id}/image": {
         parameters: {
             query?: never;
@@ -2562,6 +2632,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/system/entry-matches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Matches to a catalogue entry that wait for an admin
+         * @description Works without an entry that somebody wants to match, where only an
+         *     admin may decide, oldest first. `GET /works/{work_id}/entry/preview`
+         *     says why; `PUT /works/{work_id}/entry` with `force` matches it and
+         *     `DELETE` declines it. Two works to be joined are listed under
+         *     `/system/joins` instead.
+         */
+        get: operations["listEntryMatches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/system/joins/settings": {
         parameters: {
             query?: never;
@@ -2575,7 +2669,9 @@ export interface paths {
          * Turn joining automatically on or off
          * @description Off unless an admin turns it on. While on, pairs nothing speaks
          *     against are joined one at a time, behind what people ask for,
-         *     including those listed already. **A join can't be undone** with a
+         *     including those listed already. Pairs with a work without a
+         *     catalogue entry, or with one the server matched by itself, are left
+         *     for an admin. **A join can't be undone** with a
          *     button: back up the database before turning this on the first
          *     time. Turning it off stops what hasn't started.
          */
@@ -2650,14 +2746,16 @@ export interface paths {
          * @description A join that waits is dropped, and the two works aren't joined until
          *     an admin takes this back, whatever entries are merged later. When
          *     one of them is joined with a third work, the work that stays is kept
-         *     apart from the other. `404` when the pair isn't listed any more:
+         *     apart from the other. When one of them has no catalogue entry, the
+         *     other one's entry also counts as rejected for it, so the server
+         *     doesn't take it by itself. `404` when the pair isn't listed any more:
          *     read the list again. `409`, code `already_joined`, when it is done.
          */
         put: operations["keepWorksApart"];
         post?: never;
         /**
          * Take "keep apart" back
-         * @description The pair is listed as open again, or its works with another one when they were found to be one with that since. With joining automatically on, a safe pair is then joined like any other.
+         * @description An entry rejected for a work by keeping it apart stays rejected. The pair is listed as open again, or its works with another one when they were found to be one with that since. A pair whose first work has no catalogue entry any more is forgotten. With joining automatically on, a safe pair is then joined like any other.
          */
         delete: operations["allowWorksJoin"];
         options?: never;
@@ -2689,11 +2787,11 @@ export interface paths {
          *     | `task.queued`, `task.started`, `task.progress`, `task.updated` | admins, the task's requester | `TaskEvent` |
          *     | `job.started`, `job.progress`, `job.done`, `job.failed` | admins | `JobEvent` |
          *     | `plugin.health` | admins | `PluginEvent` (after each check of a plugin; refetch it for its sources) |
-         *     | `work.updated` | admins, the work's followers | `WorkEvent` |
+         *     | `work.updated` | admins, the work's followers, and who changed its match to the catalogue | `WorkEvent` |
          *     | `chapters.new` | admins, the work's followers | `WorkEvent` (`new`) |
          *     | `chapter.downloaded` | admins, the work's followers | `WorkEvent` (`chapter_id`) |
          *     | `library.changed` | the user | `WorkEvent` |
-         *     | `work.joined` | admins, the followers of either work | `WorkJoinedEvent` (`work_id` is now `into`) |
+         *     | `work.joined` | admins, the followers of either work, and who asked for it | `WorkJoinedEvent` (`work_id` is now `into`) |
          *     | `progress.synced` | the user (all devices) | `WorkEvent` (`chapter_id`, `page`, `completed` when one chapter changed) |
          *     | `bookmarks.changed` | the user (all devices) | `WorkEvent` |
          *     | `library_views.changed` | the user (all devices) | `LibraryViewsEvent` |
@@ -2755,6 +2853,14 @@ export interface paths {
          *     `candidates`: pick one and add it with `POST /library` and this
          *     series as `source`. Needs `may_add`.
          *
+         *     With `without_entry` a clear entry is still used. Otherwise the
+         *     series is added as it is, as a work without a metadata entry
+         *     (`unmatched`), also when the metadata service doesn't answer or
+         *     isn't set up. A work that has this series already is used instead
+         *     of a second one. Such a work has no content rating, so it is
+         *     treated like every other unrated one. `series_refused` (403): you
+         *     can't have the series this way.
+         *
          *     Stays open to users although browsing sources is for admins: the
          *     caller's grants and `may_add` still apply, and admins add from
          *     their source view with it.
@@ -2774,7 +2880,13 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        /**
+         * Add a work that exists to your library
+         * @description For a work you may see, for example one you removed from your
+         *     library. Works also without a metadata entry and when the metadata
+         *     service doesn't answer. Needs `may_add`.
+         */
+        put: operations["addWorkToLibrary"];
         post?: never;
         /**
          * Remove a work from your library
@@ -2818,6 +2930,112 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/works/{work_id}/entry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How a work stands with the catalogue
+         * @description For a work without a catalogue entry: the entries that may be it,
+         *     those that were rejected, and a match that waits. For a work that
+         *     got its entry later: how, and whether that can be taken back.
+         *     Entries above your content rating limit are left out. Needs
+         *     `may_manage_matches`.
+         */
+        get: operations["getWorkEntry"];
+        /**
+         * Match a work without an entry to one
+         * @description Does what `GET /works/{work_id}/entry/preview` said, whose
+         *     `revision` it needs. When no work has the entry, the work takes it
+         *     and keeps its ID, chapters, files and everyone's reading. When
+         *     another work has it, a task joins this one into that; **a join
+         *     can't be undone**. What only an admin may decide is left waiting
+         *     for one (`state` `waiting`).
+         *     `409` with code `match_changed` when something changed since the
+         *     preview (ask for it again), `has_entry` when the work has another
+         *     entry by now, `kept_apart` when an admin keeps the two works apart,
+         *     and, for admins only, `match_held` when there are reasons against
+         *     it and `force` isn't set. Needs `may_manage_matches`; `force` is
+         *     for admins (`403`, `admin_required`).
+         */
+        put: operations["setWorkEntry"];
+        post?: never;
+        /**
+         * Take a match back
+         * @description A work that was matched later, by a person or by the server, is
+         *     again as its source described it. A series that a person attached
+         *     since stays, and so does all reading; what matching attached
+         *     because of the entry becomes a candidate. A match that still waits
+         *     is withdrawn. Either way the entry counts as rejected. `409` with
+         *     code `match_kept` when somebody else added the series to their
+         *     library since, or another work was joined into it; `404` with code
+         *     `no_match` when there is nothing to take back. Needs
+         *     `may_manage_matches`.
+         *     An admin may set `force` when the only reason against it is that
+         *     others added the series since (`403`, `admin_required`, for others).
+         *     Those keep the series in their library, as its source described it:
+         *     its title, cover and rating change for them too, and a series that
+         *     matching attached because of the entry becomes a candidate, so
+         *     somebody who can use only that source no longer sees the work.
+         *     A join is never taken back.
+         */
+        delete: operations["takeBackWorkEntry"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/works/{work_id}/entry/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What matching a work to an entry would do
+         * @description Changes nothing. `409` with code `has_entry` when the work has an
+         *     entry. Needs `may_manage_matches`.
+         */
+        get: operations["previewWorkEntry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/works/{work_id}/entry/rejected/{entry_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Say that an entry isn't the work
+         * @description It isn't suggested or matched by itself again; a person can still
+         *     match it. Withdraws a match to it that waits. `409` with code
+         *     `has_entry` when the work has an entry. Needs
+         *     `may_manage_matches`.
+         */
+        put: operations["rejectWorkEntry"];
+        post?: never;
+        /**
+         * Take rejecting an entry back
+         * @description It can be suggested again. Needs `may_manage_matches`.
+         */
+        delete: operations["allowWorkEntry"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4358,8 +4576,10 @@ export interface components {
         WorkSummary: {
             /** Format: uuid */
             id: string;
-            /** @description The catalogue entry it was created from (see /catalog/entries). */
+            /** @description The catalogue entry it was created from (see /catalog/entries). Empty for a work without one (`unmatched`). */
             entry_id: string;
+            /** @description The work has no catalogue entry; what is known about it comes from its source. */
+            unmatched?: boolean;
             title: string;
             type?: string;
             status?: string;
@@ -4832,7 +5052,7 @@ export interface components {
              * @description The work, when it exists.
              */
             work_id?: string;
-            /** @description The catalogue entry, when it is clear. */
+            /** @description The catalogue entry, when it is clear. Absent when `work_id` is a work without one. */
             entry_id?: string;
             /** @description The Panelarr source the series would be attached on. */
             source_id?: string;
@@ -4934,6 +5154,15 @@ export interface components {
             source_id: string;
             key: string;
         };
+        AddFromSourceRequest: {
+            source_id: string;
+            key: string;
+            /**
+             * @description Add the series also when its catalogue entry isn't clear, as a work without one.
+             * @default false
+             */
+            without_entry?: boolean;
+        };
         AddToLibraryRequest: {
             entry_id: string;
             source?: components["schemas"]["SeriesRef"];
@@ -4993,10 +5222,23 @@ export interface components {
             attached?: components["schemas"]["MatchSeries"];
             candidates: components["schemas"]["MatchSeries"][];
         };
+        /** @description What the source a work was added from said about it. */
+        WorkDetails: {
+            description?: string;
+            alt_titles: string[];
+            authors: string[];
+            artists: string[];
+            genres: string[];
+        };
         Work: {
             /** Format: uuid */
             id: string;
+            /** @description Its catalogue entry. Empty for a work without one (`unmatched`). */
             entry_id: string;
+            /** @description The work has no catalogue entry; `details` says what its source knows. */
+            unmatched?: boolean;
+            details?: components["schemas"]["WorkDetails"];
+            entry_match?: components["schemas"]["WorkEntryMatch"];
             title: string;
             type?: string;
             status?: string;
@@ -5008,6 +5250,95 @@ export interface components {
             /** Format: date-time */
             added_at?: string;
             sources: components["schemas"]["WorkSourceState"][];
+        };
+        /** @description The work was added without a catalogue entry and matched to its entry later. */
+        WorkEntryMatch: {
+            /** @description The server matched it by itself, not a person. */
+            automatic: boolean;
+            /** Format: date-time */
+            matched_at: string;
+            /** @description You may take it back now (`DELETE /works/{work_id}/entry`). */
+            can_take_back: boolean;
+            /**
+             * @description For users with `may_manage_matches`, why it can't be taken
+             *     back: `added_since` (somebody else added the series since; an admin
+             *     can still take it back with `force`) or `joined_since` (another
+             *     work was joined into it since).
+             */
+            kept_because?: string;
+        };
+        WorkEntryState: {
+            /** @description The work's entry; empty when it has none. */
+            entry_id: string;
+            match?: components["schemas"]["WorkEntryMatch"];
+            waiting?: components["schemas"]["WorkEntryWaiting"];
+            /** @description Entries that may be the work, best first. */
+            suggestions: components["schemas"]["EntryCandidate"][];
+            /** @description Entries somebody said the work isn't. */
+            rejected: components["schemas"]["CatalogEntrySummary"][];
+        };
+        /** @description A match that was asked for and isn't done. */
+        WorkEntryWaiting: {
+            /** @description `waiting`: an admin has to decide. `joining`: the work is about to be joined into the entry's. */
+            state: string;
+            entry?: components["schemas"]["CatalogEntrySummary"];
+            /**
+             * Format: uuid
+             * @description The work it is to be joined into, when you may see that.
+             */
+            into?: string;
+            /** Format: date-time */
+            asked_at: string;
+        };
+        WorkEntryPreview: {
+            entry: components["schemas"]["CatalogEntrySummary"];
+            /**
+             * @description `match`: the work takes the entry and keeps everything.
+             *     `join`: the work is joined into the one that has the entry,
+             *     which can't be undone. `held`: an admin has to decide.
+             *     `apart`: an admin keeps the two works apart.
+             */
+            outcome: string;
+            /**
+             * Format: uuid
+             * @description The work that has the entry, when you may see it.
+             */
+            into?: string;
+            into_title?: string;
+            /**
+             * @description For admins only, why it is held: `hides_work` (somebody who
+             *     follows the work could no longer see it) or the reasons of a
+             *     pair of works (see `WorkJoin`).
+             */
+            reasons?: string[];
+            /** @description Send back to do it. */
+            revision: string;
+        };
+        SetWorkEntryRequest: {
+            entry_id: string;
+            /** @description The preview's `revision`. */
+            revision: string;
+            /** @description Admins only. Do it although there are reasons against it. */
+            force?: boolean;
+        };
+        WorkEntryResult: {
+            /** @description `matched`, `joining` (a `work.joined` event follows) or `waiting` (an admin has to decide). */
+            state: string;
+            /**
+             * Format: uuid
+             * @description While joining, the work it is joined into.
+             */
+            into?: string;
+        };
+        EntryMatchList: {
+            matches: components["schemas"]["EntryMatchRequest"][];
+            next_page_token: string;
+        };
+        EntryMatchRequest: {
+            work: components["schemas"]["WorkSummary"];
+            entry: components["schemas"]["CatalogEntrySummary"];
+            /** Format: date-time */
+            asked_at: string;
         };
         MatchWorkRequest: {
             force?: boolean;
@@ -5958,6 +6289,8 @@ export interface components {
              * @description Attached source series.
              */
             sources?: number;
+            /** @description The work has no catalogue entry; a person matched it to the other one's. */
+            unmatched?: boolean;
         };
         WorkJoin: {
             /** Format: uuid */
@@ -6252,6 +6585,36 @@ export interface components {
             url?: string;
             /** @description Only in a work's source search, when the work already knows the series. */
             match?: components["schemas"]["SeriesMatchRef"];
+            /** @description Only in `/search/sources` results, when the series is a work you may see. */
+            work?: components["schemas"]["SeriesWorkRef"];
+        };
+        /** @description The work a series on a source already is. */
+        SeriesWorkRef: {
+            /** Format: uuid */
+            work_id: string;
+            /** @description It is in your library; otherwise you can add it (`PUT /library/{work_id}`). */
+            in_library: boolean;
+        };
+        SearchSource: {
+            /** @description "plugin:source". */
+            id: string;
+            name: string;
+            lang: string;
+            /** @description The server's URL for the source's icon. */
+            icon_url?: string;
+            health: components["schemas"]["SourceHealth"];
+        };
+        SearchSourceList: {
+            sources: components["schemas"]["SearchSource"][];
+        };
+        SearchSourceRequest: {
+            query: string;
+            page?: number;
+        };
+        SearchSeries: {
+            series: components["schemas"]["SourceSeries"];
+            /** @description As the source lists them. */
+            chapters: components["schemas"]["SourceChapter"][];
         };
         SourceSeriesPage: {
             series: components["schemas"]["SourceSeries"][];
@@ -10192,6 +10555,82 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    userSourceList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sources by plugin and name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchSourceList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    userSourceSearch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The source's ID, "plugin:source". */
+                source_id: components["parameters"]["SourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SearchSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description A page of series. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceSeriesPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    userSourceSeries: {
+        parameters: {
+            query: {
+                /** @description The series' key on the source, as listed. */
+                key: components["parameters"]["SeriesKey"];
+            };
+            header?: never;
+            path: {
+                /** @description The source's ID, "plugin:source". */
+                source_id: components["parameters"]["SourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The series and its chapters. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchSeries"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     sourceImage: {
         parameters: {
             query: {
@@ -10546,6 +10985,32 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    listEntryMatches: {
+        parameters: {
+            query?: {
+                /** @description Items per page, 1 to 200. Default 50. */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description The `next_page_token` of the previous page. */
+                page_token?: components["parameters"]["PageToken"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The matches. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryMatchList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     getWorkJoinSettings: {
         parameters: {
             query?: never;
@@ -10781,7 +11246,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SeriesRef"];
+                "application/json": components["schemas"]["AddFromSourceRequest"];
             };
         };
         responses: {
@@ -10792,6 +11257,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AddFromSourceResult"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    addWorkToLibrary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                work_id: components["parameters"]["WorkId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It was in your library already. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryEntry"];
+                };
+            };
+            /** @description Added. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryEntry"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -10861,6 +11358,150 @@ export interface operations {
                 content: {
                     "image/*": string;
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getWorkEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                work_id: components["parameters"]["WorkId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkEntryState"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setWorkEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                work_id: components["parameters"]["WorkId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetWorkEntryRequest"];
+            };
+        };
+        responses: {
+            /** @description What became of it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkEntryResult"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    takeBackWorkEntry: {
+        parameters: {
+            query?: {
+                force?: boolean;
+            };
+            header?: never;
+            path: {
+                work_id: components["parameters"]["WorkId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Taken back. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    previewWorkEntry: {
+        parameters: {
+            query: {
+                entry_id: string;
+            };
+            header?: never;
+            path: {
+                work_id: components["parameters"]["WorkId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The preview. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkEntryPreview"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    rejectWorkEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                work_id: components["parameters"]["WorkId"];
+                /** @description The metadata service's entry ID. */
+                entry_id: components["parameters"]["EntryId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rejected. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    allowWorkEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                work_id: components["parameters"]["WorkId"];
+                /** @description The metadata service's entry ID. */
+                entry_id: components["parameters"]["EntryId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No longer rejected. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };
