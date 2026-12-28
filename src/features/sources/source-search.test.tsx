@@ -135,8 +135,30 @@ describe("searching the sources", () => {
     await search("orchard");
     const good = await section("Example Source");
     expect(await within(good).findByText("Example Source is busy")).toBeInTheDocument();
-    const again = within(good).getByRole("button", { name: /^Try Example Source again in (30|29) seconds$/ });
+    const again = within(good).getByRole("button", { name: "Try Example Source again" });
     expect(again).toBeDisabled();
+    expect(again).toHaveTextContent(/^Try again in (30|29) s$/);
+
+    // A screen reader reads an alert out when it changes: the counting is not part of it.
+    const alert = within(good).getByRole("alert");
+    expect(alert).toHaveTextContent("Example Source is busy");
+    expect(alert).not.toContainElement(again);
+    const changed: MutationRecord[] = [];
+    const watch = new MutationObserver((records) => changed.push(...records));
+    watch.observe(alert, { subtree: true, childList: true, characterData: true, attributes: true });
+    const before = again.textContent;
+    await waitFor(() => expect(again.textContent).not.toBe(before), { timeout: 3000 });
+    watch.disconnect();
+    expect(changed).toEqual([]);
+    expect(again).toHaveAccessibleName("Try Example Source again");
+  });
+
+  it("keeps the focus on the source's section when it is tried again", async () => {
+    await renderApp("/browse/sources");
+    await search("orchard");
+    const failing = await section("Sample Scans");
+    await userEvent.click(await within(failing).findByRole("button", { name: "Try Sample Scans again" }));
+    expect(within(failing).getByRole("heading", { name: /Sample Scans/ })).toHaveFocus();
   });
 
   it("stops at an empty page, whatever the source claims", async () => {

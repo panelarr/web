@@ -158,14 +158,17 @@ describe("browsing sources", () => {
       ),
     );
     await renderApp("/admin/sources/example:1001?list=search");
-    expect(await screen.findByText("Example Source is busy")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Filters/ })).not.toBeInTheDocument();
+    const title = "Couldn't load the filters: Example Source is busy";
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Filters" })).not.toBeInTheDocument();
 
-    const retry = await screen.findByRole("button", { name: /^Try Example Source again/ });
+    const retry = screen.getByRole("button", { name: "Load the filters again" });
+    expect(retry).toHaveTextContent("Load the filters again in 1 s");
     await waitFor(() => expect(retry).toBeEnabled(), { timeout: 3000 });
     await userEvent.click(retry);
     expect(await screen.findByRole("button", { name: /Filters/ })).toBeInTheDocument();
-    expect(screen.queryByText("Example Source is busy")).not.toBeInTheDocument();
+    expect(screen.queryByText(title)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Search" })).toHaveFocus();
   });
 
   it("searches with the source's own filters, sending only what changed", async () => {
