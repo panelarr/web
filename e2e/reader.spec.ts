@@ -378,6 +378,110 @@ for (const mode of ["single", "vertical", "webtoon"]) {
   });
 }
 
+test.describe("with a touchscreen beside the mouse", () => {
+  test.use({ hasTouch: true });
+
+  test("a mouse let go over a bar leaves touch working", async ({ page }) => {
+    await openPaged(page);
+    const status = page.getByRole("application").locator("[aria-live=polite]");
+    const bars = page.locator("[data-bars]");
+    const next = page.getByRole("button", { name: "Read the next chapter" });
+    const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+    await page.keyboard.press("End");
+    await expect(status).toHaveText(/^Page (\d+) of \1$/);
+    await pause(page);
+    await page.keyboard.press("ArrowLeft");
+    await expect(status).toHaveText("End of the chapter");
+    await pause(page);
+    if ((await bars.getAttribute("data-bars")) === "hidden") await page.keyboard.press("m");
+    await expect(bars).toHaveAttribute("data-bars", "shown");
+    await pause(page);
+
+    const at = await middle(next);
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.move(at.x, 20, { steps: 8 });
+    await page.mouse.up();
+
+    // The finger comes next, before the mouse has moved again.
+    await page.touchscreen.tap(width / 2, height / 4);
+    await expect(bars).toHaveAttribute("data-bars", "hidden");
+    await expect(status).toHaveText("End of the chapter");
+  });
+});
+
+for (const direction of ["ltr", "rtl"]) {
+  test(`${direction}: zoomed in, a drag from Try again pans and turns nothing`, async ({ page }) => {
+    await openPaged(page, { "panelarr-mock-broken-page": "1" });
+    await readAs(page, { mode: "double", direction });
+    const status = page.getByRole("application").locator("[aria-live=polite]");
+    await expect(status).toHaveText(/^Page 1 of \d+$/);
+    await pause(page);
+    await page.keyboard.press(ways(direction).on);
+    const again = page.getByRole("button", { name: "Try again" });
+    await expect(again).toBeInViewport();
+    await expect(status).not.toHaveText(/^Page 1 of/);
+    await pause(page);
+    const before = (await status.textContent()) ?? "";
+
+    // A double click just above the button zooms in and leaves it in reach.
+    const small = await middle(again);
+    await page.mouse.dblclick(small.x, small.y - 30);
+    await expect.poll(async () => (await again.boundingBox())?.height ?? 0).toBeGreaterThan(70);
+    await pause(page);
+
+    // Towards the middle first, so the button stays on the screen.
+    const inward = small.x < (page.viewportSize()?.width ?? 0) / 2 ? 100 : -100;
+    for (const by of [inward, -inward]) {
+      const from = await middle(again);
+      await drag(page, from.x, from.y, by);
+      await pause(page);
+      await expect(status).toHaveText(before);
+      // The page came with the mouse, by the whole way it went.
+      expect(Math.abs((await middle(again)).x - from.x - by)).toBeLessThanOrEqual(2);
+    }
+  });
+
+  test(`${direction}: a swipe the browser cancels turns nothing`, async ({ page }) => {
+    await openPaged(page);
+    await readAs(page, { mode: "single", direction });
+    const status = page.getByRole("application").locator("[aria-live=polite]");
+    await expect(status).toHaveText(/^Page 1 of \d+$/);
+    const viewer = page.getByTestId("paged-viewer");
+    const image = page.getByRole("img", { name: "Page 1", exact: true });
+    const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+    const by = ways(direction).drag * width * 0.4;
+    await expect(image).toBeInViewport();
+    await pause(page);
+    const rest = await middle(image);
+    // The mouse's id, to cancel the very pointer that is pressed.
+    await viewer.evaluate((element) => {
+      element.addEventListener("pointerdown", (event) => {
+        element.dataset.pressed = String((event as PointerEvent).pointerId);
+      });
+    });
+
+    await page.mouse.move(width / 2, height / 4);
+    await page.mouse.down();
+    await page.mouse.move(width / 2 + by, height / 4, { steps: 8 });
+    await viewer.evaluate(
+      (element, at) => {
+        const pointerId = Number(element.dataset.pressed);
+        element.dispatchEvent(new PointerEvent("pointercancel", { pointerId, bubbles: true, ...at }));
+      },
+      { clientX: width / 2 + by, clientY: height / 4 },
+    );
+    await page.mouse.up();
+    await pause(page);
+    await expect(status).toHaveText(/^Page 1 of \d+$/);
+    expect(await middle(image)).toEqual(rest);
+
+    // And the next swipe turns as ever.
+    await drag(page, width / 2, height / 4, by);
+    await expect(status).toHaveText(/^Page 2 of \d+$/);
+  });
+}
+
 test("Enter brings the hidden bars back, pressing none of their buttons", async ({ page }) => {
   await openPaged(page);
   const bars = page.locator("[data-bars]");
