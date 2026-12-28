@@ -314,7 +314,7 @@ describe("an add that answers late", () => {
     `/browse/sources/preview?source=${encodeURIComponent("example:1001")}&key=${encodeURIComponent(key)}`;
 
   /** Holds the answer to "without metadata" until released; other adds ask which work it is. */
-  function hold() {
+  function hold(answer?: () => Response) {
     let release = () => {};
     const released = new Promise<void>((resolve) => {
       release = resolve;
@@ -324,7 +324,7 @@ describe("an add that answers late", () => {
         const body = (await request.clone().json()) as { without_entry?: boolean };
         if (!body.without_entry) return HttpResponse.json({ added: false, candidates: [] });
         await released;
-        return undefined;
+        return answer?.();
       }),
     );
     return () => release();
@@ -358,6 +358,22 @@ describe("an add that answers late", () => {
     expect(await said()).toBeInTheDocument();
     await delay(100);
     expect(router.state.location.pathname).toBe("/browse");
+  });
+
+  it.each([
+    ["the dialog was closed", async () => userEvent.keyboard("{Escape}")],
+    [
+      "the page was left",
+      async (router: Awaited<ReturnType<typeof renderApp>>["router"]) => router.navigate({ to: "/browse" }),
+    ],
+  ])("says that an add failed after %s", async (_, leave) => {
+    const release = hold(() => problem(403, "series_refused", "Refused", "You can't add this series."));
+    const { router } = await renderApp(preview(seriesKey(900)));
+    await addWithoutMetadata();
+    await leave(router);
+    release();
+    expect(await screen.findByText(`“${ORCHARD}” wasn't added. You can't add this series.`)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("leaves the next series' dialog open", async () => {
