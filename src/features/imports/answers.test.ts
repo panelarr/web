@@ -7,7 +7,7 @@ import { db } from "@/mocks/db";
 import { seedImport } from "@/mocks/imports";
 import { mockUrl } from "@/mocks/op";
 import { server } from "@/test/server";
-import { AnswerStore, answersKey, forgetAnswers } from "./answers";
+import { AnswerStore, answersKey, forgetAnswers, RESEND } from "./answers";
 import { type Import, type ImportItem, importQuery } from "./imports";
 
 // What goes out while a round is under way, call by call: the server is held at each one.
@@ -148,6 +148,49 @@ describe("answers changed or stopped while a round is under way", () => {
     await expect.poll(() => status(store, 100)).toBe("saved");
     expect(calls).toHaveLength(2);
     expect(status(store, 200)).toBe("failed");
+  });
+
+  it("is no longer stopping once the answers are sent again", async () => {
+    const delays = RESEND.delays;
+    // The round after the first waits long, so the state can be read while it's on.
+    RESEND.delays = [20, 60_000];
+    try {
+      const { store } = held();
+      let release = () => {};
+      const gate = new Promise<void>((done) => {
+        release = done;
+      });
+      let sent = 0;
+      server.use(
+        http.post(mockUrl("/me/imports/{id}/items/resolve"), async ({ request }) => {
+          const { choices } = (await request.json()) as { choices: Array<{ idx: number }> };
+          // The second call is held until it's let go; every call finds the source busy.
+          if (++sent === 2) await gate;
+          return HttpResponse.json({
+            results: choices.map(({ idx }) => ({ idx, status: "refused", code: "source_busy", message: "busy" })),
+            resolved: 0,
+            skipped: 0,
+            refused: choices.length,
+          });
+        }),
+      );
+      for (const idx of [0, 1]) store.answer(row(idx), { entryId: "ent_1" }, false);
+      void store.sendPicked();
+      await expect.poll(() => sent).toBe(2);
+      store.stop();
+      expect(store.busy()?.stopping).toBe(true);
+      release();
+      await expect.poll(() => status(store, 0)).toBe("failed");
+      await expect.poll(() => store.busy()).toBeUndefined();
+      store.retry(false);
+      // Sent again and found busy once more: the rounds go on, and no longer say they are stopping.
+      await expect.poll(() => sent).toBeGreaterThanOrEqual(3);
+      await expect.poll(() => store.busy()?.stopping).toBe(false);
+      store.stop();
+      await expect.poll(() => store.busy()).toBeUndefined();
+    } finally {
+      RESEND.delays = delays;
+    }
   });
 
   it("shows the call under way as saved after Stop, and the rest as not sent", async () => {
