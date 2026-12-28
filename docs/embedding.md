@@ -53,7 +53,9 @@ X-Frame-Options: DENY
   (`scripts/check-dist.mjs`).
 - **Styles** allow inline: UI libraries insert `<style>` elements at runtime (dialog scroll
   locking, toasts). The app's own HTML has none.
-- **Images** are same-origin: covers and pages come through the server's API (signed URLs).
+- **Images** are same-origin: covers and pages come through the server's API (signed URLs). A source's cover that
+  failed to load is asked for again a few times while it is on screen, if the source only had no turn for it
+  (`429`, after its `Retry-After`; `cover.tsx`).
 - Everything is self-hosted, fonts included. The app never loads from another host.
 
 ## API and events
