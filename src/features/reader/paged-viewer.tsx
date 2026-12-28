@@ -18,6 +18,8 @@ import { clampPan, NO_ZOOM, toggleZoom, type ZoomState, zoomAt } from "./zoom";
 const SWIPE_FRACTION = 0.18;
 const SWIPE_VELOCITY = 0.45; // px per ms
 const TAP_MOVE = 8;
+/** A press on a button or link becomes a swipe only past this: a hand that slips a little still presses. */
+const CONTROL_SLOP = 24;
 const DOUBLE_TAP_MS = 250;
 const SLIDE_MS = 240;
 
@@ -76,6 +78,8 @@ export function PagedViewer({
         at: number;
         mode: "tap" | "swipe" | "pan" | "pinch";
         last: Pointer;
+        /** Pressed on a button or link: its own to answer, unless swiped from there. */
+        control?: boolean;
         distance?: number;
       }
     | undefined
@@ -153,10 +157,16 @@ export function PagedViewer({
     }, DOUBLE_TAP_MS);
   };
 
-  const onPointerDown = (event: ReactPointerEvent) => {
-    if (event.pointerType === "mouse" && event.button !== 0) return;
+  const capture = (event: ReactPointerEvent) => {
     const element = event.currentTarget as HTMLElement;
     if (typeof element.setPointerCapture === "function") element.setPointerCapture(event.pointerId);
+  };
+
+  const onPointerDown = (event: ReactPointerEvent) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    // Capturing the pointer takes the click from whatever is under it.
+    const control = (event.target as Element).closest("button, a[href]") !== null;
+    if (!control) capture(event);
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     const point = { x: event.clientX, y: event.clientY };
     if (pointers.current.size === 2) {
@@ -171,13 +181,20 @@ export function PagedViewer({
       setPinching(true);
       setDrag(0);
     } else {
-      gesture.current = { start: point, at: Date.now(), mode: zoom.scale > 1.01 ? "pan" : "tap", last: point };
+      const mode = zoom.scale > 1.01 && !control ? "pan" : "tap";
+      gesture.current = { start: point, at: Date.now(), mode, last: point, control };
     }
   };
 
   const onPointerMove = (event: ReactPointerEvent) => {
     const g = gesture.current;
     if (!g || !pointers.current.has(event.pointerId)) return;
+    // A mouse let go where the viewer didn't hear it (over a bar, with nothing captured).
+    if (g.control && g.mode === "tap" && event.pointerType === "mouse" && event.buttons === 0) {
+      pointers.current.delete(event.pointerId);
+      gesture.current = undefined;
+      return;
+    }
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     const point = { x: event.clientX, y: event.clientY };
     if (g.mode === "pinch" && pointers.current.size >= 2) {
@@ -196,8 +213,13 @@ export function PagedViewer({
       setZoom((z) =>
         clampPan({ ...z, x: z.x + point.x - g.last.x, y: z.y + point.y - g.last.y }, s.content, s.viewport),
       );
-    } else if (g.mode === "tap" && Math.abs(dx) > TAP_MOVE && Math.abs(dx) > Math.abs(dy)) {
+    } else if (
+      g.mode === "tap" &&
+      Math.abs(dx) > (g.control ? CONTROL_SLOP : TAP_MOVE) &&
+      Math.abs(dx) > Math.abs(dy)
+    ) {
       g.mode = "swipe";
+      if (g.control) capture(event);
     }
     if (g.mode === "swipe" && transition === "slide") setDrag(dx);
     g.last = point;
@@ -217,6 +239,8 @@ export function PagedViewer({
     gesture.current = undefined;
     const dx = event.clientX - g.start.x;
     const dy = event.clientY - g.start.y;
+    // The button's own click answers: the page neither turns nor shows the menu.
+    if (g.control && g.mode === "tap") return;
     if (g.mode === "tap" && Math.hypot(dx, dy) < TAP_MOVE) {
       onTap({ x: event.clientX, y: event.clientY });
       return;
@@ -250,7 +274,13 @@ export function PagedViewer({
       if (event.ctrlKey) event.preventDefault();
     };
     element.addEventListener("wheel", block, { passive: false });
-    return () => element.removeEventListener("wheel", block);
+    // A link dragged by the mouse would be carried off instead of turning the page.
+    const hold = (event: Event) => event.preventDefault();
+    element.addEventListener("dragstart", hold);
+    return () => {
+      element.removeEventListener("wheel", block);
+      element.removeEventListener("dragstart", hold);
+    };
   }, []);
 
   const base = rtl ? 100 : -100;

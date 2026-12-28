@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { pause } from "./pause";
 import { scrollStrip } from "./strip";
 
@@ -63,8 +63,12 @@ test("scrolling up past a chapter's start loads the one before it", async ({ pag
 });
 
 /** A manga: page by page, with a screen of its own at a chapter's end. */
-async function openPaged(page: Page) {
+async function openPaged(page: Page, mock: Record<string, string> = {}) {
   await page.goto("/catalog/ent_1000?mock=ready");
+  // Before any page is fetched: one the browser already has wouldn't be asked for again.
+  await page.evaluate((items) => {
+    for (const [key, value] of Object.entries(items)) sessionStorage.setItem(key, value);
+  }, mock);
   await page.getByRole("button", { name: "Add to library" }).filter({ visible: true }).click();
   await expect(page).toHaveURL(/\/works\/[^/?]+\?tab=sources$/);
   await page.getByRole("tab", { name: "Chapters" }).click();
@@ -85,6 +89,21 @@ test("Enter on the focused next chapter button presses it", async ({ page }) => 
   await page.keyboard.press("Enter");
   await expect.poll(() => chapterOf(page.url())).not.toBe(first);
 });
+
+/** Saves the reader settings and opens the chapter anew with them. */
+async function readAs(page: Page, settings: Record<string, string>) {
+  await page.evaluate(async (body) => {
+    const token = /panelarr_csrf=([^;]+)/.exec(document.cookie)?.[1] ?? "";
+    const answer = await fetch("/api/v1/me/reader-settings/global", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": token },
+      body: JSON.stringify(body),
+    });
+    if (!answer.ok) throw new Error(`settings not saved: ${answer.status}`);
+  }, settings);
+  // The mock keeps what was saved, at an address without a scenario.
+  await page.goto(new URL(page.url()).pathname);
+}
 
 /** The controls Tab stops at that are on a page beside the screen: none should. */
 async function tabbedOffScreen(page: Page, key: "Tab" | "Shift+Tab") {
@@ -109,20 +128,7 @@ for (const mode of ["single", "double"]) {
   for (const direction of ["ltr", "rtl"]) {
     test(`${mode} ${direction}: the keyboard stays off the pages beside the one shown`, async ({ page }) => {
       await openPaged(page);
-      await page.evaluate(
-        async (settings) => {
-          const token = /panelarr_csrf=([^;]+)/.exec(document.cookie)?.[1] ?? "";
-          const answer = await fetch("/api/v1/me/reader-settings/global", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json", "X-CSRF-Token": token },
-            body: JSON.stringify(settings),
-          });
-          if (!answer.ok) throw new Error(`settings not saved: ${answer.status}`);
-        },
-        { mode, direction },
-      );
-      // The mock keeps what was saved, at an address without a scenario.
-      await page.goto(new URL(page.url()).pathname);
+      await readAs(page, { mode, direction });
       const status = page.getByRole("application").locator("[aria-live=polite]");
       await expect(status).toHaveText(/^Page 1 of \d+$/);
       const first = chapterOf(page.url());
@@ -191,6 +197,185 @@ for (const mode of ["single", "double"]) {
       await expect.poll(() => chapterOf(page.url())).not.toBe(first);
     });
   }
+}
+
+/** The keys that read on and back, and which way a drag that reads on goes. */
+const ways = (direction: string) =>
+  direction === "rtl"
+    ? { on: "ArrowLeft", back: "ArrowRight", drag: 1 }
+    : { on: "ArrowRight", back: "ArrowLeft", drag: -1 };
+
+/** A press of the mouse at a point, moved by some pixels before it's let go. */
+async function drag(page: Page, x: number, y: number, by: number) {
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  if (by) await page.mouse.move(x + by, y, { steps: 5 });
+  await page.mouse.up();
+}
+
+async function middle(button: Locator) {
+  const box = await button.boundingBox();
+  if (!box) throw new Error("no button");
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+for (const mode of ["single", "double"]) {
+  for (const direction of ["ltr", "rtl"]) {
+    test(`${mode} ${direction}: a mouse presses the buttons at a chapter's start and end`, async ({ page }) => {
+      await openPaged(page);
+      await readAs(page, { mode, direction });
+      const status = page.getByRole("application").locator("[aria-live=polite]");
+      await expect(status).toHaveText(/^Page 1 of \d+$/);
+      const first = chapterOf(page.url());
+      const reader = new URL(page.url()).pathname;
+      const leave = page.getByRole("link", { name: "Back to the chapters" });
+      const { on, back } = ways(direction);
+      const toEnd = async () => {
+        await page.keyboard.press("End");
+        await expect(status).toHaveText(/^Page (\d+) of \1$|^End of the chapter$/);
+        await pause(page);
+        await page.keyboard.press(on);
+        await expect(status).toHaveText("End of the chapter");
+        await pause(page);
+      };
+      const toStart = async () => {
+        await page.keyboard.press("Home");
+        await expect(status).toHaveText(/^Page 1 of \d+$/);
+        await pause(page);
+        await page.keyboard.press(back);
+        await expect(status).toHaveText("Start of the chapter");
+        await pause(page);
+      };
+
+      // The start screen's way out.
+      await toStart();
+      await leave.click();
+      await expect(page.getByRole("tab", { name: "Chapters" })).toBeVisible();
+      await page.goto(reader);
+      await expect(status).toHaveText(/^Page 1 of \d+$/);
+
+      // On to the next chapter, and back to this one, from their screens.
+      await toEnd();
+      await page.getByRole("button", { name: "Read the next chapter" }).click();
+      await expect.poll(() => chapterOf(page.url())).not.toBe(first);
+      await expect(status).toHaveText(/^Page 1 of \d+$/);
+      await pause(page);
+      await toStart();
+      await page.getByRole("button", { name: "Read the previous chapter" }).click();
+      await expect.poll(() => chapterOf(page.url())).toBe(first);
+      await expect(status).toHaveText(/^Page \d+ of \d+$/);
+      await pause(page);
+
+      // The end screen's way out.
+      await toEnd();
+      await leave.click();
+      await expect(page).toHaveURL(/\/works\//);
+    });
+  }
+}
+
+for (const direction of ["ltr", "rtl"]) {
+  test(`${direction}: beside its buttons, and dragged from them, a page still turns`, async ({ page }) => {
+    await openPaged(page);
+    await readAs(page, { mode: "single", direction });
+    const status = page.getByRole("application").locator("[aria-live=polite]");
+    await expect(status).toHaveText(/^Page 1 of \d+$/);
+    const first = chapterOf(page.url());
+    const bars = page.locator("[data-bars]");
+    const next = page.getByRole("button", { name: "Read the next chapter" });
+    const leave = page.getByRole("link", { name: "Back to the chapters" });
+    const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+    const { on, drag: forward } = ways(direction);
+    await page.keyboard.press("End");
+    await expect(status).toHaveText(/^Page (\d+) of \1$/);
+    await pause(page);
+    const last = (await status.textContent()) ?? "";
+
+    // A drag beside the buttons turns on.
+    await drag(page, width / 2, height / 4, forward * width * 0.4);
+    await expect(status).toHaveText("End of the chapter");
+    await pause(page);
+
+    // A click beside them brings or hides the bars, and turns nothing.
+    const shown = (await bars.getAttribute("data-bars")) ?? "";
+    await page.mouse.click(width / 2, height / 4);
+    await expect(bars).not.toHaveAttribute("data-bars", shown);
+    await expect(status).toHaveText("End of the chapter");
+
+    // Dragged from a button or the link, the page turns back and nothing is pressed.
+    for (const control of [next, leave]) {
+      await pause(page);
+      const from = await middle(control);
+      // Far enough to turn, and for the button still to be under the mouse when it's let go.
+      for (const by of [40, width * 0.4]) {
+        await drag(page, from.x, from.y, -forward * by);
+        await pause(page);
+        if ((await status.textContent()) !== "End of the chapter") break;
+      }
+      await expect(status).toHaveText(last);
+      expect(chapterOf(page.url())).toBe(first);
+      await pause(page);
+      await page.keyboard.press(on);
+      await expect(status).toHaveText("End of the chapter");
+    }
+
+    // Let go over a bar, where the viewer doesn't hear it: the mouse drags nothing afterwards.
+    await pause(page);
+    if ((await bars.getAttribute("data-bars")) === "hidden") await page.mouse.click(width / 2, height / 4);
+    await expect(bars).toHaveAttribute("data-bars", "shown");
+    await pause(page);
+    const pressed = await middle(next);
+    await page.mouse.move(pressed.x, pressed.y);
+    await page.mouse.down();
+    await page.mouse.move(pressed.x, 20, { steps: 8 });
+    await page.mouse.up();
+    await page.mouse.move(pressed.x, height / 4);
+    await page.mouse.move(pressed.x - forward * width * 0.4, height / 4, { steps: 8 });
+    await pause(page);
+    expect(await middle(next)).toEqual(pressed);
+    await expect(status).toHaveText("End of the chapter");
+
+    // A click in a turning zone turns back.
+    await pause(page);
+    await page.mouse.click(direction === "rtl" ? width * 0.95 : width * 0.05, height / 2);
+    await expect(status).toHaveText(last);
+    await pause(page);
+    await page.keyboard.press(on);
+    await expect(status).toHaveText("End of the chapter");
+    await pause(page);
+
+    // A mouse that moves a little during a click still presses, and turns nothing.
+    const at = await middle(next);
+    await drag(page, at.x, at.y, forward * 14);
+    await expect.poll(() => chapterOf(page.url())).not.toBe(first);
+    await expect(status).toHaveText(/^Page 1 of \d+$/);
+  });
+}
+
+for (const mode of ["single", "vertical", "webtoon"]) {
+  test(`${mode}: trying a page again turns nothing`, async ({ page }) => {
+    await openPaged(page, { "panelarr-mock-broken-page": "1" });
+    await readAs(page, { mode });
+    const status = page.getByRole("application").locator("[aria-live=polite]");
+    await expect(status).toHaveText(/^Page 1 of \d+$/);
+    const again = page.getByRole("button", { name: "Try again" }).first();
+    if (mode === "single") {
+      await pause(page);
+      await page.keyboard.press("ArrowLeft");
+      await expect(status).toHaveText(/^Page 2 of \d+$/);
+    } else await again.scrollIntoViewIfNeeded();
+    await pause(page);
+    const bars = page.locator("[data-bars]");
+    const shown = (await bars.getAttribute("data-bars")) ?? "";
+    const before = (await status.textContent()) ?? "";
+    await page.evaluate(() => sessionStorage.removeItem("panelarr-mock-broken-page"));
+    // Waits for the button to stay put: a strip moves while its pages load.
+    await again.click();
+    await expect(page.getByRole("img", { name: "Page 2", exact: true }).first()).toBeVisible();
+    await pause(page);
+    await expect(bars).toHaveAttribute("data-bars", shown);
+    await expect(status).toHaveText(before);
+  });
 }
 
 test("Enter brings the hidden bars back, pressing none of their buttons", async ({ page }) => {

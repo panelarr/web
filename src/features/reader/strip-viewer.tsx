@@ -531,6 +531,8 @@ export function StripViewer({
       className="absolute inset-0 overflow-y-auto overscroll-contain outline-none [overflow-anchor:none]"
       data-testid="strip-viewer"
       onClick={(event) => {
+        // A button on a page (trying again) does its own thing: it turns nothing.
+        if ((event.target as Element).closest("button, a")) return;
         // Top third back a screen, bottom third forward, the middle the menu.
         const rect = event.currentTarget.getBoundingClientRect();
         const y = (event.clientY - rect.top) / rect.height;
