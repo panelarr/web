@@ -190,9 +190,10 @@ test("picked answers fit the screen, text at 200%", async ({ page }, info) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await page.addStyleTag({ content: "html { font-size: 200% }" });
   await expect(page.getByRole("button", { name: "Add 2 series to library" })).toBeVisible();
-  // Buttons grow into the new size: measure once they have. A running spinner never finishes.
+  // Buttons grow into the new size: measure once they have. A running spinner never finishes, and
+  // an animation that is replaced on the way is cancelled.
   await page.evaluate(() =>
-    Promise.all(
+    Promise.allSettled(
       document
         .getAnimations()
         .filter((a) => a.effect?.getTiming().iterations !== Infinity)
