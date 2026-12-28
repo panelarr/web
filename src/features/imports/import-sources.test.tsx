@@ -253,6 +253,39 @@ describe("choices a busy source refused", () => {
     expect(within(rows).queryByRole("button", { name: /Choose the work for/ })).not.toBeInTheDocument();
   });
 
+  it("are not sent again once you sign out, while the server is still at it", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((done) => {
+      release = done;
+    });
+    let signedOut = () => {};
+    const logout = new Promise<void>((done) => {
+      signedOut = done;
+    });
+    server.use(
+      http.post(mockUrl("/me/imports/{id}/items/resolve"), async () => {
+        await gate;
+        return undefined;
+      }),
+      http.post(mockUrl("/auth/logout"), async () => {
+        await logout;
+        return undefined;
+      }),
+    );
+    const calls = watch("/items/resolve");
+    await addBoth(9);
+    const router = screen.getByRole("list", { name: "Series" });
+    await userEvent.click(screen.getByRole("link", { name: "More" }));
+    await userEvent.click(await within(screen.getByRole("main")).findByRole("button", { name: "Sign out" }));
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Sign out" }));
+    // The call that was out comes back busy: without the stop it would go again in 20 ms.
+    release();
+    await act(() => new Promise((done) => setTimeout(done, 200)));
+    expect(calls).toHaveLength(1);
+    expect(router).not.toBeInTheDocument();
+    signedOut();
+  });
+
   it("include one made in the dialog", async () => {
     const created = applied();
     faults({ busy: 1 });

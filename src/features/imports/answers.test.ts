@@ -8,7 +8,7 @@ import { seedImport } from "@/mocks/imports";
 import { mockUrl } from "@/mocks/op";
 import { server } from "@/test/server";
 import { AnswerStore, answersKey, forgetAnswers } from "./answers";
-import type { ImportItem } from "./imports";
+import { type Import, type ImportItem, importQuery } from "./imports";
 
 // What goes out while a round is under way, call by call: the server is held at each one.
 
@@ -64,6 +64,41 @@ const status = (store: AnswerStore, idx: number) => store.snapshot().get(idx)?.s
 function pickTwoCalls(store: AnswerStore) {
   for (let idx = 0; idx <= 100; idx++) store.answer(row(idx), { entryId: "ent_1" }, false);
 }
+
+describe("a row's lock", () => {
+  const refused = () =>
+    HttpResponse.json(
+      { type: "about:blank", title: "Not allowed", status: 422, code: "not_allowed" },
+      { status: 422, headers: { "Content-Type": "application/problem+json" } },
+    );
+
+  // Two ways out: the titles of a round in one call, and a single title saved at once, which
+  // adds to the library (and so locks) only after apply.
+  it.each([
+    ["a call for many", "/me/imports/{id}/items/resolve", false],
+    ["a title on its own", "/me/imports/{id}/items/{idx}/resolve", true],
+  ] as const)("is released when %s fails", async (_, path, atOnce) => {
+    const { client, store } = held();
+    if (atOnce) client.setQueryData(importQuery(ID).queryKey, { state: "done", outcomes: [] } as unknown as Import);
+    let release = () => {};
+    const gate = new Promise<void>((done) => {
+      release = done;
+    });
+    server.use(
+      http.post(mockUrl(path), async () => {
+        await gate;
+        return refused();
+      }),
+    );
+    store.answer(row(0), { entryId: "ent_1" }, atOnce);
+    const sent = atOnce ? undefined : store.sendPicked();
+    await expect.poll(() => store.locked(0)).toBe(true);
+    release();
+    await sent;
+    await expect.poll(() => status(store, 0)).toBe("failed");
+    expect(store.locked(0)).toBe(false);
+  });
+});
 
 describe("answers changed or stopped while a round is under way", () => {
   it("leaves a changed answer of a later call out, and locks the rows of the one out", async () => {
