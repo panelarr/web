@@ -482,6 +482,43 @@ for (const direction of ["ltr", "rtl"]) {
   });
 }
 
+test("a mouse whose release never arrived drags nothing when it moves", async ({ page }) => {
+  // Ahead of the app's own listeners, so that the release can be kept from all of them.
+  await page.addInitScript(() => {
+    window.addEventListener(
+      "pointerup",
+      (event) => {
+        if (document.documentElement.dataset.lose) event.stopImmediatePropagation();
+      },
+      true,
+    );
+  });
+  await openPaged(page);
+  await readAs(page, { mode: "single", direction: "ltr" });
+  const status = page.getByRole("application").locator("[aria-live=polite]");
+  await expect(status).toHaveText(/^Page 1 of \d+$/);
+  const image = page.getByRole("img", { name: "Page 1", exact: true });
+  const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+  const by = ways("ltr").drag * width * 0.4;
+  await expect(image).toBeInViewport();
+  await pause(page);
+  const rest = await middle(image);
+
+  await page.mouse.move(width / 2, height / 4);
+  await page.mouse.down();
+  await page.mouse.move(width / 2 + by, height / 4, { steps: 8 });
+  await expect.poll(async () => (await middle(image)).x).not.toBe(rest.x);
+  await page.evaluate(() => {
+    document.documentElement.dataset.lose = "yes";
+  });
+  await page.mouse.up();
+
+  await page.mouse.move(width / 2 + by / 2, height / 4, { steps: 4 });
+  await pause(page);
+  expect(await middle(image)).toEqual(rest);
+  await expect(status).toHaveText(/^Page 1 of \d+$/);
+});
+
 test("Enter brings the hidden bars back, pressing none of their buttons", async ({ page }) => {
   await openPaged(page);
   const bars = page.locator("[data-bars]");

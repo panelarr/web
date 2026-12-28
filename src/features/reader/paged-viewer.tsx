@@ -268,16 +268,24 @@ export function PagedViewer({
     setDrag(0);
   };
 
-  // A press on a button isn't captured, so the viewer doesn't hear it let go over a bar.
+  // A press on a button isn't captured, so the viewer doesn't hear it let go over a bar. And a
+  // mouse's release may never reach the page at all (Firefox, let go outside the window): its next
+  // move says that no button is down.
   const dropRef = useRef(drop);
   dropRef.current = drop;
   useEffect(() => {
     const ended = (event: globalThis.PointerEvent) => {
       if (!viewport.current?.contains(event.target as Node)) dropRef.current(event.pointerId);
     };
+    // A finger is never there without pressing; a mouse, and a pen above the screen, are.
+    const moved = (event: globalThis.PointerEvent) => {
+      if (event.pointerType !== "touch" && event.buttons === 0) dropRef.current(event.pointerId);
+    };
+    window.addEventListener("pointermove", moved, true);
     window.addEventListener("pointerup", ended, true);
     window.addEventListener("pointercancel", ended, true);
     return () => {
+      window.removeEventListener("pointermove", moved, true);
       window.removeEventListener("pointerup", ended, true);
       window.removeEventListener("pointercancel", ended, true);
     };
