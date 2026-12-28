@@ -351,14 +351,17 @@ function Confirmation({
             : "Ask an admin"
           : undefined;
 
+  // What became of the last confirmation. A join's warning stays above it.
+  const said = notice ? (
+    <Alert role="alert">
+      <AlertTriangle aria-hidden />
+      <AlertDescription className="[overflow-wrap:anywhere]">{notice}</AlertDescription>
+    </Alert>
+  ) : null;
+
   return (
     <div ref={top} className="grid grid-cols-1 gap-4">
-      {notice ? (
-        <Alert role="alert">
-          <AlertTriangle aria-hidden />
-          <AlertDescription className="[overflow-wrap:anywhere]">{notice}</AlertDescription>
-        </Alert>
-      ) : null}
+      {joins ? null : said}
       {preview.error ? (
         <ErrorAlert
           error={preview.error}
@@ -375,6 +378,7 @@ function Confirmation({
         <>
           {/* First: the buttons stay at the bottom, so what comes last can be out of sight behind them. */}
           <Outcome plan={plan} title={work.title} admin={admin} />
+          {joins ? said : null}
           <dl className="grid grid-cols-2 gap-3 text-sm [overflow-wrap:anywhere]">
             <div className="flex min-w-0 flex-col gap-1">
               <dt className="text-xs text-muted-foreground">This series</dt>

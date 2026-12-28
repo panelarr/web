@@ -368,6 +368,10 @@ describe("what has to be read before confirming", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Match" }));
     expect(await within(dialog).findByText("This joins two series and can't be undone")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Join the two" })).toBeInTheDocument();
+    // The warning stays above what the refusal said.
+    const warning = within(dialog).getByText("This joins two series and can't be undone");
+    const said = within(dialog).getByText(/Something changed since you looked/);
+    expect(warning.compareDocumentPosition(said)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it("keeps what somebody is reading while the page changes under it", async () => {
