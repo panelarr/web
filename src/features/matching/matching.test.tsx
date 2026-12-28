@@ -58,6 +58,9 @@ describe("matching a series without metadata", () => {
     await userEvent.click(within(possible).getByRole("button", { name: "Review match" }));
     const dialog = await screen.findByRole("dialog", { name: "What this match does" });
     expect(await within(dialog).findByText("This joins two series and can't be undone")).toBeInTheDocument();
+    // Opened on the match, the focus starts on the heading, not on "Other entries".
+    const heading = within(dialog).getByRole("heading", { name: "What this match does" });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
     expect(dialog).toHaveTextContent(`becomes part of “${entry.title}”, which stays`);
     await userEvent.click(within(dialog).getByRole("button", { name: "Join the two" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());

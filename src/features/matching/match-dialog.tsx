@@ -65,6 +65,13 @@ export function MatchDialog({ work, entryId: initial, onClose }: MatchDialogProp
       <DialogContent
         className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-xl"
         onEscapeKeyDown={escapeClearsSearchFirst}
+        onOpenAutoFocus={(event) => {
+          // Opened on a match to review, it starts on the heading, not on the first button.
+          if (initial !== undefined) {
+            event.preventDefault();
+            heading.current?.focus();
+          }
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           const back = opener instanceof HTMLElement && opener.isConnected ? opener : undefined;
