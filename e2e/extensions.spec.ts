@@ -38,11 +38,12 @@ test("updates an extension from Admin → Updates, and it leaves the list", asyn
   await expect(page.getByText(/^0 of 64 extensions/)).toBeVisible();
 });
 
-test("regular users don't browse sources", async ({ page }) => {
+test("regular users search their sources but don't administer them", async ({ page }) => {
+  // The admin's page of a source is not theirs: it leads to Browse, which has their own Sources tab.
   await page.goto("/browse/sources/example:1001?mock=user");
   await expect(page).toHaveURL(/\/browse$/);
   await expect(page.getByRole("heading", { name: "Browse" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Sources", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Sources", exact: true })).toBeVisible();
   await page.goto("/admin/sources");
   await expect(page).toHaveURL(/\/$/);
 });
