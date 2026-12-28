@@ -56,6 +56,7 @@ const EMPTY: Record<JoinState, string> = {
 /** Titles the library has twice since their catalogue entries became one: compare, join or keep apart. */
 export function JoinsPanel({ search, onSearch }: { search: JoinsSearch; onSearch: (change: JoinsSearch) => void }) {
   const state: JoinState = search.state ?? "open";
+  const showId = useId();
   const list = useInfiniteQuery({
     queryKey: ["get", "/system/joins", { state }],
     queryFn: async ({ pageParam }) => {
@@ -104,13 +105,14 @@ export function JoinsPanel({ search, onSearch }: { search: JoinsSearch; onSearch
         }
       />
       <AutomaticSetting />
-      {state === "open" || state === "held" ? <WaitingMatches /> : null}
+      {state === "open" || state === "held" ? <WaitingMatches fallbackId={showId} /> : null}
       {tasks.map((id) => (
         <JoinTask key={id} taskId={id} />
       ))}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="w-52">
           <NativeSelect
+            id={showId}
             aria-label="Show"
             value={state}
             onChange={(e) =>

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -251,5 +251,189 @@ describe("matching a series without metadata", () => {
     await screen.findByText("No metadata");
     expect(screen.queryByRole("button", { name: "Match" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Possible match" })).not.toBeInTheDocument();
+  });
+});
+
+/** Somebody follows the series whose limit is below the entry's rating: a reason only an admin may override. */
+function hidden() {
+  const reader = db().users.find((u) => u.username === "reader");
+  db().library.push({
+    user_id: reader?.id ?? "",
+    work_id: MATCHING.alone,
+    added_at: "2026-12-01T00:00:00Z",
+    new_chapters: 0,
+    auto_download: false,
+  });
+  const adult = CATALOG[5];
+  if (!adult) throw new Error("no catalogue");
+  return adult;
+}
+
+/** Opens a forced match and ticks that the two were compared. */
+async function ticked(title: string) {
+  const dialog = await pick(title);
+  await userEvent.click(await within(dialog).findByRole("checkbox"));
+  const anyway = within(dialog).getByRole("button", { name: "Match anyway" });
+  expect(anyway).toBeEnabled();
+  return { dialog, anyway };
+}
+
+describe("what has to be read before confirming", () => {
+  it("doesn't carry a tick over to a newer preview", async () => {
+    const adult = hidden();
+    const { queryClient } = await renderApp(`/works/${MATCHING.alone}`);
+    const { dialog, anyway } = await ticked(adult.title);
+    const found = work(MATCHING.alone);
+    if (found) found.title = "Renamed Meanwhile";
+    await act(() => queryClient.refetchQueries({ queryKey: ["get", "/works/{work_id}/entry/preview"] }));
+    await waitFor(() => expect(within(dialog).getByRole("checkbox")).not.toBeChecked());
+    expect(anyway).toBeDisabled();
+  });
+
+  it("clears the tick after a confirmation that got no answer, and leaves what was read", async () => {
+    let reads = 0;
+    const count = ({ request }: { request: Request }) => {
+      if (new URL(request.url).pathname.endsWith("/entry/preview")) reads++;
+    };
+    server.events.on("request:start", count);
+    const adult = hidden();
+    server.use(http.put(mockUrl("/works/{work_id}/entry"), () => HttpResponse.error(), { once: true }));
+    await renderApp(`/works/${MATCHING.alone}`);
+    const { dialog, anyway } = await ticked(adult.title);
+    await userEvent.click(anyway);
+    expect(await within(dialog).findByText(/No answer from the server/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("checkbox")).not.toBeChecked();
+    expect(anyway).toBeDisabled();
+    expect(reads).toBe(1);
+    server.events.removeListener("request:start", count);
+  });
+
+  it("doesn't take the second press of a double tap for a confirmation", async () => {
+    let sent = 0;
+    server.use(
+      http.put(mockUrl("/works/{work_id}/entry"), () => {
+        sent++;
+        return HttpResponse.error();
+      }),
+    );
+    await renderApp(`/works/${MATCHING.alone}`);
+    const dialog = await pick(free());
+    const confirm = await within(dialog).findByRole("button", { name: "Match" });
+    const at = (target: Element) => ({ target, coords: { clientX: 40, clientY: 300 } });
+    // The first press landed elsewhere, where the button then was: the second one isn't an answer.
+    await userEvent.pointer([
+      { keys: "[MouseLeft]", ...at(within(dialog).getByRole("heading", { name: "What this match does" })) },
+      { keys: "[MouseLeft]", ...at(confirm) },
+    ]);
+    expect(confirm).toBeEnabled();
+    expect(sent).toBe(0);
+  });
+
+  it("reads the preview again after a refusal, and says that it now joins two series", async () => {
+    await renderApp(`/works/${MATCHING.alone}`);
+    const dialog = await pick(free());
+    expect(await within(dialog).findByText(/No two series are joined/)).toBeInTheDocument();
+    const twin = work(MATCHING.twin);
+    if (twin) takeEntry(db(), twin, CATALOG[3]?.id ?? "", false);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Match" }));
+    expect(await within(dialog).findByText("This joins two series and can't be undone")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Join the two" })).toBeInTheDocument();
+  });
+
+  it("keeps what somebody is reading while the page changes under it", async () => {
+    let reads = 0;
+    const count = ({ request }: { request: Request }) => {
+      if (new URL(request.url).pathname.endsWith("/entry/preview")) reads++;
+    };
+    server.events.on("request:start", count);
+    await renderApp(`/works/${MATCHING.alone}`);
+    const dialog = await pick(free());
+    expect(await within(dialog).findByText(/No two series are joined/)).toBeInTheDocument();
+    const found = work(MATCHING.alone);
+    if (found) found.title = "Renamed Meanwhile";
+    emit("work.updated", { work_id: MATCHING.alone });
+    // The page behind has read it again.
+    expect(await screen.findByText("Renamed Meanwhile", { selector: "h1" })).toBeInTheDocument();
+    expect(reads).toBe(1);
+    server.events.removeListener("request:start", count);
+  });
+
+  it("tells a fixer that an unclear case may join two series for good", async () => {
+    resetDb("matching-fixer");
+    const adult = hidden();
+    const fixer = db().users.find((u) => u.username === "reader");
+    const follower = db().users.find((u) => u.role === "admin");
+    if (!fixer || !follower) throw new Error("not seeded");
+    fixer.grants.content_rating_ceiling = "pornographic";
+    follower.grants.content_rating_ceiling = "safe";
+    db().library.push({
+      user_id: follower.id,
+      work_id: MATCHING.alone,
+      added_at: "2026-12-01T00:00:00Z",
+      new_chapters: 0,
+      auto_download: false,
+    });
+    await renderApp(`/works/${MATCHING.alone}`);
+    const dialog = await pick(adult.title);
+    expect(await within(dialog).findByText("An admin has to decide")).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("this may join two series, which can't be undone");
+  });
+
+  it("says nothing was done when an admin's own decision is lost on the way", async () => {
+    // Two different series of one source: the join is held, and was asked for by somebody.
+    const mine = db().matching[MATCHING.twin]?.find((row) => row.attached);
+    const theirs = db().matching[MATCHING.there]?.find((row) => row.attached);
+    const other = db().matching[MATCHING.there]?.find((row) => row.source.id === mine?.source.id);
+    if (!mine?.attached || !theirs?.attached || !other) throw new Error("not seeded");
+    other.attached = { ...theirs.attached, source_id: mine.source.id, key: "/series/other" };
+    db().entryRequests[MATCHING.twin] = { entry_id: entry.id, asked_at: "2026-12-01T00:00:00Z", state: "waiting" };
+    server.use(http.put(mockUrl("/works/{work_id}/entry"), () => HttpResponse.error(), { once: true }));
+    await renderApp(`/works/${MATCHING.twin}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Review" }));
+    const dialog = await screen.findByRole("dialog", { name: "What this match does" });
+    await userEvent.click(await within(dialog).findByRole("checkbox"));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Join anyway" }));
+    expect(await within(dialog).findByText(/No answer from the server/)).toBeInTheDocument();
+    expect(screen.queryByText(/Sent to an admin/)).not.toBeInTheDocument();
+  });
+});
+
+describe("the admin's list of waiting matches", () => {
+  const ask = (workId: string, entryId: string) => {
+    db().entryRequests[workId] = { entry_id: entryId, asked_at: "2026-12-01T00:00:00Z", state: "waiting" };
+  };
+  const list = () => screen.findByRole("region", { name: "Matches waiting for you" });
+
+  it("is read again when the server says something changed", async () => {
+    await renderApp("/admin/metadata?tab=joins");
+    await screen.findByRole("list", { name: "Pairs of titles" }).catch(() => undefined);
+    expect(screen.queryByRole("region", { name: "Matches waiting for you" })).not.toBeInTheDocument();
+    ask(MATCHING.alone, CATALOG[3]?.id ?? "");
+    emit("work.updated", { work_id: MATCHING.alone });
+    expect(await list()).toBeInTheDocument();
+  });
+
+  it("keeps the focus on what is left after a match is declined", async () => {
+    ask(MATCHING.alone, CATALOG[3]?.id ?? "");
+    ask(MATCHING.twin, entry.id);
+    await renderApp("/admin/metadata?tab=joins");
+    const decline = async (title: string) => {
+      await userEvent.click(within(await list()).getByRole("button", { name: `Decline: ${title}` }));
+      const question = await screen.findByRole("alertdialog");
+      await userEvent.click(within(question).getByRole("button", { name: "Decline" }));
+    };
+    await decline(alone());
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Matches waiting for you" })).toHaveFocus());
+    await decline(work(MATCHING.twin)?.title ?? "");
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Show" })).toHaveFocus());
+  });
+
+  it("keeps the focus on the page after a match is decided in the dialog", async () => {
+    ask(MATCHING.alone, CATALOG[3]?.id ?? "");
+    await renderApp("/admin/metadata?tab=joins");
+    await userEvent.click(within(await list()).getByRole("button", { name: `Review: ${alone()}` }));
+    const dialog = await screen.findByRole("dialog", { name: "What this match does" });
+    await userEvent.click(await within(dialog).findByRole("button", { name: "Match" }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Show" })).toHaveFocus());
   });
 });

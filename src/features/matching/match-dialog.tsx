@@ -250,6 +250,13 @@ function Confirmation({
   // The checkbox holds for the preview it was ticked under, not for a newer one.
   const [sureOf, setSureOf] = useState<string>();
   const [reading, setReading] = useState(false);
+  // A refusal or a newer preview: back to the top, where it says what happened and what confirming does.
+  const top = useRef<HTMLDivElement>(null);
+  const read = preview.data?.revision;
+  useEffect(() => {
+    const dialog = top.current?.closest('[role="dialog"]');
+    if (dialog && (notice || read)) dialog.scrollTop = 0;
+  }, [notice, read]);
   // Closed while an answer was out: it is still said, and nothing else is moved.
   const gone = useRef(false);
   useEffect(() => {
@@ -276,7 +283,10 @@ function Confirmation({
     if (now.id !== work.id) return { state: "joining" };
     if (!now.unmatched) return now.entry_id === entryId ? { state: "matched" } : undefined;
     const { waiting } = await readEntryState(work.id);
-    return waiting?.entry?.id === entryId ? { state: waiting.state } : undefined;
+    if (waiting?.entry?.id !== entryId) return undefined;
+    // An admin who forces it was the one to decide: still waiting means nothing was done.
+    const forced = admin && asked.current.plan?.outcome === "held";
+    return forced && waiting.state === "waiting" ? undefined : { state: waiting.state };
   };
   const send = $api.useMutation("put", "/works/{work_id}/entry", {
     onSuccess: (result) => {
@@ -333,7 +343,7 @@ function Confirmation({
           : undefined;
 
   return (
-    <div className="grid grid-cols-1 gap-4">
+    <div ref={top} className="grid grid-cols-1 gap-4">
       {notice ? (
         <Alert role="alert">
           <AlertTriangle aria-hidden />
@@ -354,6 +364,8 @@ function Confirmation({
       {preview.isPending ? <Loading /> : null}
       {plan ? (
         <>
+          {/* First: the buttons stay at the bottom, so what comes last can be out of sight behind them. */}
+          <Outcome plan={plan} title={work.title} admin={admin} />
           <dl className="grid grid-cols-2 gap-3 text-sm [overflow-wrap:anywhere]">
             <div className="flex min-w-0 flex-col gap-1">
               <dt className="text-xs text-muted-foreground">This series</dt>
@@ -371,7 +383,6 @@ function Confirmation({
               </dd>
             </div>
           </dl>
-          <Outcome plan={plan} title={work.title} admin={admin} />
         </>
       ) : null}
       {force ? (
@@ -387,7 +398,8 @@ function Confirmation({
           </Label>
         </div>
       ) : null}
-      <DialogFooter className="sm:flex-wrap">
+      {/* Before a join the buttons aren't kept in view: with large text they would cover the warning. */}
+      <DialogFooter className={joins ? "static sm:flex-wrap" : "sm:flex-wrap"}>
         <Button type="button" variant="ghost" className="sm:mr-auto" onClick={onBack} disabled={send.isPending}>
           <ArrowLeft aria-hidden />
           Other entries

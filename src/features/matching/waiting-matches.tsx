@@ -3,7 +3,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
 import type { components } from "@/api/schema.gen";
 import { ErrorAlert } from "@/components/states";
@@ -20,7 +20,7 @@ import { useTakeBack } from "./use-take-back";
 type Request = components["schemas"]["EntryMatchRequest"];
 
 /** For admins: matches asked for that only they may decide, and that aren't a pair of series. */
-export function WaitingMatches() {
+export function WaitingMatches({ fallbackId }: { fallbackId: string }) {
   const list = useInfiniteQuery({
     queryKey: ["get", "/system/entry-matches"],
     queryFn: async ({ pageParam }) => {
@@ -36,15 +36,36 @@ export function WaitingMatches() {
   const matches = list.data?.pages.flatMap((page) => page.matches) ?? [];
   // Held here: the row goes once the match is decided, and the dialog says what happened.
   const [reviewing, setReviewing] = useState<Request>();
+  // The row somebody decided on goes, and the focus with it: it moves to what is left.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const acted = useRef<string>(undefined);
+  useEffect(() => {
+    if (!acted.current || reviewing || matches.some((match) => match.work.id === acted.current)) return;
+    acted.current = undefined;
+    const focused = document.activeElement;
+    if (focused && focused !== document.body && focused.isConnected) return;
+    (heading.current ?? document.getElementById(fallbackId))?.focus();
+  });
   if (!list.error && matches.length === 0 && !reviewing) return null;
   return (
     <section aria-label="Matches waiting for you" className="grid grid-cols-1 gap-3">
-      <h3 className="font-semibold">Matches waiting for you</h3>
+      <h3 ref={heading} tabIndex={-1} className="font-semibold">
+        Matches waiting for you
+      </h3>
       {list.error ? <ErrorAlert error={list.error} onRetry={() => void list.refetch()} /> : null}
       <ul className="grid grid-cols-1 gap-3">
         {matches.map((match) => (
           <li key={match.work.id}>
-            <Waiting match={match} onReview={() => setReviewing(match)} />
+            <Waiting
+              match={match}
+              onDecide={() => {
+                acted.current = match.work.id;
+              }}
+              onReview={() => {
+                acted.current = match.work.id;
+                setReviewing(match);
+              }}
+            />
           </li>
         ))}
       </ul>
@@ -66,7 +87,7 @@ export function WaitingMatches() {
   );
 }
 
-function Waiting({ match, onReview }: { match: Request; onReview: () => void }) {
+function Waiting({ match, onDecide, onReview }: { match: Request; onDecide: () => void; onReview: () => void }) {
   const { work, entry } = match;
   const takeBack = useTakeBack(work.id);
   const [declining, setDeclining] = useState(false);
@@ -106,7 +127,10 @@ function Waiting({ match, onReview }: { match: Request; onReview: () => void }) 
           description={`“${work.title}” stays without metadata. “${entry.title}” then counts as not this series and isn't suggested again.`}
           confirm="Decline"
           onClose={() => setDeclining(false)}
-          onConfirm={() => takeBack.mutate({ waitingFor: entry.id, done: "Declined." })}
+          onConfirm={() => {
+            onDecide();
+            takeBack.mutate({ waitingFor: entry.id, done: "Declined." });
+          }}
         />
       ) : null}
     </Card>

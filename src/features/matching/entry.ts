@@ -15,6 +15,7 @@ const CHANGED = ["/works", "/library", "/catalog", "/system/joins", "/system/ent
  */
 export function refreshMatching(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: LIBRARY_INDEX_KEY });
+  void queryClient.invalidateQueries({ queryKey: ["history"] });
   return queryClient.invalidateQueries({
     predicate: ({ queryKey: [, path] }) =>
       typeof path === "string" &&
