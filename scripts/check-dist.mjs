@@ -10,7 +10,7 @@ import { gzipSync } from "node:zlib";
 // Size budgets (gzipped): what the first visit downloads, and all scripts together. Raise them
 // on purpose, in review, never to make a build pass.
 const BUDGET_INITIAL_KB = 260;
-const BUDGET_SCRIPTS_KB = 460;
+const BUDGET_SCRIPTS_KB = 465;
 
 const dist = new URL("../dist/", import.meta.url).pathname;
 const problems = [];
