@@ -60,3 +60,23 @@ test("scrolling up past a chapter's start loads the one before it", async ({ pag
   }
   expect(chapterOf(page.url())).toBe(first);
 });
+
+test("Enter on the focused next chapter button presses it", async ({ page }) => {
+  // A manga: page by page, with a screen of its own at the chapter's end.
+  await page.goto("/catalog/ent_1000?mock=ready");
+  await page.getByRole("button", { name: "Add to library" }).filter({ visible: true }).click();
+  await expect(page).toHaveURL(/\/works\/[^/?]+\?tab=sources$/);
+  await page.getByRole("tab", { name: "Chapters" }).click();
+  await page.getByRole("link", { name: /Start reading/ }).click({ timeout: 15_000 });
+  const status = page.getByRole("application").locator("[aria-live=polite]");
+  await expect(status).toHaveText(/^Page 1 of \d+$/);
+  const first = chapterOf(page.url());
+  await page.keyboard.press("End");
+  await expect(status).toHaveText(/^Page (\d+) of \1$/);
+  await page.keyboard.press("Space");
+  await expect(status).toHaveText("End of the chapter");
+  const next = page.getByRole("button", { name: "Read the next chapter" });
+  await next.focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => chapterOf(page.url())).not.toBe(first);
+});

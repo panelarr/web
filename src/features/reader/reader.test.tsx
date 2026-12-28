@@ -133,6 +133,16 @@ describe("the reader", () => {
     expect((await screen.findAllByText(/Vol\. 1 · Chapter 2/)).length).toBeGreaterThan(0);
   });
 
+  it("presses the focused button on Enter", async () => {
+    const [first, second] = ctx.chapters;
+    const { router } = await renderApp(`/read/${first?.id}?page=last`);
+    await screen.findByText("The Lantern Keeper");
+    await userEvent.keyboard(" ");
+    (await screen.findByRole("button", { name: "Read the next chapter" })).focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/read/${second?.id}`));
+  });
+
   it("goes back into the previous chapter at its last page", async () => {
     const [first, second] = ctx.chapters;
     const { router } = await renderApp(`/read/${second?.id}`);

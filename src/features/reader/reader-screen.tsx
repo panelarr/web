@@ -265,6 +265,8 @@ export function ReaderScreen({
       if (k.sheet || event.altKey || event.metaKey || event.ctrlKey) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, select, textarea, [role=dialog]")) return;
+      // Enter on a focused button or link presses it.
+      if (event.key === "Enter" && target?.closest("button, a[href]")) return;
       // Arrows sideways follow the direction wherever pages move sideways; long strips scroll natively.
       const strip = k.settings.mode === "vertical" || k.settings.mode === "webtoon";
       const rtl = !strip && k.settings.direction === "rtl";
