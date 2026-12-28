@@ -2384,6 +2384,10 @@ export interface paths {
          * @description Only image links the server handed out work (they are signed); the
          *     image is fetched through the source's plugin and cached. Stays open
          *     to users: a work's series carry these links for their covers.
+         *
+         *     A cover takes part in the source's image limits, after the pages
+         *     people read: `429 source_busy` with `Retry-After` when its turn
+         *     doesn't come within 30 seconds.
          */
         get: operations["sourceImage"];
         put?: never;
@@ -3880,7 +3884,7 @@ export interface paths {
         /**
          * Preview your draft
          * @description Closes a draft and starts matching its items (task
-         *     `import.preview`): `202` with the import in state `previewing`.
+         *     `import.preview_list`): `202` with the import in state `previewing`.
          *     Progress is reported by `import.progress` and `import.finished` on
          *     your event stream, and by `GET /me/imports/{id}`. Items can't be
          *     added any more.
@@ -3961,6 +3965,43 @@ export interface paths {
          *     `revision`, the import is applied as it is now.
          */
         post: operations["applyMyImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/imports/{id}/attach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask again for the sources of series imported without them
+         * @description For an applied import (`done`, or `cancelled` or `failed` with
+         *     nothing left to apply): asks once more for the series that were
+         *     imported without their source because it didn't answer (their
+         *     message says so), and attaches them as applying would have. Reading
+         *     that only the source's own chapters can take is placed then.
+         *     Nothing else is applied again: no work is added and no chapter
+         *     placed a second time. A series whose work you took out of your
+         *     library is left alone.
+         *
+         *     Answers `202` with the import in state `applying`, then it is
+         *     `done` again. A series whose source still doesn't answer stays as it
+         *     was, and you can try again. Other imports answer `409`, code
+         *     `import_state`; without such a series, `409`, code
+         *     `import_nothing_to_attach`; while an import of yours runs, `409`,
+         *     code `import_running`. Attaching needs `may_add` or
+         *     `may_manage_matches`: without either, `422`, code `not_allowed`.
+         */
+        post: operations["attachMyImport"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4098,6 +4139,12 @@ export interface paths {
          *     `Retry-After` when that doesn't come in a few seconds, and `502
          *     source_failed` when the source doesn't answer in time; then nothing
          *     changes.
+         *
+         *     A series that goes to a work without a metadata entry (`work_id`
+         *     and no `entry_id`) and hasn't been applied or skipped takes an
+         *     `entry_id` directly, in place of that work: don't skip it first, as
+         *     such a work can't be chosen again. A refused choice, for whatever
+         *     reason, leaves the series as it was.
          *
          *     `{"skip": true}` leaves out a series that hasn't been applied.
          *
@@ -4959,6 +5006,19 @@ export interface components {
             /** @description Series per result of apply (empty before apply). */
             results: components["schemas"]["ImportResultCount"][];
             waiting?: components["schemas"]["ImportWaiting"];
+            /**
+             * @description Series that were applied without their source because it didn't
+             *     answer. Their items say `without_source`;
+             *     `POST /me/imports/{id}/attach` asks for them again.
+             */
+            without_source?: number;
+            /**
+             * @description Series of a backup left to choose because their source didn't
+             *     answer. Their items say `source_unanswered`;
+             *     `POST /me/imports/{id}/rematch` with `needs_choice` asks for them
+             *     again.
+             */
+            source_unanswered?: number;
         };
         ImportApplyRequest: {
             /**
@@ -5103,6 +5163,10 @@ export interface components {
             unplaced: number;
             /** @description Listed chapters waiting for the work's chapters to be known; placed when they appear, a backup's for up to 24 hours after its matching and first check. */
             pending: number;
+            /** @description Set when the series was applied without its source because it didn't answer (see the import's `without_source`). */
+            without_source?: boolean;
+            /** @description Set when the series is left to choose because its source didn't answer (see the import's `source_unanswered`). */
+            source_unanswered?: boolean;
         };
         /** @description Either a catalogue entry or skip. */
         ImportResolve: {
@@ -12702,6 +12766,29 @@ export interface operations {
                 "application/json": components["schemas"]["ImportApplyRequest"];
             };
         };
+        responses: {
+            /** @description The import, applying. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    attachMyImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description The import, applying. */
             202: {

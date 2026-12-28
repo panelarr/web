@@ -28,19 +28,25 @@ export function useSignOut() {
     },
   });
   const [unsaved, setUnsaved] = useState(0);
+  // The stores of features/imports, by their key: the app shell doesn't load that code.
+  const answers = () =>
+    queryClient.getQueriesData<{ unsaved(): number; stop(): void }>({ queryKey: ["import-answers"] });
+  const leave = () => {
+    // Nothing more of this user's choices goes out, also while the server is still signing out.
+    for (const [, store] of answers()) store?.stop?.();
+    logout.mutate({});
+  };
   const signOut = () => {
-    // The stores of features/imports, by their key: the app shell doesn't load that code.
-    const stores = queryClient.getQueriesData<{ unsaved(): number }>({ queryKey: ["import-answers"] });
-    const count = stores.reduce((n, [, store]) => n + (store?.unsaved() ?? 0), 0);
+    const count = answers().reduce((n, [, store]) => n + (store?.unsaved() ?? 0), 0);
     if (count > 0) setUnsaved(count);
-    else logout.mutate({});
+    else leave();
   };
   const question = createElement(SignOutQuestion, {
     unsaved,
     onStay: () => setUnsaved(0),
     onSignOut: () => {
       setUnsaved(0);
-      logout.mutate({});
+      leave();
     },
   });
   return { signOut, pending: logout.isPending, question };

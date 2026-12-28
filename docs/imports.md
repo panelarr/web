@@ -106,10 +106,36 @@ In **Needs a choice** and **Not found**, answers are picked on the rows themselv
 (`POST …/rematch`) matches the tab's titles once more; apply again to import what it found.
 Titles chosen or skipped on the server stay as they are.
 
+A backup has **Match again** under Needs a choice too, for the series left open because their
+source didn't answer: the tab says how many, and only those are asked about. The server counts
+them nowhere, so the page reads the tab's series and recognises them by the server's three
+messages (`isUnanswered`), the same ones its rematch goes by.
+
 **Before apply** each answer is saved as it is picked (`POST …/items/{idx}/resolve`), and the
 row says Saving, Saved, or why it wasn't, with **Try again**. The row stays on screen until the
 tab or page is left, so another pick can replace the answer. The server only takes another work
-for a title that was skipped, so a change skips and then chooses.
+for a title that was skipped, so a change skips and then chooses. A series that goes to a work
+without metadata takes an entry in one call, and a refused one leaves it as it was.
+
+### A busy source
+
+After apply a choice reads the series at its source, which may have no turn for it
+(`source_busy`, for one choice or for some of many). That isn't a refusal, so the app sends those
+again by itself (`RESEND` in `answers.ts`): after 3, 6, 12 and 24 seconds, or longer when
+`Retry-After` says so, with the bar showing how many are left and **Stop**. A round in which some
+got through starts the waits again; after four in a row without any, or after **Stop**, what is
+left says why, and **Try again** sends it at once. It goes on while you look at other pages, and
+ends on sign-out or reload. A source that didn't answer (`source_failed`) isn't retried by itself.
+
+## Imported without the source
+
+When a source didn't answer while applying, the series is imported without it. The import counts
+these (`without_source`), and the page says how many right under the report, with **Show which**
+(read only then) and **Ask the sources again** (`POST …/attach`). That runs as `applying` over
+those series only, so the page calls it asking, offers **Stop asking** and no resume, and counts
+just the series it asks for. Afterwards it says how many no longer wait and how many still do. It
+is not **Match again**: that is about which work a series is, before apply; this is about the
+source of series that are in the library already. Lists name no sources and show none of it.
 
 **After apply** choosing adds the work to the library at once, so picks wait in a bar that says
 so and how many: **Add N titles to library** (`POST …/items/resolve`, 100 a call).

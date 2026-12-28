@@ -108,6 +108,8 @@ Everything in the metadata service's and source plugins' own admin pages, inside
 - [x] **W1. Search, adding, series without metadata:** the server's search and unmatched-work API (spec synced); Browse > Sources with a source picker, results per source and a series preview; "add without metadata" in the choice dialog, also in the admin's source view; the series page and library card of a work without metadata (`docs/search.md`).
 - [ ] Matching such a work to a catalogue entry by hand (`/works/{work_id}/entry`).
 
+- [x] **Import: sources that don't answer:** Match again for a backup's series a source didn't answer for, asking again for series imported without their source, busy choices sent again by the app, and one call to give a series without metadata an entry (`docs/imports.md`).
+
 ## Working assumptions
 
 Settled for now, cheap to change:

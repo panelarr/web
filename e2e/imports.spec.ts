@@ -154,6 +154,28 @@ function reportCount(page: Page, name: string) {
   return report.locator("div", { has: page.getByText(name, { exact: true }) }).locator("dd");
 }
 
+test("a question taller than the screen scrolls, text at 200%", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "sizes the screen itself");
+  await openImport(page);
+  await previewed(page, "tall question");
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.addStyleTag({ content: "html { font-size: 200% }" });
+  await page.getByRole("button", { name: "Apply import" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  expect(await dialog.evaluate((el) => el.scrollHeight > el.clientHeight), "taller than the screen").toBe(true);
+  await expect(dialog).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole("heading")).toBeInViewport({ ratio: 1 });
+  for (const name of ["Apply", "Not yet"]) {
+    const button = dialog.getByRole("button", { name, exact: true });
+    await button.scrollIntoViewIfNeeded();
+    await expect(button).toBeInViewport({ ratio: 1 });
+  }
+  await page.screenshot({ path: info.outputPath("tall-question.png") });
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(dialog).toBeHidden();
+});
+
 test("AC1: upload, preview, apply and the report", async ({ page, isMobile }) => {
   test.setTimeout(90_000);
   await openImport(page);

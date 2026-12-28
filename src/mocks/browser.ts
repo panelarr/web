@@ -47,7 +47,7 @@ export async function startMockWorker(mode: "all" | "drafts"): Promise<void> {
   });
   console.info(
     mode === "all"
-      ? `Panelarr: mocking the whole API (scenario "${scenario}"; change it with ?mock=fresh|ready|signed-out|user|degraded|sso|sso-signed-out|sso-admins).`
+      ? `Panelarr: mocking the whole API (scenario "${scenario}"; change it with ?mock=fresh|ready|signed-out|user|degraded|sso|sso-signed-out|sso-admins|silent-source).`
       : `Panelarr: mocking ${picked.length} draft endpoints.`,
   );
 }

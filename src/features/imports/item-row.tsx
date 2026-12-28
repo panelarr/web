@@ -3,6 +3,16 @@
 import { Link } from "@tanstack/react-router";
 import { TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { label, TYPE_LABELS } from "@/features/catalog/labels";
@@ -47,6 +57,10 @@ export function ItemRow({
   const list = isList(item);
   const details = row.list;
   const running = isRunning(item.state);
+  const onItsWay = pick?.status === "saving" || pick?.status === "waiting";
+  // A choice saved after apply added the series: rows read before that don't say so yet.
+  const added = pick?.status === "saved" && !!pick.want.entryId && appliesAtOnce(item);
+  const locked = added ? "added" : store.locked(row.idx) ? "sending" : undefined;
   const choosable = canChoose(row) && !running;
   const answerable = askable && choosable && !row.result;
   // What the title gets as far as the page knows: a saved answer is newer than the row.
@@ -55,7 +69,11 @@ export function ItemRow({
   // A matched title (also a skipped one) shows its work, and can be changed until it's applied.
   const matched = row.outcome === "ready" || row.outcome === "in_library" || row.outcome === "source_missing";
   const entryId = matched ? (now?.entryId ?? row.entry_id) : undefined;
-  const changeable = matched && !running && (!row.result || row.result === "skipped");
+  const changeable = matched && !running && !added && (!row.result || row.result === "skipped");
+  // Skipped, a series can't go back to the work it has no catalogue entry for.
+  const noEntry = matched && !row.entry_id && !!row.work_id;
+  const [leaving, setLeaving] = useState(false);
+  const skip = () => store.answer(row, {}, true);
   const unfinished = isUnfinishedList(item);
   const summary = [
     ...(list
@@ -71,8 +89,8 @@ export function ItemRow({
       ? plural(row.candidates.length, "possible match", "possible matches")
       : "",
   ].filter(Boolean);
-  const applied = row.result === "applied" || row.result === "already_imported";
-  const result = skipped ? "skipped" : row.result === "skipped" ? undefined : row.result;
+  const applied = added || row.result === "applied" || row.result === "already_imported";
+  const result = skipped ? "skipped" : added ? "applied" : row.result === "skipped" ? undefined : row.result;
   const readThrough = details?.read_through;
   const reading = [
     readThrough !== undefined ? `Read up to ${formatNumber(readThrough)}` : "",
@@ -81,7 +99,10 @@ export function ItemRow({
       : "",
     details?.last_read_at ? `last read ${formatDate(details.last_read_at)}` : "",
   ].filter(Boolean);
-  const placed = applied
+  // The row's own result, not `applied`: a series added by a choice just saved has no count
+  // until the row is read again.
+  const counted = row.result === "applied" || row.result === "already_imported";
+  const placed = counted
     ? [
         `${plural(row.placed, "chapter")} placed`,
         row.pending > 0 ? `${formatNumber(row.pending)} waiting for their chapters` : "",
@@ -128,12 +149,12 @@ export function ItemRow({
           ) : null}
           {row.message ? <p className="mt-1 text-xs [overflow-wrap:anywhere]">{row.message}</p> : null}
         </div>
-        {choosable && !matched ? (
+        {choosable && !matched && !added ? (
           <Button
             variant="outline"
             size="sm"
             className="shrink-0"
-            disabled={pick?.status === "saving"}
+            disabled={onItsWay}
             aria-label={`Choose the work for ${row.title}`}
             onClick={() => setChoosing(true)}
           >
@@ -155,10 +176,9 @@ export function ItemRow({
             your series without metadata
           </Link>
         </p>
-      ) : row.result === "skipped" && !row.entry_id && row.work_id ? (
-        // The server has no way to choose such a series again for a title once skipped.
+      ) : skipped && !row.entry_id && row.work_id ? (
         <p className="text-xs">
-          To put this back on{" "}
+          Was going to{" "}
           <Link
             to="/works/$workId"
             params={{ workId: row.work_id }}
@@ -166,7 +186,7 @@ export function ItemRow({
           >
             your series without metadata
           </Link>
-          , import the file again.
+          . This import can't put it back there: delete the import and upload the file again.
         </p>
       ) : null}
       {changeable ? (
@@ -175,7 +195,7 @@ export function ItemRow({
             <Button
               variant="outline"
               size="sm"
-              disabled={pick?.status === "saving"}
+              disabled={onItsWay}
               aria-label={`Change the work for ${row.title}`}
               onClick={() => setChoosing(true)}
             >
@@ -186,9 +206,9 @@ export function ItemRow({
             <Button
               variant="outline"
               size="sm"
-              disabled={pick?.status === "saving"}
+              disabled={onItsWay}
               aria-label={`Don't import ${row.title}`}
-              onClick={() => store.answer(row, {}, true)}
+              onClick={() => (noEntry ? setLeaving(true) : skip())}
             >
               Don't import
             </Button>
@@ -196,7 +216,7 @@ export function ItemRow({
             <Button
               variant="outline"
               size="sm"
-              disabled={pick?.status === "saving"}
+              disabled={onItsWay}
               aria-label={`Import ${row.title} after all`}
               onClick={() => store.answer(row, { entryId }, true)}
             >
@@ -206,14 +226,39 @@ export function ItemRow({
         </div>
       ) : null}
       {answerable ? (
-        <Answers row={row} skipOnly={unfinished} pick={pick} doubt={store.inDoubt(row.idx)} onAnswer={onAnswer} />
+        <Answers
+          row={row}
+          skipOnly={unfinished}
+          pick={pick}
+          doubt={store.inDoubt(row.idx)}
+          locked={locked}
+          onAnswer={onAnswer}
+        />
       ) : null}
       {pick ? (
         <SaveState
           pick={pick}
           doubt={store.inDoubt(row.idx)}
-          onRetry={() => store.answer(row, pick.want, !appliesAtOnce(item))}
+          onRetry={() => store.answer(row, pick.want, !appliesAtOnce(item) || pick.confirmed === true)}
         />
+      ) : null}
+      {noEntry ? (
+        <AlertDialog open={leaving} onOpenChange={setLeaving}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle className="[overflow-wrap:anywhere]">Don't import {row.title}?</AlertDialogTitle>
+              <AlertDialogDescription>
+                It goes to your series without metadata, and this can't be taken back in this import: you could still
+                choose a catalogue entry for it, but not that series. To get it back, delete the import and upload the
+                file again.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Keep it</AlertDialogCancel>
+              <AlertDialogAction onClick={skip}>Don't import</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       ) : null}
       {choosing ? (
         <ChooseDialog
@@ -249,7 +294,13 @@ function SaveState({ pick, doubt, onRetry }: { pick: Pick; doubt: boolean; onRet
   }
   return (
     <p role="status" className="text-xs text-muted-foreground">
-      {pick.status === "saving" ? "Saving…" : pick.status === "saved" ? "Saved" : "Not saved yet"}
+      {pick.status === "saving"
+        ? "Saving…"
+        : pick.status === "waiting"
+          ? "The source is busy: this will be sent again."
+          : pick.status === "saved"
+            ? "Saved"
+            : "Not saved yet"}
     </p>
   );
 }
@@ -260,6 +311,7 @@ function Answers({
   skipOnly,
   pick,
   doubt,
+  locked,
   onAnswer,
 }: {
   row: ImportItem;
@@ -267,30 +319,43 @@ function Answers({
   pick: Pick | undefined;
   /** The server may have an answer for it. */
   doubt: boolean;
+  /** Why the answer can't change: it is in a call that adds it, or it was added. */
+  locked: "sending" | "added" | undefined;
   onAnswer: (answer: Choice | undefined) => void;
 }) {
   const name = useId();
   const answer = pick?.want;
   const skipped = answer !== undefined && answer.entryId === undefined;
   // An answer the server has can be changed, not taken back.
-  const sent = doubt || (pick !== undefined && (pick.had !== undefined || pick.status === "saving"));
+  const sent =
+    doubt || (pick !== undefined && (pick.had !== undefined || pick.status === "saving" || pick.status === "waiting"));
+  const why = locked ? (
+    <p className="text-xs text-muted-foreground">
+      {locked === "added"
+        ? "It's in your library now, so the answer can't be changed here."
+        : "Being sent: it can be changed once that's done."}
+    </p>
+  ) : null;
   if (skipOnly || row.candidates.length === 0) {
     return (
-      <label className={`${option} justify-self-start`}>
-        <input
-          type="checkbox"
-          className="size-4 accent-primary"
-          checked={skipped}
-          disabled={skipped && sent}
-          onChange={(event) => onAnswer(event.target.checked ? {} : undefined)}
-          aria-label={`Skip ${row.title}`}
-        />
-        Skip
-      </label>
+      <>
+        <label className={`${option} justify-self-start`}>
+          <input
+            type="checkbox"
+            className="size-4 accent-primary"
+            checked={skipped}
+            disabled={!!locked || (skipped && sent)}
+            onChange={(event) => onAnswer(event.target.checked ? {} : undefined)}
+            aria-label={`Skip ${row.title}`}
+          />
+          Skip
+        </label>
+        {why}
+      </>
     );
   }
   return (
-    <fieldset className="grid gap-1.5">
+    <fieldset className="grid gap-1.5" disabled={!!locked}>
       <legend className="sr-only">Your answer for {row.title}</legend>
       {row.candidates.map((c) => (
         <label key={c.entry_id} className={option}>
@@ -341,6 +406,7 @@ function Answers({
           </label>
         )}
       </div>
+      {why}
     </fieldset>
   );
 }
