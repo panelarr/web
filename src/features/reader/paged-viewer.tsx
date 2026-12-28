@@ -189,12 +189,6 @@ export function PagedViewer({
   const onPointerMove = (event: ReactPointerEvent) => {
     const g = gesture.current;
     if (!g || !pointers.current.has(event.pointerId)) return;
-    // A mouse let go where the viewer didn't hear it (over a bar, with nothing captured).
-    if (g.control && g.mode === "tap" && event.pointerType === "mouse" && event.buttons === 0) {
-      pointers.current.delete(event.pointerId);
-      gesture.current = undefined;
-      return;
-    }
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     const point = { x: event.clientX, y: event.clientY };
     if (g.mode === "pinch" && pointers.current.size >= 2) {
@@ -208,11 +202,17 @@ export function PagedViewer({
     }
     const dx = point.x - g.start.x;
     const dy = point.y - g.start.y;
+    // Zoomed in, a drag from a button pans too, catching up with how far it has come.
+    if (g.mode === "tap" && zoom.scale > 1.01 && Math.hypot(dx, dy) > CONTROL_SLOP) {
+      g.mode = "pan";
+      g.last = g.start;
+      capture(event);
+    }
     if (g.mode === "pan") {
+      // Read now: `g.last` has moved on by the time React runs the update.
+      const by = { x: point.x - g.last.x, y: point.y - g.last.y };
       const s = sizes();
-      setZoom((z) =>
-        clampPan({ ...z, x: z.x + point.x - g.last.x, y: z.y + point.y - g.last.y }, s.content, s.viewport),
-      );
+      setZoom((z) => clampPan({ ...z, x: z.x + by.x, y: z.y + by.y }, s.content, s.viewport));
     } else if (
       g.mode === "tap" &&
       Math.abs(dx) > (g.control ? CONTROL_SLOP : TAP_MOVE) &&
@@ -257,6 +257,40 @@ export function PagedViewer({
     }
   };
 
+  /** Forgets a pointer that did nothing in the end: cancelled, or let go outside the viewer. */
+  const drop = (id: number) => {
+    if (!pointers.current.delete(id)) return;
+    if (gesture.current?.mode === "pinch") {
+      if (pointers.current.size > 0) return;
+      setPinching(false);
+    }
+    gesture.current = undefined;
+    setDrag(0);
+  };
+
+  // A press on a button isn't captured, so the viewer doesn't hear it let go over a bar. And a
+  // mouse's release may never reach the page at all (Firefox, let go outside the window): its next
+  // move says that no button is down.
+  const dropRef = useRef(drop);
+  dropRef.current = drop;
+  useEffect(() => {
+    const ended = (event: globalThis.PointerEvent) => {
+      if (!viewport.current?.contains(event.target as Node)) dropRef.current(event.pointerId);
+    };
+    // A finger is never there without pressing; a mouse, and a pen above the screen, are.
+    const moved = (event: globalThis.PointerEvent) => {
+      if (event.pointerType !== "touch" && event.buttons === 0) dropRef.current(event.pointerId);
+    };
+    window.addEventListener("pointermove", moved, true);
+    window.addEventListener("pointerup", ended, true);
+    window.addEventListener("pointercancel", ended, true);
+    return () => {
+      window.removeEventListener("pointermove", moved, true);
+      window.removeEventListener("pointerup", ended, true);
+      window.removeEventListener("pointercancel", ended, true);
+    };
+  }, []);
+
   const onWheel = (event: WheelEvent) => {
     if (!event.ctrlKey) return;
     // Ctrl+wheel and trackpad pinch zoom into the cursor.
@@ -295,7 +329,7 @@ export function PagedViewer({
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
+      onPointerCancel={(event) => drop(event.pointerId)}
       onWheel={onWheel}
       data-testid="paged-viewer"
     >
