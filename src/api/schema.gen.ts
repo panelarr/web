@@ -2384,6 +2384,10 @@ export interface paths {
          * @description Only image links the server handed out work (they are signed); the
          *     image is fetched through the source's plugin and cached. Stays open
          *     to users: a work's series carry these links for their covers.
+         *
+         *     A cover takes part in the source's image limits, after the pages
+         *     people read: `429 source_busy` with `Retry-After` when its turn
+         *     doesn't come within 30 seconds.
          */
         get: operations["sourceImage"];
         put?: never;
@@ -3880,7 +3884,7 @@ export interface paths {
         /**
          * Preview your draft
          * @description Closes a draft and starts matching its items (task
-         *     `import.preview`): `202` with the import in state `previewing`.
+         *     `import.preview_list`): `202` with the import in state `previewing`.
          *     Progress is reported by `import.progress` and `import.finished` on
          *     your event stream, and by `GET /me/imports/{id}`. Items can't be
          *     added any more.
@@ -5008,6 +5012,13 @@ export interface components {
              *     `POST /me/imports/{id}/attach` asks for them again.
              */
             without_source?: number;
+            /**
+             * @description Series of a backup left to choose because their source didn't
+             *     answer. Their items say `source_unanswered`;
+             *     `POST /me/imports/{id}/rematch` with `needs_choice` asks for them
+             *     again.
+             */
+            source_unanswered?: number;
         };
         ImportApplyRequest: {
             /**
@@ -5154,6 +5165,8 @@ export interface components {
             pending: number;
             /** @description Set when the series was applied without its source because it didn't answer (see the import's `without_source`). */
             without_source?: boolean;
+            /** @description Set when the series is left to choose because its source didn't answer (see the import's `source_unanswered`). */
+            source_unanswered?: boolean;
         };
         /** @description Either a catalogue entry or skip. */
         ImportResolve: {
