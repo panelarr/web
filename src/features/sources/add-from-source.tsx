@@ -6,7 +6,7 @@ import { Loader2, Plus } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { $api } from "@/api/client";
-import { ApiError, errorMessage, NETWORK_ERROR } from "@/api/errors";
+import { ApiError, errorMessage, isApiError, NETWORK_ERROR } from "@/api/errors";
 import type { components } from "@/api/schema.gen";
 import { ErrorAlert } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -34,8 +34,12 @@ function catalogueUnasked(error: unknown): boolean {
   return error instanceof ApiError && error.code.startsWith("meta_");
 }
 
-/** No answer, or a failure on the way: the server may have added it all the same. */
+/**
+ * No answer, or a failure on the way: the server may have added it all the same. Not when the
+ * source or the catalogue failed: both are asked before anything is added.
+ */
 function unanswered(error: unknown): boolean {
+  if (catalogueUnasked(error) || isApiError(error, "source_failed")) return false;
   return error instanceof ApiError && (error.status === NETWORK_ERROR || error.status >= 500);
 }
 

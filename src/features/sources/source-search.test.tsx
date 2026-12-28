@@ -295,6 +295,18 @@ describe("adding what a source has", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Add to library" }));
     expect(await screen.findByText("Couldn't tell whether it was added")).toBeInTheDocument();
   });
+
+  it("says nothing was added when the source itself failed", async () => {
+    server.use(
+      http.post(mockUrl("/library/from-source"), () =>
+        problem(502, "source_failed", "The source failed", "The source didn't answer."),
+      ),
+    );
+    await renderApp(preview(seriesKey(900)));
+    await userEvent.click(await screen.findByRole("button", { name: "Add to library" }));
+    expect(await screen.findByText("Not added")).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't tell whether it was added")).not.toBeInTheDocument();
+  });
 });
 
 describe("an add that answers late", () => {
