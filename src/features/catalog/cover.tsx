@@ -57,7 +57,8 @@ function CoverImage({ url, title, eager }: { url?: string | undefined; title: st
         await onScreen(element, signal);
         if (signal.aborted) return;
         asked.current++;
-        const response = await fetch(src, { signal });
+        // Low priority: a busy source's retries wait behind the app's own calls, not in front of them.
+        const response = await fetch(src, { signal, priority: "low" });
         // Read to the end, so the image that follows comes from the browser's cache.
         if (response.ok) return response.blob().then(() => setState("loading"));
         if (response.status !== 429) break;
