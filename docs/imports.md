@@ -80,6 +80,8 @@ revision too. `POST …/apply` answers with the import
 - **Resume:** an import cancelled or failed after its preview finished shows **Resume import**,
   which applies it again; the server goes on with the series it hasn't applied. One cancelled
   while matching has nothing to apply (its series are still `pending`), so it has no button.
+- No event tells of an import removed elsewhere, so a running one is also read every few
+  seconds, and the page says when it is gone.
 - `409 import_running` says another import runs, with a link to it; `409 import_state` shows the
   server's reason.
 
@@ -107,9 +109,9 @@ In **Needs a choice** and **Not found**, answers are picked on the rows themselv
 Titles chosen or skipped on the server stay as they are.
 
 A backup has **Match again** under Needs a choice too, for the series left open because their
-source didn't answer: the tab says how many, and only those are asked about. The server counts
-them nowhere, so the page reads the tab's series and recognises them by the server's three
-messages (`isUnanswered`), the same ones its rematch goes by.
+source didn't answer: the tab says how many (`Import.source_unanswered`), and only those are
+asked about. While the import is previewing or applying the count can be above zero, but
+matching again is refused then, so it isn't offered.
 
 **Before apply** each answer is saved as it is picked (`POST …/items/{idx}/resolve`), and the
 row says Saving, Saved, or why it wasn't, with **Try again**. The row stays on screen until the
@@ -125,7 +127,8 @@ again by itself (`RESEND` in `answers.ts`): after 3, 6, 12 and 24 seconds, or lo
 `Retry-After` says so, with the bar showing how many are left and **Stop**. A round in which some
 got through starts the waits again; after four in a row without any, or after **Stop**, what is
 left says why, and **Try again** sends it at once. It goes on while you look at other pages, and
-ends on sign-out or reload. A source that didn't answer (`source_failed`) isn't retried by itself.
+ends on sign-out or reload. After **Stop** the bar says Stopping until the call under way is
+back. A source that didn't answer (`source_failed`) isn't retried by itself.
 
 ## Imported without the source
 
@@ -135,7 +138,8 @@ these (`without_source`), and the page says how many right under the report, wit
 those series only, so the page calls it asking, offers **Stop asking** and no resume, and counts
 just the series it asks for. Afterwards it says how many no longer wait and how many still do. It
 is not **Match again**: that is about which work a series is, before apply; this is about the
-source of series that are in the library already. Lists name no sources and show none of it.
+source of series that are in the library already. Lists name no sources and show none of it. Asking refused because it already runs (started in
+another tab) says so.
 
 **After apply** choosing adds the work to the library at once, so picks wait in a bar that says
 so and how many: **Add N titles to library** (`POST …/items/resolve`, 100 a call).
@@ -148,7 +152,8 @@ A save whose reply is lost (no answer, a server or gateway error, or `409 import
 may have been taken. The page then reads the title again and goes on from what the server has:
 the row says Saved if that is what was picked, and why not otherwise, and the next pick is saved
 on top. If reading fails too, the row says it couldn't tell, the next save reads first, and the
-apply question says the answer may or may not be part of it. It reads again when it opens.
+apply question says the answer may or may not be part of it. It reads again when it opens. A call that would have added the series says it may be in the
+library, and a later change that finds it there says so.
 
 **Ready**, **Already in library** and **Source missing** rows show the work they go to (cover,
 authors, year, type, from the catalogue). Until applied they have **Change** and **Don't

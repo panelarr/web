@@ -176,6 +176,32 @@ test("a question taller than the screen scrolls, text at 200%", async ({ page },
   await expect(dialog).toBeHidden();
 });
 
+test("picked answers fit the screen, text at 200%", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "sizes the screen itself");
+  test.setTimeout(90_000);
+  await openImport(page);
+  await previewed(page, "picked answers");
+  await apply(page);
+  await expect(page.getByTestId("import-state")).toHaveText("Imported", { timeout: 30_000 });
+  await page.getByRole("tab", { name: /Needs a choice/ }).click();
+  const series = page.getByRole("list", { name: "Series" });
+  await expect(series.getByRole("listitem")).toHaveCount(2);
+  for (const row of await series.getByRole("listitem").all()) await row.getByRole("radio").first().check();
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.addStyleTag({ content: "html { font-size: 200% }" });
+  await expect(page.getByRole("button", { name: "Add 2 series to library" })).toBeVisible();
+  // Buttons grow into the new size: measure once they have. A running spinner never finishes.
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+        .map((a) => a.finished),
+    ),
+  );
+  await noSidewaysScroll(page);
+});
+
 test("AC1: upload, preview, apply and the report", async ({ page, isMobile }) => {
   test.setTimeout(90_000);
   await openImport(page);

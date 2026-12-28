@@ -62,8 +62,13 @@ import {
 } from "./imports";
 import { OUTCOME_TABS, type OutcomeTab } from "./imports-search";
 import { ItemList } from "./item-list";
-import { AskedProgress, forgetAsked, Rematched, rememberMatched, useUnanswered, WithoutSource } from "./sources";
+import { AskedProgress, forgetAsked, Rematched, rememberMatched, WithoutSource } from "./sources";
 import { StartError } from "./start-error";
+
+/** How often a running import is read, in milliseconds. */
+export const POLL = { ms: 5000 };
+
+const gone = (error: unknown) => error instanceof ApiError && error.status === 404;
 
 /**
  * One import: what the backup or list holds, how far matching or applying is, what apply did, and each
@@ -79,10 +84,14 @@ export function ImportPreview({
   outcome: OutcomeTab | undefined;
   onOutcome: (outcome: OutcomeTab) => void;
 }) {
-  const query = useQuery(importQuery(importId));
+  const query = useQuery({
+    ...importQuery(importId),
+    // No event says that a running import was removed elsewhere, so it's read now and then.
+    refetchInterval: ({ state }) => (state.data && isRunning(state.data.state) && !gone(state.error) ? POLL.ms : false),
+  });
   const { store, picks } = useAnswers(importId);
-  const { count: unanswered, known } = useUnanswered(query.data);
-  if (query.error) {
+  // A reading that fails on the way leaves what was read before.
+  if (query.error && (!query.data || gone(query.error))) {
     return (
       <>
         <BackLink />
@@ -92,6 +101,8 @@ export function ImportPreview({
   }
   if (!query.data) return <Loading />;
   const item = query.data;
+  // While it runs, matching again is refused and the count is about to change.
+  const unanswered = isRunning(item.state) ? 0 : (item.source_unanswered ?? 0);
   const counts = new Map(item.outcomes.map((o) => [o.outcome, o.series]));
   const list = isList(item);
   const draft = item.state === "draft";
@@ -127,7 +138,7 @@ export function ImportPreview({
         <PreviewPanel item={item} />
         <ApplyPanel item={item} store={store} />
         <Report item={item} />
-        <Rematched item={item} left={known ? unanswered : undefined} />
+        <Rematched item={item} left={unanswered} />
         <WithoutSource item={item} />
         <Waiting item={item} />
         {draft ? null : <Totals item={item} />}

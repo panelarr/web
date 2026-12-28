@@ -2,7 +2,7 @@
 
 import { Link } from "@tanstack/react-router";
 import { TriangleAlert } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -73,7 +73,14 @@ export function ItemRow({
   // Skipped, a series can't go back to the work it has no catalogue entry for.
   const noEntry = matched && !row.entry_id && !!row.work_id;
   const [leaving, setLeaving] = useState(false);
-  const skip = () => store.answer(row, {}, true);
+  // Skipping takes away or disables the button that was pressed: the focus stays on the row.
+  const body = useRef<HTMLDivElement>(null);
+  const confirmed = useRef(false);
+  const skip = () => {
+    confirmed.current = true;
+    store.answer(row, {}, true);
+    body.current?.focus();
+  };
   const unfinished = isUnfinishedList(item);
   const summary = [
     ...(list
@@ -115,7 +122,7 @@ export function ItemRow({
     readThrough > row.highest_chapter &&
     !row.message?.includes(SERVER_WARNING);
   return (
-    <div className="grid gap-2 px-4 py-3 text-sm">
+    <div ref={body} tabIndex={-1} className="grid gap-2 px-4 py-3 text-sm">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <p className="font-medium [overflow-wrap:anywhere]">
@@ -208,7 +215,11 @@ export function ItemRow({
               size="sm"
               disabled={onItsWay}
               aria-label={`Don't import ${row.title}`}
-              onClick={() => (noEntry ? setLeaving(true) : skip())}
+              onClick={() => {
+                confirmed.current = false;
+                if (noEntry) setLeaving(true);
+                else skip();
+              }}
             >
               Don't import
             </Button>
@@ -244,7 +255,13 @@ export function ItemRow({
       ) : null}
       {noEntry ? (
         <AlertDialog open={leaving} onOpenChange={setLeaving}>
-          <AlertDialogContent>
+          <AlertDialogContent
+            onCloseAutoFocus={(event) => {
+              if (!confirmed.current) return;
+              event.preventDefault();
+              body.current?.focus();
+            }}
+          >
             <AlertDialogHeader>
               <AlertDialogTitle className="[overflow-wrap:anywhere]">Don't import {row.title}?</AlertDialogTitle>
               <AlertDialogDescription>
@@ -299,7 +316,7 @@ function SaveState({ pick, doubt, onRetry }: { pick: Pick; doubt: boolean; onRet
         : pick.status === "waiting"
           ? "The source is busy: this will be sent again."
           : pick.status === "saved"
-            ? "Saved"
+            ? (pick.error ?? "Saved")
             : "Not saved yet"}
     </p>
   );

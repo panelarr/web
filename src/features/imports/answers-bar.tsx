@@ -78,23 +78,27 @@ export function AnswersBar({
         <div className="grid gap-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <p className="min-w-0 flex-1 basis-40 text-sm font-medium" role="status">
-              A source is busy: sending {plural(busy.left, "answer")} again
-              {busy.total > busy.left
-                ? ` (${formatNumber(busy.total - busy.left)} of ${formatNumber(busy.total)} done)`
-                : ""}
-              …
+              {busy.stopping
+                ? "Stopping…"
+                : `A source is busy: sending ${plural(busy.left, "answer")} again${
+                    busy.total > busy.left
+                      ? ` (${formatNumber(busy.total - busy.left)} of ${formatNumber(busy.total)} done)`
+                      : ""
+                  }…`}
             </p>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                // The button goes away with what it stops: the focus stays on the answers.
-                bar.current?.focus();
-                store.stop();
-              }}
-            >
-              Stop
-            </Button>
+            {busy.stopping ? null : (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  // The button goes away with what it stops: the focus stays on the answers.
+                  bar.current?.focus();
+                  store.stop();
+                }}
+              >
+                Stop
+              </Button>
+            )}
           </div>
           <Progress
             value={Math.round(((busy.total - busy.left) / busy.total) * 100)}
@@ -146,7 +150,13 @@ export function AnswersBar({
           </Button>
         ) : null}
         {picked.length > 0 ? (
-          <Button size="sm" disabled={saving > 0} onClick={() => void send()}>
+          <Button
+            size="sm"
+            // Large text on a small phone: the words wrap, the page doesn't widen.
+            className="h-auto min-h-8 max-w-full py-1.5 whitespace-normal"
+            disabled={saving > 0}
+            onClick={() => void send()}
+          >
             {saving > 0 ? <Loader2 className="animate-spin" aria-hidden /> : null}
             {adds > 0 ? `Add ${countItems(item, adds)} to library` : "Save answers"}
           </Button>
