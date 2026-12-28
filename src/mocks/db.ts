@@ -16,6 +16,7 @@
 //   joins           like ready, with titles the library has twice, to be joined
 //   matching        like ready, with series without metadata to match to the catalogue
 //   matching-fixer  the same, signed in as a user who may fix matches
+//   silent-source   like ready, with sources that don't answer, or are busy, during an import
 //
 // In the browser, pick one with `?mock=<scenario>`; it lasts for the tab (sessionStorage).
 import type { components } from "@/api/schema.gen";
@@ -36,7 +37,7 @@ import { initialStorages } from "./downloads";
 import { initialDuplicates } from "./duplicates";
 import { type EntryMatchState, initialEntryMatches, seedMatching } from "./entry-matches";
 import type { OwnRetries } from "./image-retries";
-import type { MockImport } from "./imports";
+import type { ImportFaults, MockImport } from "./imports";
 import { initialJobs, initialMetaJobs, initialPluginJobs, initialRuns, initialTasks, type JobsState } from "./jobs";
 import { initialJoins, type JoinsState, seedJoins } from "./joins";
 import { initialMetaSyncRuns, initialSearchEngine } from "./meta";
@@ -60,6 +61,7 @@ export const SCENARIOS = [
   "joins",
   "matching",
   "matching-fixer",
+  "silent-source",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
@@ -142,6 +144,8 @@ export interface MockDb extends JobsState, NetworkState, JoinsState, EntryMatchS
   imageRetries: Record<string, OwnRetries>;
   /** Every user's imports from other apps' backups. */
   imports: MockImport[];
+  /** Sources that don't answer or are busy during imports (the silent-source scenario). */
+  importFaults?: ImportFaults;
   /** Series some import applied, per user ("user|source|key"): applying them again changes nothing. */
   importedSeries?: string[];
   /** Single sign-on's settings; undefined when it's off (the default). */
@@ -286,6 +290,8 @@ export function createDb(scenario: Scenario = "ready"): MockDb {
           },
         },
       };
+    case "silent-source":
+      return { ...ready, importFaults: { unanswered: [33], silent: [0, 1, 2], stillSilent: [2], busy: 2 } };
     case "joins":
       seedJoins(ready);
       return ready;

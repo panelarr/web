@@ -23,6 +23,8 @@ export interface MockImport {
   previewed: boolean;
   /** Series apply has gone through, in the backup's order: a resumed apply goes on from here. */
   applied: number;
+  /** While asking sources again: the series still to ask. */
+  asking?: number[];
 }
 
 /** What the mock needs from the rest of the mock server (set by `importOperations`). */
@@ -43,6 +45,23 @@ const PER_TICK = 12;
 const APPLY_PER_TICK = 5;
 /** Last-read times in the future the mock's apply caps, once. */
 const CLAMPED = 2;
+
+/** The server's messages for a series whose source didn't answer: in the preview, and applying. */
+export const WHY_NO_ANSWER =
+  "the source didn't answer for this series, so only the backup's title was looked up: choose the work, or match again later";
+export const WHY_UNAVAILABLE = "the source didn't answer, so the series isn't attached; chapters are placed by number";
+
+/** Sources misbehaving: set by tests, and by the `silent-source` scenario. */
+export interface ImportFaults {
+  /** Series of an uploaded backup that need a choice because their source didn't answer. */
+  unanswered: number[];
+  /** Series whose source doesn't answer while applying: imported without it. */
+  silent: number[];
+  /** Of those, the ones that don't answer the next "Ask the sources again" either. */
+  stillSilent: number[];
+  /** How many calls that need a source are refused as `source_busy` from now on. */
+  busy: number;
+}
 
 /** The server's messages for a series apply kept something for. */
 export const WHY_MAY_NOT_ATTACH =
@@ -241,6 +260,7 @@ function view(found: MockImport): S["Import"] {
     revision: revisionOf(found),
     outcomes: outcomesOf(found),
     results: resultsOf(found),
+    without_source: found.items.filter((item) => item.without_source).length,
     ...(waiting ? { waiting } : {}),
   };
 }
@@ -273,6 +293,19 @@ export function tickImports(d: MockDb): boolean {
         imp.summary = { ...imp.summary, package_hints: packageHints(found.items) };
         emit("import.finished", { import_id: imp.id, state: imp.state });
       }
+    } else if (imp.state === "applying" && found.asking) {
+      const now = found.asking.splice(0, APPLY_PER_TICK);
+      for (const idx of now) askAgain(d, found, idx);
+      const total = found.items.filter((item) => item.applied_at).length;
+      imp.progress = { done: total - found.asking.length, total };
+      changed = true;
+      emit("import.progress", { import_id: imp.id, done: imp.progress.done, total });
+      if (found.asking.length === 0) {
+        delete found.asking;
+        imp.state = "done";
+        imp.finished_at = new Date().toISOString();
+        emit("import.finished", { import_id: imp.id, state: imp.state });
+      }
     } else if (imp.state === "applying") {
       const user = d.users.find((u) => u.id === found.user_id);
       const end = Math.min(found.items.length, found.applied + perTick(found.items.length, APPLY_PER_TICK));
@@ -291,6 +324,20 @@ export function tickImports(d: MockDb): boolean {
     }
   }
   return changed;
+}
+
+/** Asks a series' source again, as the server does: it is attached, or stays for another try. */
+function askAgain(d: MockDb, found: MockImport, idx: number): void {
+  const item = found.items[idx];
+  if (!item?.without_source) return;
+  const faults = d.importFaults;
+  if (faults?.stillSilent.includes(idx)) {
+    faults.stillSilent = faults.stillSilent.filter((i) => i !== idx);
+    return;
+  }
+  delete item.without_source;
+  delete item.message;
+  item.source_id = SOURCES.find((s) => s.compat === item.source_compat_id)?.id;
 }
 
 /** The user's series some import of theirs applied already (by source and series key). */
@@ -337,7 +384,13 @@ function applyItem(d: MockDb, found: MockImport, user: S["User"], item: S["Impor
   item.unplaced = item.idx % 10 === 7 ? 1 : 0;
   item.placed = Math.max(0, item.chapters - item.pending - item.unplaced);
   const mayAttach = user.role === "admin" || user.grants.may_add || user.grants.may_manage_matches;
+  const silent = d.importFaults?.silent.includes(item.idx) && !!item.source_id;
+  if (silent) {
+    item.without_source = true;
+    delete item.source_id;
+  }
   const messages = [
+    silent ? WHY_UNAVAILABLE : "",
     item.source_id && !mayAttach ? WHY_MAY_NOT_ATTACH : "",
     item.outcome === "ready" && item.idx === 4 ? WHY_KEPT_OTHER : "",
     item.unplaced > 0 ? `${item.unplaced} chapters couldn't be placed: Panelarr has no such chapters` : "",
@@ -398,6 +451,10 @@ export async function receiveBackup(user: S["User"], bytes: Uint8Array): Promise
   const refused = roomFor(mineAll);
   if (refused) return refused;
   const items = backupItems();
+  for (const idx of d.importFaults?.unanswered ?? []) {
+    const item = items[idx];
+    if (item?.outcome === "needs_choice") item.message = WHY_NO_ANSWER;
+  }
   const found: MockImport = {
     user_id: user.id,
     sha256: sha,
@@ -436,6 +493,17 @@ function noSuchEntry(): Response {
   );
 }
 
+const BUSY = "the source is busy; try again shortly";
+
+/** Only a choice made after apply reads the series at its source, so only that can find it busy. */
+function sourceIsBusy(found: MockImport, choices: ReadonlyArray<{ entry_id?: string }>): boolean {
+  const faults = db().importFaults;
+  const reads = found.import.state === "done" && choices.some((choice) => choice.entry_id);
+  if (!faults || faults.busy <= 0 || !reads) return false;
+  faults.busy--;
+  return true;
+}
+
 /**
  * Sets the work of a series by hand, or skips it, as the server does: the choice waits for
  * apply, or is applied at once when the import was applied already.
@@ -464,7 +532,9 @@ function resolveItem(found: MockImport, user: S["User"], idx: number, body: S["I
     commit();
     return HttpResponse.json(item);
   }
-  if (!(item.result === "skipped" || (!item.result && ["needs_choice", "not_found"].includes(item.outcome)))) {
+  // A series that goes to a work without a metadata entry takes one in one step.
+  const bare = !item.result && !!item.work_id && !item.entry_id;
+  if (!(bare || item.result === "skipped" || (!item.result && ["needs_choice", "not_found"].includes(item.outcome)))) {
     return itemState();
   }
   const entry = CATALOG.find((e) => e.id === body.entry_id);
@@ -798,11 +868,16 @@ export function importOperations(requireUser: () => S["User"] | Response, given:
       const imp = found.import;
       const body = (await request.json()) as S["ImportRematch"];
       const outcomes: string[] = body.outcomes ?? ["not_found"];
-      const refusedOnly = outcomes.every((outcome) => outcome === "not_allowed");
-      if (imp.state === "draft" || (imp.format !== "list" && !refusedOnly)) {
+      const backup = imp.format !== "list";
+      if (imp.state === "draft" || (backup && outcomes.includes("not_found"))) {
         return problem(409, "import_state", "Not in that state", "only a list can be matched again");
       }
-      const open = found.items.filter((item) => !item.result && outcomes.includes(item.outcome));
+      const open = found.items.filter(
+        (item) =>
+          !item.result &&
+          outcomes.includes(item.outcome) &&
+          (!backup || item.outcome !== "needs_choice" || item.message === WHY_NO_ANSWER),
+      );
       if (open.length === 0) {
         return problem(409, "import_nothing_to_match", "Nothing to match", "no item with these outcomes is left");
       }
@@ -826,7 +901,12 @@ export function importOperations(requireUser: () => S["User"] | Response, given:
       }
       const { choices } = (await request.json()) as S["ResolveImportItemsRequest"];
       const results: S["ImportChoiceResult"][] = [];
+      const busy = sourceIsBusy(found, choices);
       for (const { idx, ...choice } of choices) {
+        if (busy && choice.entry_id) {
+          results.push({ idx, status: "refused", code: "source_busy", message: BUSY });
+          continue;
+        }
         const response = resolveItem(found, user, idx, choice);
         if (response.ok) {
           results.push({ idx, status: choice.skip ? "skipped" : "resolved" });
@@ -918,6 +998,7 @@ export function importOperations(requireUser: () => S["User"] | Response, given:
         return problem(409, "import_not_running", "Not running", "the import isn't running");
       }
       imp.state = "cancelled";
+      delete found.asking;
       imp.finished_at = new Date().toISOString();
       emit("import.finished", { import_id: imp.id, state: imp.state });
       commit();
@@ -932,7 +1013,39 @@ export function importOperations(requireUser: () => S["User"] | Response, given:
       if (!body.skip && !body.entry_id) {
         return problem(400, "invalid_request", "Invalid request", "entry_id or skip: required");
       }
+      if (sourceIsBusy(found, [body])) {
+        const refused = problem(429, "source_busy", "Source busy", BUSY);
+        refused.headers.set("Retry-After", "1");
+        return refused;
+      }
       return resolveItem(found, user, Number(params.idx), body);
+    }),
+    op("post", "/me/imports/{id}/attach", ({ params }) => {
+      const found = mine(params.id);
+      if (found instanceof Response) return found;
+      const user = requireUser();
+      if (user instanceof Response) return user;
+      const imp = found.import;
+      if (RUNNING.includes(imp.state)) {
+        return problem(409, "import_running", "An import is running", "an import of yours is running");
+      }
+      if (!["done", "cancelled", "failed"].includes(imp.state) || found.applied < found.items.length) {
+        return problem(409, "import_state", "Not in that state", "only an applied import can ask its sources again");
+      }
+      if (user.role !== "admin" && !user.grants.may_add && !user.grants.may_manage_matches) {
+        return problem(422, "not_allowed", "Not allowed", "your account may not add works or fix matches");
+      }
+      const open = found.items.filter((item) => item.without_source).map((item) => item.idx);
+      if (open.length === 0) {
+        return problem(409, "import_nothing_to_attach", "Nothing to attach", "no series is without its source");
+      }
+      found.asking = open;
+      imp.state = "applying";
+      delete imp.finished_at;
+      const total = found.items.filter((item) => item.applied_at).length;
+      imp.progress = { done: total - open.length, total };
+      commit();
+      return HttpResponse.json(view(found), { status: 202 });
     }),
   ];
 }

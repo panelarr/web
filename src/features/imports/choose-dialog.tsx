@@ -55,13 +55,23 @@ export function ChooseDialog({
 
   const resolve = useMutation({
     mutationFn: async (want: Choice) => {
-      const { item: resolved, error } = await store.choose(row, want, item.state === "preview");
+      const { item: resolved, error, left } = await store.choose(row, want, item.state === "preview");
+      // A busy source isn't a refusal: the choice is kept and sent again.
+      if (isApiError(error, "source_busy")) {
+        store.later(row, want, left, error.retryAfter);
+        return "later" as const;
+      }
       if (error) throw error;
       return resolved;
     },
     // The series may move to another tab, and the import's counts change.
     onSettled: () => void invalidateImports(queryClient),
     onSuccess: (resolved, want) => {
+      if (resolved === "later") {
+        toast.info(`The source is busy: your choice for ${row.title} is sent again in a moment.`);
+        onOpenChange(false);
+        return;
+      }
       onChanged();
       toast.success(
         !want.entryId
@@ -267,6 +277,16 @@ function ResolveError({ error }: { error: unknown }) {
         <AlertDescription>
           It stopped before every title was matched: close this and preview the list again, then choose. Skipping works
           already for the titles that were matched.
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  if (code === "source_failed") {
+    return (
+      <Alert variant="destructive">
+        <AlertTitle>The source didn't answer</AlertTitle>
+        <AlertDescription className="[overflow-wrap:anywhere]">
+          Nothing changed. Choose again later. {errorMessage(error)}
         </AlertDescription>
       </Alert>
     );

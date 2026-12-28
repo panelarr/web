@@ -3,6 +3,7 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useSyncExternalStore } from "react";
+import { toast } from "sonner";
 import { api } from "@/api/client";
 import { ApiError, errorMessage, isApiError, NETWORK_ERROR } from "@/api/errors";
 import { appliesAtOnce, type Import, type ImportItem, importQuery } from "./imports";
@@ -13,6 +14,16 @@ import { appliesAtOnce, type Import, type ImportItem, importQuery } from "./impo
 
 /** The most choices one `items/resolve` call takes. */
 const MAX_CHOICES = 100;
+
+/**
+ * How long to wait before choices refused as `source_busy` are sent again, in milliseconds. There
+ * are as many rounds as waits: after that many in a row in which none got through, the web app
+ * gives up. A round in which some did starts the count again.
+ */
+export const RESEND = { delays: [3000, 6000, 12_000, 24_000] };
+
+const STAYED_BUSY = "The source stayed busy.";
+const STOPPED = "The source was busy, and you stopped sending it again.";
 
 /** A catalogue entry, or none to skip the title. */
 export interface Choice {
@@ -31,7 +42,10 @@ export interface Pick {
   want: Choice;
   /** What the server has for the title; undefined while it's unanswered. */
   had: Choice | undefined;
-  status: "picked" | "saving" | "saved" | "failed";
+  /** `waiting`: its source was busy, and the web app will send it again. */
+  status: "picked" | "saving" | "waiting" | "saved" | "failed";
+  /** It was sent for good and only the source was in the way: trying again sends it at once. */
+  confirmed?: boolean | undefined;
   error?: string | undefined;
   /** When the server took it: rows read after that are newer than the answer. */
   savedAt?: number | undefined;
@@ -157,7 +171,8 @@ export async function changeChoice(
       return { item: await send({ skip: true }), left: want };
     }
     if (before?.entryId === want.entryId && !before.unapplied) return { left };
-    if (before && !isSkip(before)) {
+    // A series without metadata takes an entry in one step: skipped first, it could lose its work.
+    if (before?.entryId) {
       try {
         await send({ skip: true });
         left = {};
@@ -222,6 +237,12 @@ export class AnswerStore {
    * picks: discarding an answer doesn't tell what the server has.
    */
   private doubts: ReadonlySet<number> = new Set();
+  /** Titles a busy source refused since the last time nothing was waiting: what progress counts. */
+  private readonly held = new Set<number>();
+  private resending = false;
+  private stopped = false;
+  private retryAfter = 0;
+  private wake: (() => void) | undefined;
 
   constructor(
     private readonly queryClient: QueryClient,
@@ -252,6 +273,31 @@ export class AnswerStore {
   }
   doubtful(): number {
     return this.doubts.size;
+  }
+
+  /** Choices a busy source refused that are still on their way. */
+  busy(): { left: number; total: number } | undefined {
+    const statuses = [...this.held].map((idx) => this.picks.get(idx)?.status);
+    const left = statuses.filter((s) => s === "waiting" || s === "saving").length;
+    return this.resending && left > 0 ? { left, total: this.held.size } : undefined;
+  }
+
+  waiting(): number {
+    return this.waitingIdxs().length;
+  }
+
+  /** Stops sending again: what waits stays unsaved, with "Try again". */
+  stop() {
+    this.stopped = true;
+    this.giveUp(STOPPED);
+    this.wake?.();
+  }
+
+  /** One title's choice from the dialog that a busy source refused. */
+  later(row: ImportItem, want: Choice, had: Choice | undefined, retryAfter?: number) {
+    this.stopped = false;
+    this.put([[row.idx, this.hold(row.idx, { title: row.title, want, had, status: "waiting" }, retryAfter)]]);
+    void this.resend();
   }
 
   /** Reads the titles in doubt again, so the page says what the server has. */
@@ -319,16 +365,23 @@ export class AnswerStore {
     }
     // A row on screen may be older than what was saved from it.
     const had = before ? before.had : choiceOf(row);
+    this.stopped = false;
     this.put([[row.idx, { title: row.title, want, had, status: saveNow ? "saving" : "picked" }]]);
     if (saveNow) void this.save(row.idx);
   }
 
   retry(saveNow: boolean) {
+    this.stopped = false;
+    // Those only a busy source held up were confirmed already: they go again together.
+    const confirmed: number[] = [];
     for (const [idx, pick] of this.picks) {
       if (pick.status !== "failed") continue;
+      const together = !saveNow && pick.confirmed;
+      if (together) confirmed.push(idx);
       this.put([[idx, { ...pick, error: undefined, status: saveNow ? "saving" : "picked" }]]);
       if (saveNow) void this.save(idx);
     }
+    if (confirmed.length > 0) void this.send(confirmed).then(() => this.resend());
   }
 
   discard(idxs: Iterable<number>) {
@@ -350,10 +403,20 @@ export class AnswerStore {
 
   /** Sends all picked answers, a call's worth at a time. */
   async sendPicked(): Promise<{ resolved: number; skipped: number; refused: number }> {
-    const picked = [...this.picks].filter(([, p]) => p.status === "picked");
+    this.stopped = false;
+    const total = await this.send([...this.picks].filter(([, p]) => p.status === "picked").map(([idx]) => idx));
+    void this.resend();
+    return total;
+  }
+
+  private async send(idxs: number[]): Promise<{ resolved: number; skipped: number; refused: number }> {
+    const picked = idxs.flatMap((idx): Array<[number, Pick]> => {
+      const pick = this.picks.get(idx);
+      return pick ? [[idx, pick]] : [];
+    });
     this.put(picked.map(([idx, p]) => [idx, { ...p, status: "saving" }]));
     // A call for many can't replace an entry: those go one by one, as do titles to read first.
-    const single = picked.filter(([idx, p]) => (p.had && !isSkip(p.had)) || this.doubts.has(idx)).map(([idx]) => idx);
+    const single = picked.filter(([idx, p]) => p.had?.entryId || this.doubts.has(idx)).map(([idx]) => idx);
     const chosen = picked.filter(([idx]) => !single.includes(idx));
     const total = { resolved: 0, skipped: 0, refused: 0 };
     const count = (want: Choice) => {
@@ -380,6 +443,10 @@ export class AnswerStore {
           data.results.flatMap((result): Array<[number, Pick]> => {
             const pick = this.picks.get(result.idx);
             if (!pick) return [];
+            if (result.code === "source_busy") {
+              total.refused--;
+              return [[result.idx, this.hold(result.idx, pick)]];
+            }
             return result.status === "refused"
               ? [[result.idx, { ...pick, status: "failed", error: refusal(result.code, result.message) }]]
               : [[result.idx, { ...pick, status: "saved", had: pick.want, savedAt: Date.now() }]];
@@ -437,11 +504,70 @@ export class AnswerStore {
         this.put([[idx, { ...now, had: left }]]);
         continue;
       }
+      if (isApiError(error, "source_busy")) {
+        this.put([[idx, this.hold(idx, { ...now, had: left }, error.retryAfter)]]);
+        break;
+      }
       const why = error ? failure(error, doubt) : undefined;
       this.put([[idx, { ...now, had: left, status: error ? "failed" : "saved", error: why, savedAt: Date.now() }]]);
     }
     this.running.delete(idx);
     if (sent) refresh(this.queryClient);
+    if (this.picks.get(idx)?.status === "waiting") void this.resend();
+  }
+
+  /** A choice a busy source refused: it waits for the next round, unless you stopped them. */
+  private hold(idx: number, pick: Pick, retryAfter = 0): Pick {
+    this.held.add(idx);
+    this.retryAfter = Math.max(this.retryAfter, retryAfter);
+    return this.stopped
+      ? { ...pick, status: "failed", error: STOPPED, confirmed: true }
+      : { ...pick, status: "waiting", error: undefined };
+  }
+
+  private waitingIdxs(): number[] {
+    return [...this.picks].filter(([, p]) => p.status === "waiting").map(([idx]) => idx);
+  }
+
+  private giveUp(error: string) {
+    this.put(
+      this.waitingIdxs().map((idx) => [
+        idx,
+        { ...(this.picks.get(idx) as Pick), status: "failed", error, confirmed: true },
+      ]),
+    );
+  }
+
+  /** Sends what waits for a busy source, round by round, until none is left or it gives up. */
+  private async resend() {
+    if (this.resending || this.waiting() === 0) return;
+    this.resending = true;
+    this.emit(new Map(this.picks));
+    let idle = 0;
+    while (this.waiting() > 0) {
+      const delay = Math.max(RESEND.delays[idle] ?? 0, this.retryAfter * 1000);
+      this.retryAfter = 0;
+      await new Promise<void>((done) => {
+        const timer = setTimeout(done, delay);
+        this.wake = () => {
+          clearTimeout(timer);
+          done();
+        };
+      });
+      // Signed out meanwhile: nothing of this user's is sent any more.
+      if (!this.live()) return;
+      const idxs = this.waitingIdxs();
+      if (idxs.length === 0) break;
+      this.put(idxs.map((idx) => [idx, { ...(this.picks.get(idx) as Pick), status: "picked" }]));
+      await this.send(idxs);
+      idle = this.waiting() < idxs.length ? 0 : idle + 1;
+      if (idle >= RESEND.delays.length) this.giveUp(STAYED_BUSY);
+    }
+    const sent = [...this.held].filter((idx) => this.picks.get(idx)?.status === "saved").length;
+    if (sent > 0 && sent === this.held.size) toast.success(`Sent everything a busy source held up (${sent}).`);
+    this.held.clear();
+    this.resending = false;
+    this.emit(new Map(this.picks));
   }
 
   private mark(idx: number, doubt: boolean | undefined) {
@@ -497,6 +623,8 @@ export function useAnswers(importId: string) {
 
 /** Deleting an import takes its answers along. */
 export function forgetAnswers(queryClient: QueryClient, importId: string) {
-  queryClient.getQueryData<AnswerStore>(answersKey(importId))?.discardUnsent();
+  const store = queryClient.getQueryData<AnswerStore>(answersKey(importId));
+  store?.stop();
+  store?.discardUnsent();
   queryClient.removeQueries({ queryKey: answersKey(importId) });
 }

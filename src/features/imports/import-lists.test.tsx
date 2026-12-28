@@ -276,7 +276,7 @@ describe("a list's titles", () => {
     expect(screen.queryByText(/can't be changed/)).not.toBeInTheDocument();
   });
 
-  it("says how to get a series without metadata back after another work was refused", async () => {
+  it("leaves a series without metadata as it was when another work is refused", async () => {
     const created = seedList(db(), adminId());
     const item = stored(0);
     if (!item) throw new Error("no title");
@@ -301,7 +301,9 @@ describe("a list's titles", () => {
     await userEvent.click(await within(dialog).findByRole("button", { name: "Choose Glass Sea" }));
     await within(dialog).findByText("your account may not add works");
     await userEvent.keyboard("{Escape}{Escape}");
-    await waitFor(() => expect(rowOf("Harbor Lights")).toHaveTextContent("import the file again"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(stored(0)?.result).toBeUndefined();
+    expect(rowOf("Harbor Lights")).toHaveTextContent("Goes to your series without metadata");
     expect(within(rowOf("Harbor Lights")).getByRole("link", { name: "your series without metadata" })).toBeVisible();
   });
 

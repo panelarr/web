@@ -47,6 +47,7 @@ export function ItemRow({
   const list = isList(item);
   const details = row.list;
   const running = isRunning(item.state);
+  const onItsWay = pick?.status === "saving" || pick?.status === "waiting";
   const choosable = canChoose(row) && !running;
   const answerable = askable && choosable && !row.result;
   // What the title gets as far as the page knows: a saved answer is newer than the row.
@@ -133,7 +134,7 @@ export function ItemRow({
             variant="outline"
             size="sm"
             className="shrink-0"
-            disabled={pick?.status === "saving"}
+            disabled={onItsWay}
             aria-label={`Choose the work for ${row.title}`}
             onClick={() => setChoosing(true)}
           >
@@ -156,9 +157,8 @@ export function ItemRow({
           </Link>
         </p>
       ) : row.result === "skipped" && !row.entry_id && row.work_id ? (
-        // The server has no way to choose such a series again for a title once skipped.
         <p className="text-xs">
-          To put this back on{" "}
+          Was going to{" "}
           <Link
             to="/works/$workId"
             params={{ workId: row.work_id }}
@@ -166,7 +166,6 @@ export function ItemRow({
           >
             your series without metadata
           </Link>
-          , import the file again.
         </p>
       ) : null}
       {changeable ? (
@@ -175,7 +174,7 @@ export function ItemRow({
             <Button
               variant="outline"
               size="sm"
-              disabled={pick?.status === "saving"}
+              disabled={onItsWay}
               aria-label={`Change the work for ${row.title}`}
               onClick={() => setChoosing(true)}
             >
@@ -186,7 +185,7 @@ export function ItemRow({
             <Button
               variant="outline"
               size="sm"
-              disabled={pick?.status === "saving"}
+              disabled={onItsWay}
               aria-label={`Don't import ${row.title}`}
               onClick={() => store.answer(row, {}, true)}
             >
@@ -196,7 +195,7 @@ export function ItemRow({
             <Button
               variant="outline"
               size="sm"
-              disabled={pick?.status === "saving"}
+              disabled={onItsWay}
               aria-label={`Import ${row.title} after all`}
               onClick={() => store.answer(row, { entryId }, true)}
             >
@@ -212,7 +211,7 @@ export function ItemRow({
         <SaveState
           pick={pick}
           doubt={store.inDoubt(row.idx)}
-          onRetry={() => store.answer(row, pick.want, !appliesAtOnce(item))}
+          onRetry={() => store.answer(row, pick.want, !appliesAtOnce(item) || pick.confirmed === true)}
         />
       ) : null}
       {choosing ? (
@@ -249,7 +248,13 @@ function SaveState({ pick, doubt, onRetry }: { pick: Pick; doubt: boolean; onRet
   }
   return (
     <p role="status" className="text-xs text-muted-foreground">
-      {pick.status === "saving" ? "Saving…" : pick.status === "saved" ? "Saved" : "Not saved yet"}
+      {pick.status === "saving"
+        ? "Saving…"
+        : pick.status === "waiting"
+          ? "The source is busy: this will be sent again."
+          : pick.status === "saved"
+            ? "Saved"
+            : "Not saved yet"}
     </p>
   );
 }
@@ -273,7 +278,8 @@ function Answers({
   const answer = pick?.want;
   const skipped = answer !== undefined && answer.entryId === undefined;
   // An answer the server has can be changed, not taken back.
-  const sent = doubt || (pick !== undefined && (pick.had !== undefined || pick.status === "saving"));
+  const sent =
+    doubt || (pick !== undefined && (pick.had !== undefined || pick.status === "saving" || pick.status === "waiting"));
   if (skipOnly || row.candidates.length === 0) {
     return (
       <label className={`${option} justify-self-start`}>
