@@ -24,6 +24,7 @@ export const RESEND = { delays: [3000, 6000, 12_000, 24_000] };
 
 const STAYED_BUSY = "The source stayed busy.";
 const STOPPED = "The source was busy, and you stopped sending it again.";
+const NOT_SENT = "Not sent: you stopped before its turn.";
 
 /** A catalogue entry, or none to skip the title. */
 export interface Choice {
@@ -240,7 +241,12 @@ export class AnswerStore {
   /** Titles a busy source refused since the last time nothing was waiting: what progress counts. */
   private readonly held = new Set<number>();
   private resending = false;
-  private stopped = false;
+  /** Titles a round has taken up and not sent yet: stopping takes them back. */
+  private readonly queued = new Set<number>();
+  /** Titles in a call that adds to the library: their answer can't change until it's back. */
+  private readonly sending = new Set<number>();
+  /** How often the user stopped: a call knows whether that happened while it was out. */
+  private stops = 0;
   private retryAfter = 0;
   private wake: (() => void) | undefined;
 
@@ -275,6 +281,11 @@ export class AnswerStore {
     return this.doubts.size;
   }
 
+  /** Whether this title's answer is in a call right now that adds to the library. */
+  locked(idx: number): boolean {
+    return this.sending.has(idx);
+  }
+
   /** Choices a busy source refused that are still on their way. */
   busy(): { left: number; total: number } | undefined {
     const statuses = [...this.held].map((idx) => this.picks.get(idx)?.status);
@@ -286,16 +297,30 @@ export class AnswerStore {
     return this.waitingIdxs().length;
   }
 
-  /** Stops sending again: what waits stays unsaved, with "Try again". */
+  /**
+   * Ends every round at once: what waits or didn't have its turn stays unsaved, with "Try
+   * again". The call under way is finished, and its outcome shows.
+   */
   stop() {
-    this.stopped = true;
-    this.giveUp(STOPPED);
+    this.stops++;
+    const unsent = [...this.queued].filter((idx) => !this.running.has(idx) && this.picks.get(idx)?.status === "saving");
+    this.queued.clear();
+    this.put(
+      [...unsent, ...this.waitingIdxs()].map((idx) => [
+        idx,
+        {
+          ...(this.picks.get(idx) as Pick),
+          status: "failed",
+          error: this.held.has(idx) ? STOPPED : NOT_SENT,
+          confirmed: true,
+        },
+      ]),
+    );
     this.wake?.();
   }
 
   /** One title's choice from the dialog that a busy source refused. */
   later(row: ImportItem, want: Choice, had: Choice | undefined, retryAfter?: number) {
-    this.stopped = false;
     this.put([[row.idx, this.hold(row.idx, { title: row.title, want, had, status: "waiting" }, retryAfter)]]);
     void this.resend();
   }
@@ -365,13 +390,13 @@ export class AnswerStore {
     }
     // A row on screen may be older than what was saved from it.
     const had = before ? before.had : choiceOf(row);
-    this.stopped = false;
+    // A new answer isn't the one the busy source held up.
+    this.held.delete(row.idx);
     this.put([[row.idx, { title: row.title, want, had, status: saveNow ? "saving" : "picked" }]]);
     if (saveNow) void this.save(row.idx);
   }
 
   retry(saveNow: boolean) {
-    this.stopped = false;
     // Those only a busy source held up were confirmed already: they go again together.
     const confirmed: number[] = [];
     for (const [idx, pick] of this.picks) {
@@ -403,101 +428,143 @@ export class AnswerStore {
 
   /** Sends all picked answers, a call's worth at a time. */
   async sendPicked(): Promise<{ resolved: number; skipped: number; refused: number }> {
-    this.stopped = false;
     const total = await this.send([...this.picks].filter(([, p]) => p.status === "picked").map(([idx]) => idx));
     void this.resend();
     return total;
   }
 
   private async send(idxs: number[]): Promise<{ resolved: number; skipped: number; refused: number }> {
-    const picked = idxs.flatMap((idx): Array<[number, Pick]> => {
-      const pick = this.picks.get(idx);
-      return pick ? [[idx, pick]] : [];
-    });
-    this.put(picked.map(([idx, p]) => [idx, { ...p, status: "saving" }]));
+    this.put(
+      idxs.flatMap((idx): Array<[number, Pick]> => {
+        const pick = this.picks.get(idx);
+        return pick ? [[idx, { ...pick, status: "saving" }]] : [];
+      }),
+    );
+    // The answers this round is about. One changed, stopped or dropped before its turn is left out.
+    const taken = new Map(idxs.map((idx) => [idx, this.picks.get(idx)]));
+    const ours = (idx: number) => this.picks.get(idx)?.status === "saving" && this.picks.get(idx) === taken.get(idx);
     // A call for many can't replace an entry: those go one by one, as do titles to read first.
-    const single = picked.filter(([idx, p]) => p.had?.entryId || this.doubts.has(idx)).map(([idx]) => idx);
-    const chosen = picked.filter(([idx]) => !single.includes(idx));
+    const single: number[] = [];
+    const chosen: number[] = [];
+    for (const [idx, pick] of taken) {
+      if (!pick) continue;
+      this.queued.add(idx);
+      (pick.had?.entryId || this.doubts.has(idx) ? single : chosen).push(idx);
+    }
     const total = { resolved: 0, skipped: 0, refused: 0 };
     const count = (want: Choice) => {
       if (want.entryId) total.resolved++;
       else total.skipped++;
     };
-    const unanswered = () => chosen.filter(([idx]) => this.picks.get(idx)?.status === "saving");
-    for (const idx of single) {
-      await this.save(idx);
-      const pick = this.picks.get(idx);
-      if (pick?.status === "saved") count(pick.want);
-    }
     try {
-      for (const choices of choiceBatches(chosen.map(([idx, p]) => [idx, p.want]))) {
-        const { data } = await api.POST("/me/imports/{id}/items/resolve", {
-          params: { path: { id: this.importId } },
-          body: { choices },
-        });
-        if (!data) throw new Error("The server answered without data.");
-        total.resolved += data.resolved;
-        total.skipped += data.skipped;
-        total.refused += data.refused;
-        this.put(
-          data.results.flatMap((result): Array<[number, Pick]> => {
-            const pick = this.picks.get(result.idx);
-            if (!pick) return [];
-            if (result.code === "source_busy") {
-              total.refused--;
-              return [[result.idx, this.hold(result.idx, pick)]];
-            }
-            return result.status === "refused"
-              ? [[result.idx, { ...pick, status: "failed", error: refusal(result.code, result.message) }]]
-              : [[result.idx, { ...pick, status: "saved", had: pick.want, savedAt: Date.now() }]];
-          }),
-        );
+      for (const idx of single) {
+        // Signed out, or the import deleted: nothing more goes out.
+        if (!this.live()) return total;
+        if (!ours(idx)) continue;
+        this.queued.delete(idx);
+        const done = await this.save(idx);
+        if (done) count(done);
+      }
+      for (let at = 0; at < chosen.length; at += MAX_CHOICES) {
+        if (!this.live()) return total;
+        const call = chosen.slice(at, at + MAX_CHOICES).filter(ours);
+        if (call.length > 0) await this.sendMany(call, total);
       }
     } catch (error) {
       // What a call answered stays done. The server may have taken more than it got to say.
-      const open = unanswered();
+      const open = chosen.filter(ours);
       let items: Map<number, ImportItem> | undefined;
       if (unclear(error)) {
         try {
-          items = await readItems(this.importId, new Set(open.map(([idx]) => idx)));
+          items = await readItems(this.importId, new Set(open));
         } catch {
-          for (const [idx] of open) this.mark(idx, true);
+          for (const idx of open) this.mark(idx, true);
         }
       }
       this.put(
-        open.flatMap(([idx]): Array<[number, Pick]> => {
-          const pick = this.picks.get(idx);
-          if (!pick) return [];
+        open.filter(ours).map((idx): [number, Pick] => {
+          const pick = this.picks.get(idx) as Pick;
           const item = items?.get(idx);
           const now = item ? compare(item, pick.want, this.atOnce()) : undefined;
           if (now?.taken) {
             count(pick.want);
-            return [[idx, { ...pick, status: "saved", had: now.left, savedAt: Date.now() }]];
+            return [idx, { ...pick, status: "saved", had: now.left, savedAt: Date.now() }];
           }
           const had = now ? now.left : pick.had;
-          return [[idx, { ...pick, had, status: "failed", error: failure(error, this.doubts.has(idx)) }]];
+          return [idx, { ...pick, had, status: "failed", error: failure(error, this.doubts.has(idx)) }];
         }),
       );
     } finally {
+      for (const idx of taken.keys()) this.queued.delete(idx);
       refresh(this.queryClient);
     }
     return total;
   }
 
-  /** One title's saves go one after another, the latest answer last. */
-  private async save(idx: number) {
+  /** One call for many titles. Their rows are locked until it's back, so it's what they show. */
+  private async sendMany(idxs: number[], total: { resolved: number; skipped: number; refused: number }) {
+    const stops = this.stops;
+    const wants = idxs.map((idx): [number, Choice] => [idx, (this.picks.get(idx) as Pick).want]);
+    for (const idx of idxs) {
+      this.queued.delete(idx);
+      this.sending.add(idx);
+    }
+    this.emit(new Map(this.picks));
+    const unlock = () => {
+      for (const idx of idxs) this.sending.delete(idx);
+    };
+    const { data } = await api
+      .POST("/me/imports/{id}/items/resolve", {
+        params: { path: { id: this.importId } },
+        body: { choices: choiceBatches(wants)[0] ?? [] },
+      })
+      .finally(unlock);
+    if (!data) throw new Error("The server answered without data.");
+    total.resolved += data.resolved;
+    total.skipped += data.skipped;
+    total.refused += data.refused;
+    this.put(
+      data.results.flatMap((result): Array<[number, Pick]> => {
+        const pick = this.picks.get(result.idx);
+        if (!pick) return [];
+        if (result.code === "source_busy") {
+          total.refused--;
+          return [[result.idx, this.hold(result.idx, pick, 0, this.stops !== stops)]];
+        }
+        return result.status === "refused"
+          ? [[result.idx, { ...pick, status: "failed", error: refusal(result.code, result.message) }]]
+          : [[result.idx, { ...pick, status: "saved", had: pick.want, savedAt: Date.now() }]];
+      }),
+    );
+  }
+
+  /**
+   * One title's saves go one after another, the latest answer last. Returns the choice the
+   * server took last, if it took one.
+   */
+  private async save(idx: number): Promise<Choice | undefined> {
     if (this.running.has(idx)) return;
     this.running.add(idx);
     let sent = false;
+    let done: Choice | undefined;
     for (;;) {
       const pick = this.picks.get(idx);
-      if (pick?.status !== "saving") break;
+      if (pick?.status !== "saving" || !this.live()) break;
       sent = true;
+      const stops = this.stops;
+      const atOnce = this.atOnce();
+      // Before apply a newer answer simply follows; one that adds to the library is waited for.
+      if (atOnce) {
+        this.sending.add(idx);
+        this.emit(new Map(this.picks));
+      }
       const { left, error, doubt } = await changeChoice(this.importId, idx, pick.had, pick.want, {
         doubt: this.doubts.has(idx),
-        atOnce: this.atOnce(),
+        atOnce,
       });
+      this.sending.delete(idx);
       this.mark(idx, doubt);
+      if (!error) done = pick.want;
       const now = this.picks.get(idx);
       if (!now) break;
       if (now.want !== pick.want) {
@@ -505,7 +572,7 @@ export class AnswerStore {
         continue;
       }
       if (isApiError(error, "source_busy")) {
-        this.put([[idx, this.hold(idx, { ...now, had: left }, error.retryAfter)]]);
+        this.put([[idx, this.hold(idx, { ...now, had: left }, error.retryAfter, this.stops !== stops)]]);
         break;
       }
       const why = error ? failure(error, doubt) : undefined;
@@ -514,13 +581,14 @@ export class AnswerStore {
     this.running.delete(idx);
     if (sent) refresh(this.queryClient);
     if (this.picks.get(idx)?.status === "waiting") void this.resend();
+    return done;
   }
 
-  /** A choice a busy source refused: it waits for the next round, unless you stopped them. */
-  private hold(idx: number, pick: Pick, retryAfter = 0): Pick {
+  /** A choice a busy source refused: it waits for the next round, unless you stopped meanwhile. */
+  private hold(idx: number, pick: Pick, retryAfter = 0, stopped = false): Pick {
     this.held.add(idx);
     this.retryAfter = Math.max(this.retryAfter, retryAfter);
-    return this.stopped
+    return stopped
       ? { ...pick, status: "failed", error: STOPPED, confirmed: true }
       : { ...pick, status: "waiting", error: undefined };
   }
