@@ -2,6 +2,7 @@
 
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { pause } from "./pause";
 
 // Lists of titles on the import page, on a desktop and a small phone (and iOS Safari's
 // engine): the upload of a long list, a page of it at a time, and answering several titles
@@ -193,7 +194,7 @@ test("signing out with a pick that isn't saved asks first", async ({ page, isMob
   await expect(question).toBeVisible();
   // Read it first, as a person does: a confirm pressed at once, where the press that asked was
   // (so on the small phone), is taken for the second of a double tap and refused.
-  await page.waitForTimeout(700);
+  await pause(page);
   await question.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login/);
 });

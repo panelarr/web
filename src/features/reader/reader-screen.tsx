@@ -264,9 +264,13 @@ export function ReaderScreen({
       const k = keys.current;
       if (k.sheet || event.altKey || event.metaKey || event.ctrlKey) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest("input, select, textarea, [role=dialog]")) return;
-      // Enter on a focused button or link presses it.
-      if (event.key === "Enter" && target?.closest("button, a[href]")) return;
+      if (target?.closest("input, select, textarea, [role=dialog], [role=menu]")) return;
+      // A focused button or link takes Enter itself, and a menu's button the keys that open it.
+      // Not one in the hidden bars: nobody sees what it would do.
+      if (!target?.closest("[data-bars=hidden]")) {
+        if (event.key === "Enter" && target?.closest("button, a[href]")) return;
+        if ([" ", "ArrowDown"].includes(event.key) && target?.closest("[aria-haspopup=menu]")) return;
+      }
       // Arrows sideways follow the direction wherever pages move sideways; long strips scroll natively.
       const strip = k.settings.mode === "vertical" || k.settings.mode === "webtoon";
       const rtl = !strip && k.settings.direction === "rtl";

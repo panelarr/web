@@ -220,7 +220,12 @@ export function ReaderOverlay({
       : { label: "Next chapter", onClick: onNextChapter, enabled: hasNext };
   const canFullscreen = onFullscreen && typeof document !== "undefined" && document.fullscreenEnabled;
   return (
-    <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between" aria-hidden={!visible}>
+    <div
+      className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between"
+      aria-hidden={!visible}
+      // Says the same as aria-hidden, which an open menu or sheet rewrites and may then drop.
+      data-bars={visible ? "shown" : "hidden"}
+    >
       <header className={cn(bar, "border-b pt-safe", !visible && "-translate-y-full")}>
         <div className="flex h-12 items-center gap-1 px-1 pl-safe pr-safe">
           <Button variant="ghost" size="icon" asChild tabIndex={tab}>
@@ -248,7 +253,14 @@ export function ReaderOverlay({
             </Button>
           ) : null}
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+            <DropdownMenuTrigger
+              asChild
+              // Focus stays on a button as the bars hide; this one opens on the key itself, so it's
+              // stopped here and left to the reader.
+              onKeyDown={(event) => {
+                if (!visible && ["Enter", " ", "ArrowDown"].includes(event.key)) event.preventDefault();
+              }}
+            >
               <Button variant="ghost" size="icon" aria-label="More" tabIndex={tab}>
                 <EllipsisVertical aria-hidden />
               </Button>

@@ -143,6 +143,65 @@ describe("the reader", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(`/read/${second?.id}`));
   });
 
+  /** The bars, shown or not. */
+  const bars = () => screen.getByRole("button", { name: "More", hidden: true }).closest("[data-bars]");
+
+  it.each(["single", "double", "vertical", "webtoon", "horizontal"] as const)(
+    "brings the hidden bars back on Enter, pressing none of their buttons (%s)",
+    async (mode) => {
+      db().readerSettings[ctx.user.id] = { [`work:${ctx.work?.id}`]: { mode } };
+      await renderApp(`/read/${ctx.chapters[0]?.id}`);
+      for (const [name, key] of [
+        ["Bookmark this chapter", "{Enter}"],
+        [/^Layout/, "{Enter}"],
+        ["More", "{Enter}"],
+        ["More", " "],
+      ] as const) {
+        const button = await screen.findByRole("button", { name });
+        act(() => button.focus());
+        await userEvent.keyboard("m");
+        expect(bars()).toHaveAttribute("data-bars", "hidden");
+        const label = button.getAttribute("aria-label");
+        await userEvent.keyboard(key);
+        expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+        expect(button).toHaveAttribute("aria-label", label);
+        // Space reads on, as anywhere else; Enter shows the bars.
+        if (key === " ") await userEvent.keyboard("m");
+        expect(bars()).toHaveAttribute("data-bars", "shown");
+      }
+    },
+  );
+
+  it.each(["{Enter}", " ", "{ArrowDown}"])("opens the More menu with %j, doing nothing else", async (key) => {
+    await renderApp(`/read/${ctx.chapters[0]?.id}`);
+    await screen.findByText("The Lantern Keeper");
+    act(() => screen.getByRole("button", { name: "More" }).focus());
+    await userEvent.keyboard(key);
+    expect(await screen.findByRole("menu")).toBeInTheDocument();
+    expect(pageText()).toHaveTextContent("Page 1 of 11");
+    expect(bars()).toHaveAttribute("data-bars", "shown");
+  });
+
+  it("leaves the keys of the open More menu to it", async () => {
+    await renderApp(`/read/${ctx.chapters[0]?.id}`);
+    await screen.findByText("The Lantern Keeper");
+    act(() => screen.getByRole("button", { name: "More" }).focus());
+    await userEvent.keyboard("{Enter}");
+    const awake = await screen.findByRole("menuitemcheckbox", { name: "Keep the screen on" });
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowUp}");
+    expect(pageText()).toHaveTextContent("Page 1 of 11");
+    const was = awake.getAttribute("aria-checked");
+    act(() => awake.focus());
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+    expect(bars()).toHaveAttribute("data-bars", "shown");
+    await userEvent.click(screen.getByRole("button", { name: "More" }));
+    expect(await screen.findByRole("menuitemcheckbox", { name: "Keep the screen on" })).not.toHaveAttribute(
+      "aria-checked",
+      was,
+    );
+  });
+
   it("goes back into the previous chapter at its last page", async () => {
     const [first, second] = ctx.chapters;
     const { router } = await renderApp(`/read/${second?.id}`);

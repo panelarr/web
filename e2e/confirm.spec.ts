@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { pause } from "./pause";
 
 // What can't be undone needs its own press: on a phone the confirm button can open right under
 // the finger that asked for the question, and the second tap of a double tap mustn't answer it.
@@ -24,17 +25,6 @@ const box = async (locator: Locator) => {
   if (!found) throw new Error("not on screen");
   return found;
 };
-
-/** A pause, as someone who reads makes it: a busy machine draws late, so it's counted in frames. */
-const pause = (page: Page) =>
-  page.evaluate(
-    () =>
-      new Promise<void>((done) => {
-        let left = 45;
-        const drawn = () => (left-- > 0 ? requestAnimationFrame(drawn) : done());
-        drawn();
-      }),
-  );
 
 /** The page stops answering between the taps: before the question is painted, or once it shows. */
 type Stall = "before it shows" | "once it shows";
