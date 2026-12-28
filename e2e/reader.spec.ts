@@ -60,3 +60,85 @@ test("scrolling up past a chapter's start loads the one before it", async ({ pag
   }
   expect(chapterOf(page.url())).toBe(first);
 });
+
+/** A manga: page by page, with a screen of its own at a chapter's end. */
+async function openPaged(page: Page) {
+  await page.goto("/catalog/ent_1000?mock=ready");
+  await page.getByRole("button", { name: "Add to library" }).filter({ visible: true }).click();
+  await expect(page).toHaveURL(/\/works\/[^/?]+\?tab=sources$/);
+  await page.getByRole("tab", { name: "Chapters" }).click();
+  await page.getByRole("link", { name: /Start reading/ }).click({ timeout: 15_000 });
+  await expect(page.getByRole("application").locator("[aria-live=polite]")).toHaveText(/^Page 1 of \d+$/);
+}
+
+test("Enter on the focused next chapter button presses it", async ({ page }) => {
+  await openPaged(page);
+  const status = page.getByRole("application").locator("[aria-live=polite]");
+  const first = chapterOf(page.url());
+  await page.keyboard.press("End");
+  await expect(status).toHaveText(/^Page (\d+) of \1$/);
+  await page.keyboard.press("Space");
+  await expect(status).toHaveText("End of the chapter");
+  const next = page.getByRole("button", { name: "Read the next chapter" });
+  await next.focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => chapterOf(page.url())).not.toBe(first);
+});
+
+test("Enter brings the hidden bars back, pressing none of their buttons", async ({ page }) => {
+  await openPaged(page);
+  const bars = page.locator("[data-bars]");
+  const layout = page.getByRole("button", { name: /^Layout/, includeHidden: true });
+  const bookmark = page.getByRole("button", { name: /bookmark/i, includeHidden: true });
+  const more = page.getByRole("button", { name: "More", includeHidden: true });
+  const hide = async () => {
+    await page.keyboard.press("m");
+    await expect(bars).toHaveAttribute("data-bars", "hidden");
+  };
+  const show = async () => {
+    if ((await bars.getAttribute("data-bars")) === "hidden") await page.keyboard.press("m");
+    await expect(bars).toHaveAttribute("data-bars", "shown");
+  };
+  // Every reading mode, by the layout button.
+  for (const mode of ["Single page", "Double page", "Vertical scroll", "Webtoon", "Horizontal scroll"]) {
+    await show();
+    await expect(layout).toHaveAttribute("aria-label", `Layout: ${mode} (switch)`);
+    for (const button of [bookmark, layout, more]) {
+      await show();
+      const name = await button.getAttribute("aria-label");
+      await button.focus();
+      await hide();
+      await page.keyboard.press("Enter");
+      await expect(bars).toHaveAttribute("data-bars", "shown");
+      await expect(button).toHaveAttribute("aria-label", name ?? "");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+    }
+    // By the keyboard: on a phone the message about the last switch lies over the button.
+    await show();
+    await layout.focus();
+    await page.keyboard.press("Enter");
+    // The new viewer hides the bars once it has found its place.
+    await page.waitForTimeout(1000);
+  }
+});
+
+test("the More menu's keys stay in it", async ({ page }) => {
+  await openPaged(page);
+  const status = page.getByRole("application").locator("[aria-live=polite]");
+  const bars = page.locator("[data-bars]");
+  const more = page.getByRole("button", { name: "More", includeHidden: true });
+  const awake = page.getByRole("menuitemcheckbox", { name: "Keep the screen on" });
+  await more.focus();
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowUp");
+  const was = await awake.getAttribute("aria-checked");
+  await awake.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(bars).toHaveAttribute("data-bars", "shown");
+  await expect(status).toHaveText(/^Page 1 of \d+$/);
+  await more.click();
+  await expect(awake).not.toHaveAttribute("aria-checked", was ?? "");
+});
