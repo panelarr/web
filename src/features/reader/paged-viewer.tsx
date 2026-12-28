@@ -294,6 +294,8 @@ export function PagedViewer({
           <div
             key={slot}
             aria-hidden={slot !== index}
+            // The pages beside the screen keep their buttons and links: out of the keyboard's reach until turned to.
+            inert={slot !== index}
             className={cn(
               "flex h-full w-full shrink-0 items-center justify-center",
               settings.fit === "width" && "block overflow-x-hidden overflow-y-auto",

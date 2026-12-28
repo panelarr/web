@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { expect, type Page, test } from "@playwright/test";
+import { pause } from "./pause";
 import { scrollStrip } from "./strip";
 
 /** A webtoon-type work in the library, opened in the reader (a long strip by its type). */
@@ -84,6 +85,113 @@ test("Enter on the focused next chapter button presses it", async ({ page }) => 
   await page.keyboard.press("Enter");
   await expect.poll(() => chapterOf(page.url())).not.toBe(first);
 });
+
+/** The controls Tab stops at that are on a page beside the screen: none should. */
+async function tabbedOffScreen(page: Page, key: "Tab" | "Shift+Tab") {
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const off = new Set<string>();
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press(key);
+    const name = await page.evaluate(() => {
+      const at = document.activeElement;
+      const viewer = at?.closest("[data-testid=paged-viewer]");
+      if (!at || !viewer) return null;
+      const box = at.getBoundingClientRect();
+      const screen = viewer.getBoundingClientRect();
+      return box.right <= screen.left || box.left >= screen.right ? at.textContent : null;
+    });
+    if (name) off.add(name);
+  }
+  return [...off];
+}
+
+for (const mode of ["single", "double"]) {
+  for (const direction of ["ltr", "rtl"]) {
+    test(`${mode} ${direction}: the keyboard stays off the pages beside the one shown`, async ({ page }) => {
+      await openPaged(page);
+      await page.evaluate(
+        async (settings) => {
+          const token = /panelarr_csrf=([^;]+)/.exec(document.cookie)?.[1] ?? "";
+          const answer = await fetch("/api/v1/me/reader-settings/global", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json", "X-CSRF-Token": token },
+            body: JSON.stringify(settings),
+          });
+          if (!answer.ok) throw new Error(`settings not saved: ${answer.status}`);
+        },
+        { mode, direction },
+      );
+      // The mock keeps what was saved, at an address without a scenario.
+      await page.goto(new URL(page.url()).pathname);
+      const status = page.getByRole("application").locator("[aria-live=polite]");
+      await expect(status).toHaveText(/^Page 1 of \d+$/);
+      const first = chapterOf(page.url());
+      const leave = page.getByRole("link", { name: "Back to the chapters" });
+      const next = page.getByRole("button", { name: "Read the next chapter" });
+      const [on, back] = direction === "rtl" ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
+
+      // The start of the chapter is beside the first page.
+      expect(await tabbedOffScreen(page, "Tab")).toEqual([]);
+      expect(await tabbedOffScreen(page, "Shift+Tab")).toEqual([]);
+
+      // Turned to, its link is there to be used, and gone again once turned away from.
+      await page.keyboard.press(back);
+      await expect(status).toHaveText("Start of the chapter");
+      await leave.focus();
+      await expect(leave).toBeFocused();
+      await pause(page);
+      await page.keyboard.press(on);
+      await expect(status).toHaveText(/^Page 1 of \d+$/);
+      await expect(page.locator("[data-testid=paged-viewer] :focus")).toHaveCount(0);
+
+      // The end of the chapter, beside the last page.
+      await pause(page);
+      await page.keyboard.press("End");
+      await expect(status).toHaveText(/^Page (\d+) of \1$|^End of the chapter$/);
+      await pause(page);
+      expect(await tabbedOffScreen(page, "Tab")).toEqual([]);
+      await page.keyboard.press(on);
+      await expect(status).toHaveText("End of the chapter");
+      await next.focus();
+      await expect(next).toBeFocused();
+
+      // Back a page with the button still focused: Enter must not press it.
+      await pause(page);
+      await page.keyboard.press(back);
+      await expect(status).toHaveText(/^Page \d+ of \d+$/);
+      await pause(page);
+      await page.keyboard.press("Enter");
+      await pause(page);
+      expect(chapterOf(page.url())).toBe(first);
+
+      // A turn taken back before the page has slid lands on the end again, to be used.
+      await page.keyboard.press(back);
+      await page.keyboard.press(on);
+      await expect(status).toHaveText("End of the chapter");
+      await next.focus();
+      await expect(next).toBeFocused();
+
+      // Swiped to: out of reach while the finger still holds the page, then there to be pressed.
+      await pause(page);
+      await page.keyboard.press(back);
+      await expect(status).toHaveText(/^Page \d+ of \d+$/);
+      await pause(page);
+      const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+      const forward = direction === "rtl" ? 1 : -1;
+      await page.mouse.move(width / 2, height / 4);
+      await page.mouse.down();
+      await page.mouse.move(width / 2 + forward * width * 0.4, height / 4, { steps: 8 });
+      const coming = page.getByRole("button", { name: "Read the next chapter", includeHidden: true });
+      await coming.focus();
+      await expect(coming).not.toBeFocused();
+      await page.mouse.up();
+      await expect(status).toHaveText("End of the chapter");
+      await next.focus();
+      await page.keyboard.press("Enter");
+      await expect.poll(() => chapterOf(page.url())).not.toBe(first);
+    });
+  }
+}
 
 test("Enter brings the hidden bars back, pressing none of their buttons", async ({ page }) => {
   await openPaged(page);
