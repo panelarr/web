@@ -23,6 +23,7 @@ import {
   type SourceFilter,
 } from "@/features/sources/filters";
 import { SourceFiltersSheet } from "@/features/sources/filters-sheet";
+import { SourceError } from "@/features/sources/source-error";
 import { hasSettings, SourceSettingsButton } from "@/features/sources/source-settings";
 import { WebviewHint } from "@/features/sources/webview-hint";
 import { cn } from "@/lib/utils";
@@ -212,6 +213,16 @@ function SourcePage() {
             </Button>
           ) : null}
         </form>
+      ) : null}
+      {list === "search" && filters.isError ? (
+        <div className="mb-4">
+          <SourceError
+            error={filters.error}
+            at={filters.errorUpdatedAt}
+            source={source.name}
+            onRetry={() => void filters.refetch()}
+          />
+        </div>
       ) : null}
       <SourceFiltersSheet
         open={filtersOpen}

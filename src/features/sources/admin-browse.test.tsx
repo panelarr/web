@@ -2,8 +2,10 @@
 
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 import { db, resetDb } from "@/mocks/db";
+import { mockUrl } from "@/mocks/op";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
 
@@ -141,6 +143,29 @@ describe("browsing sources", () => {
     expect(field).toHaveValue("");
     expect(field).toHaveFocus();
     await waitFor(() => expect(router.state.location.search).toEqual({ list: "search" }));
+  });
+
+  it("says a busy source is busy when its filters can't be loaded, and tries again", async () => {
+    server.use(
+      http.get(
+        mockUrl("/sources/{source_id}/filters"),
+        () =>
+          HttpResponse.json(
+            { type: "about:blank", title: "Too many requests", status: 429, code: "source_busy" },
+            { status: 429, headers: { "Content-Type": "application/problem+json", "Retry-After": "1" } },
+          ),
+        { once: true },
+      ),
+    );
+    await renderApp("/admin/sources/example:1001?list=search");
+    expect(await screen.findByText("Example Source is busy")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Filters/ })).not.toBeInTheDocument();
+
+    const retry = await screen.findByRole("button", { name: /^Try Example Source again/ });
+    await waitFor(() => expect(retry).toBeEnabled(), { timeout: 3000 });
+    await userEvent.click(retry);
+    expect(await screen.findByRole("button", { name: /Filters/ })).toBeInTheDocument();
+    expect(screen.queryByText("Example Source is busy")).not.toBeInTheDocument();
   });
 
   it("searches with the source's own filters, sending only what changed", async () => {
