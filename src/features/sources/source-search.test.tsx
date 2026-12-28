@@ -263,4 +263,103 @@ describe("adding what a source has", () => {
     expect(await screen.findByText("In your library")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open" })).toBeInTheDocument();
   });
+  it("says so when no entry is likely, sends one request for a double click and gives focus back", async () => {
+    let sent = 0;
+    server.use(
+      http.post(mockUrl("/library/from-source"), async ({ request }) => {
+        const body = (await request.clone().json()) as { without_entry?: boolean };
+        if (!body.without_entry) return HttpResponse.json({ added: false, candidates: [] });
+        sent++;
+        await delay(100);
+        return undefined;
+      }),
+    );
+    const { router } = await renderApp(preview(seriesKey(900)));
+    const add = await screen.findByRole("button", { name: "Add to library" });
+    await userEvent.click(add);
+    let dialog = await screen.findByRole("dialog", { name: "Which work is it?" });
+    expect(dialog).toHaveAccessibleDescription(/^No likely entry in the catalogue/);
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(add).toHaveFocus());
+
+    await userEvent.click(add);
+    dialog = await screen.findByRole("dialog", { name: "Which work is it?" });
+    await userEvent.dblClick(within(dialog).getByRole("button", { name: "Add without metadata" }));
+    await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/works\//));
+    expect(sent).toBe(1);
+  });
+
+  it("doesn't claim nothing was added when the answer is lost", async () => {
+    server.use(http.post(mockUrl("/library/from-source"), () => HttpResponse.error()));
+    await renderApp(preview(seriesKey(900)));
+    await userEvent.click(await screen.findByRole("button", { name: "Add to library" }));
+    expect(await screen.findByText("Couldn't tell whether it was added")).toBeInTheDocument();
+  });
+});
+
+describe("an add that answers late", () => {
+  const preview = (key: string) =>
+    `/browse/sources/preview?source=${encodeURIComponent("example:1001")}&key=${encodeURIComponent(key)}`;
+
+  /** Holds the answer to "without metadata" until released; other adds ask which work it is. */
+  function hold() {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.post(mockUrl("/library/from-source"), async ({ request }) => {
+        const body = (await request.clone().json()) as { without_entry?: boolean };
+        if (!body.without_entry) return HttpResponse.json({ added: false, candidates: [] });
+        await released;
+        return undefined;
+      }),
+    );
+    return () => release();
+  }
+
+  async function addWithoutMetadata() {
+    await userEvent.click(await screen.findByRole("button", { name: "Add to library" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Add without metadata" }));
+  }
+
+  const said = () => screen.findByText(`Added ${ORCHARD} without metadata.`);
+
+  it("stays put when the dialog was closed, and still says and shows it", async () => {
+    const release = hold();
+    const { router } = await renderApp(preview(seriesKey(900)));
+    await addWithoutMetadata();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    release();
+    expect(await said()).toBeInTheDocument();
+    expect(await screen.findByText("In your library")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/browse/sources/preview");
+  });
+
+  it("stays away when the page was left", async () => {
+    const release = hold();
+    const { router } = await renderApp(preview(seriesKey(900)));
+    await addWithoutMetadata();
+    await router.navigate({ to: "/browse" });
+    release();
+    expect(await said()).toBeInTheDocument();
+    await delay(100);
+    expect(router.state.location.pathname).toBe("/browse");
+  });
+
+  it("leaves the next series' dialog open", async () => {
+    const release = hold();
+    const { router } = await renderApp(preview(seriesKey(900)));
+    await addWithoutMetadata();
+    await userEvent.keyboard("{Escape}");
+    await router.navigate({ to: "/browse/sources/preview", search: { source: "example:1001", key: seriesKey(901) } });
+    await userEvent.click(await screen.findByRole("button", { name: "Add to library" }));
+    await screen.findByRole("dialog", { name: "Which work is it?" });
+    release();
+    expect(await said()).toBeInTheDocument();
+    await delay(100);
+    expect(screen.getByRole("dialog", { name: "Which work is it?" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/browse/sources/preview");
+  });
 });

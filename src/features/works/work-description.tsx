@@ -70,7 +70,7 @@ function Description({ paragraphs, genres }: { paragraphs: string[]; genres: str
           variant="link"
           size="sm"
           // The accent colour is too light to read as small text on white.
-          className="h-auto justify-self-start p-0 text-foreground underline"
+          className="h-auto justify-self-start p-0 text-foreground underline has-[>svg]:px-0"
           // Named apart from the page's other "More" (the chapters' menu), starting with what it shows.
           aria-label={expanded ? "Less of the description" : "More of the description"}
           aria-expanded={expanded}

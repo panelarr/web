@@ -3,10 +3,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Loader2, Plus } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { $api } from "@/api/client";
-import { ApiError, errorMessage } from "@/api/errors";
+import { ApiError, errorMessage, NETWORK_ERROR } from "@/api/errors";
 import type { components } from "@/api/schema.gen";
 import { ErrorAlert } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -34,6 +34,11 @@ function catalogueUnasked(error: unknown): boolean {
   return error instanceof ApiError && error.code.startsWith("meta_");
 }
 
+/** No answer, or a failure on the way: the server may have added it all the same. */
+function unanswered(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === NETWORK_ERROR || error.status >= 500);
+}
+
 /**
  * Adds what's on a source to the library. A clear match is added at once; otherwise the user
  * picks which catalogue entry it is, or adds it without one.
@@ -57,12 +62,22 @@ export function AddFromSource({
   const [failedAt, setFailedAt] = useState(0);
   const source = { source_id: sourceId, key: seriesKey };
 
-  const done = async (work: WorkSummary) => {
-    setQuestion(undefined);
+  const addButton = useRef<HTMLButtonElement>(null);
+  // Set at once, unlike isPending: a double click sends one request.
+  const sending = useRef(false);
+
+  // An answer can take seconds. What was added is always shown and said, even after the dialog
+  // was closed or the page left.
+  const added = (work: WorkSummary) => {
     markAdded(queryClient, sourceId, seriesKey, work.id);
     void queryClient.invalidateQueries({ queryKey: LIBRARY_INDEX_KEY });
     void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[1] === "/works/{work_id}" });
     toast.success(work.unmatched ? `Added ${work.title} without metadata.` : `Added ${work.title}.`);
+  };
+  // But only somebody still waiting for it is taken there: these go with the call to mutate(),
+  // which drops them once the page is left or the dialog closed (reset).
+  const open = async (work: WorkSummary) => {
+    setQuestion(undefined);
     // With an entry, on its sources, like an add from the catalogue: what's attached shows
     // there first. Without one, this source's series is all there is: its chapters.
     await navigate({
@@ -71,25 +86,46 @@ export function AddFromSource({
       search: work.unmatched ? {} : { tab: "sources" },
     });
   };
+  const settled = () => {
+    sending.current = false;
+  };
   const find = $api.useMutation("post", "/library/from-source", {
     onSuccess: (result) => {
-      if (result.added && result.entry) void done(result.entry.work);
+      if (result.added && result.entry) added(result.entry.work);
       else setQuestion({ candidates: result.candidates });
     },
     onError: (error, { body }) => {
       setFailedAt(Date.now());
       if (!body.without_entry && catalogueUnasked(error)) setQuestion({ unasked: error });
     },
+    onSettled: settled,
   });
-  const add = $api.useMutation("post", "/library", { onSuccess: (entry) => void done(entry.work) });
+  const add = $api.useMutation("post", "/library", {
+    onSuccess: (entry) => added(entry.work),
+    onSettled: settled,
+  });
   const busy = find.isPending || add.isPending;
+  const ask = (body: components["schemas"]["AddFromSourceRequest"]) => {
+    if (sending.current) return;
+    sending.current = true;
+    find.mutate(
+      { body },
+      { onSuccess: (result) => void (result.added && result.entry ? open(result.entry.work) : undefined) },
+    );
+  };
+  const choose = (entryId: string) => {
+    if (sending.current) return;
+    sending.current = true;
+    find.reset();
+    add.mutate({ body: { entry_id: entryId, source } }, { onSuccess: (entry) => void open(entry.work) });
+  };
   const start = () => {
     add.reset();
-    find.mutate({ body: source });
+    ask(source);
   };
-  const withoutEntry = () => find.mutate({ body: { ...source, without_entry: true } });
   const close = () => {
     setQuestion(undefined);
+    sending.current = false;
     find.reset();
     add.reset();
   };
@@ -102,23 +138,33 @@ export function AddFromSource({
         error={find.error}
         at={failedAt}
         source={sourceName}
-        onRetry={() => find.variables && find.mutate(find.variables)}
+        onRetry={() => find.variables && ask(find.variables.body)}
       />
     ) : (
-      <ErrorAlert error={find.error} title="Not added" />
+      <ErrorAlert
+        error={find.error}
+        title={unanswered(find.error) ? "Couldn't tell whether it was added" : "Not added"}
+      />
     )
   ) : null;
 
   const candidates = question && "candidates" in question ? question.candidates : [];
   return (
     <>
-      <Button disabled={!mayAdd || busy} onClick={start}>
+      <Button ref={addButton} disabled={!mayAdd || busy} onClick={start}>
         {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Plus aria-hidden />}
         Add to library
       </Button>
       {question === undefined && failure ? <div className="w-full">{failure}</div> : null}
       <Dialog open={question !== undefined} onOpenChange={(open) => !open && close()}>
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent
+          className="sm:max-w-xl"
+          // Nothing here is a DialogTrigger, so say where focus goes back to.
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            addButton.current?.focus();
+          }}
+        >
           {question && "unasked" in question ? (
             <DialogHeader>
               <DialogTitle>The catalogue couldn't be asked</DialogTitle>
@@ -130,13 +176,17 @@ export function AddFromSource({
             <DialogHeader>
               <DialogTitle>Which work is it?</DialogTitle>
               <DialogDescription className="[overflow-wrap:anywhere]">
-                Panelarr keeps one entry per work. Pick the catalogue entry “{title}” belongs to.
+                {candidates.length > 0
+                  ? `Panelarr keeps one entry per work. Pick the catalogue entry “${title}” belongs to.`
+                  : `No likely entry in the catalogue for “${title}”.`}
               </DialogDescription>
             </DialogHeader>
           )}
-          {add.error ? <ErrorAlert error={add.error} title="Not added" /> : null}
-          {question && "candidates" in question && candidates.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No likely entry in the catalogue.</p>
+          {add.error ? (
+            <ErrorAlert
+              error={add.error}
+              title={unanswered(add.error) ? "Couldn't tell whether it was added" : "Not added"}
+            />
           ) : null}
           {candidates.length > 0 ? (
             <ul className="grid grid-cols-1 gap-2">
@@ -167,14 +217,7 @@ export function AddFromSource({
                         .join(" · ")}
                     </p>
                   </div>
-                  <Button
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => {
-                      find.reset();
-                      add.mutate({ body: { entry_id: candidate.entry.id, source } });
-                    }}
-                  >
+                  <Button size="sm" disabled={busy} onClick={() => choose(candidate.entry.id)}>
                     This one
                   </Button>
                 </li>
@@ -189,7 +232,7 @@ export function AddFromSource({
               disabled={busy}
               onClick={() => {
                 add.reset();
-                withoutEntry();
+                ask({ ...source, without_entry: true });
               }}
             >
               {find.isPending ? <Loader2 className="animate-spin" aria-hidden /> : null}

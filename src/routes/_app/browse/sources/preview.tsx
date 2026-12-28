@@ -74,7 +74,13 @@ function Preview({ sourceId, seriesKey }: { sourceId: string; seriesKey: string 
         series.work ? (
           <KnownWork sourceId={sourceId} seriesKey={seriesKey} work={series.work} />
         ) : (
-          <AddFromSource sourceId={sourceId} sourceName={name} seriesKey={seriesKey} title={series.title} />
+          <AddFromSource
+            key={`${sourceId} ${seriesKey}`}
+            sourceId={sourceId}
+            sourceName={name}
+            seriesKey={seriesKey}
+            title={series.title}
+          />
         )
       }
     >

@@ -44,7 +44,13 @@ function SeriesPage() {
           series={series.data}
           actions={
             <>
-              <AddFromSource sourceId={sourceId} sourceName={sourceName} seriesKey={key} title={series.data.title} />
+              <AddFromSource
+                key={`${sourceId} ${key}`}
+                sourceId={sourceId}
+                sourceName={sourceName}
+                seriesKey={key}
+                title={series.data.title}
+              />
               {series.data.url ? (
                 <Button variant="ghost" asChild>
                   <a href={series.data.url} target="_blank" rel="noopener noreferrer nofollow">

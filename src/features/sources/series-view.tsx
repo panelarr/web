@@ -13,6 +13,16 @@ type Chapter = components["schemas"]["SourceChapter"];
 
 const SHOWN_CHAPTERS = 30;
 
+/** The sources' words for a status, in the ones a work's page uses. */
+const SOURCE_STATUS: Record<string, string> = {
+  ongoing: "Releasing",
+  completed: "Completed",
+  licensed: "Licensed",
+  publishing_finished: "Publishing finished",
+  cancelled: "Cancelled",
+  on_hiatus: "On hiatus",
+};
+
 /** A series as its source describes it: all of it is the source's text, shown as text only. */
 export function SourceSeriesView({
   series,
@@ -40,9 +50,7 @@ export function SourceSeriesView({
         ) : null}
         {from ? <p className="mt-1 text-sm text-muted-foreground [overflow-wrap:anywhere]">{from}</p> : null}
         <p className="mt-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">
-          {[people, series.status === "unknown" ? undefined : series.status?.replaceAll("_", " ")]
-            .filter(Boolean)
-            .join(" · ")}
+          {[people, SOURCE_STATUS[series.status ?? ""]].filter(Boolean).join(" · ")}
         </p>
         <div className="mt-4 flex flex-wrap gap-2">{actions}</div>
         {series.genres.length > 0 ? (

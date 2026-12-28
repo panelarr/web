@@ -154,7 +154,17 @@ function SourceRow({ work, state, canFix, m }: { work: Work; state: SourceState;
           {status.label}
         </span>
       </div>
-      {state.message ? <p className="text-sm text-destructive [overflow-wrap:anywhere]">{state.message}</p> : null}
+      {/* Also says how a series got here ("attached by hand"): red only when it went wrong. */}
+      {state.message ? (
+        <p
+          className={cn(
+            "text-sm [overflow-wrap:anywhere]",
+            state.status === "failed" ? "text-destructive" : "text-muted-foreground",
+          )}
+        >
+          {state.message}
+        </p>
+      ) : null}
       {state.queries.length > 0 && !state.attached ? (
         <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">Searched: {state.queries.join(" · ")}</p>
       ) : null}
