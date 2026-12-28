@@ -3,7 +3,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Loader2, Search, SlidersHorizontal } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { $api, api } from "@/api/client";
 import { isApiError } from "@/api/errors";
 import type { components } from "@/api/schema.gen";
@@ -23,6 +23,7 @@ import {
   type SourceFilter,
 } from "@/features/sources/filters";
 import { SourceFiltersSheet } from "@/features/sources/filters-sheet";
+import { SourceError } from "@/features/sources/source-error";
 import { hasSettings, SourceSettingsButton } from "@/features/sources/source-settings";
 import { WebviewHint } from "@/features/sources/webview-hint";
 import { cn } from "@/lib/utils";
@@ -62,6 +63,7 @@ function SourcePage() {
   const list: List = search.list ?? (search.q || search.filters ? "search" : "popular");
   const [text, setText] = useState(search.q ?? "");
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const searchButton = useRef<HTMLButtonElement>(null);
   const filters = $api.useQuery(
     "get",
     "/sources/{source_id}/filters",
@@ -199,7 +201,7 @@ function SourcePage() {
             onChange={setText}
             onClear={() => setSearch({ list: "search", ...(search.filters ? { filters: search.filters } : {}) })}
           />
-          <Button type="submit" variant="outline" aria-label="Search">
+          <Button ref={searchButton} type="submit" variant="outline" aria-label="Search">
             <Search aria-hidden />
           </Button>
           {declared.length > 0 ? (
@@ -212,6 +214,21 @@ function SourcePage() {
             </Button>
           ) : null}
         </form>
+      ) : null}
+      {list === "search" && filters.isError ? (
+        <div className="mb-4">
+          <SourceError
+            error={filters.error}
+            at={filters.errorUpdatedAt}
+            source={source.name}
+            what="the filters"
+            onRetry={() => {
+              // The notice goes while this is asked: the focus stays by where Filters appears.
+              searchButton.current?.focus();
+              void filters.refetch();
+            }}
+          />
+        </div>
       ) : null}
       <SourceFiltersSheet
         open={filtersOpen}

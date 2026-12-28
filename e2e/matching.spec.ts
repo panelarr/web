@@ -158,6 +158,54 @@ for (const [screen, width, height] of [
   }
 }
 
+test("after a refusal the join warning stays above what changed, text at 200%", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "sizes the screen itself");
+  await page.setViewportSize({ width: 360, height: 640 });
+  await open(page, "matching", TWIN);
+  await page.evaluate(
+    ([long, twin, there]) => {
+      const db = JSON.parse(sessionStorage.getItem("panelarr.mock.db") ?? "{}");
+      for (const work of db.works) {
+        if (work.title === twin || work.title === there) work.title = `${long} ${work.title}`;
+      }
+      sessionStorage.setItem("panelarr.mock.db", JSON.stringify(db));
+    },
+    [LONG, TWIN, THERE] as const,
+  );
+  await page.reload();
+  await page.getByRole("button", { name: "Review match" }).waitFor();
+  await page.addStyleTag({ content: "html { font-size: 200% }" });
+  await page.getByRole("button", { name: "Review match" }).click();
+  const dialog = page.getByRole("dialog", { name: "What this match does" });
+  const join = dialog.getByRole("button", { name: "Join the two" });
+  await expect(join).toBeVisible();
+  // The series changes after the warning was read, so the confirmation is refused.
+  await page.evaluate(async () => {
+    const db = JSON.parse(sessionStorage.getItem("panelarr.mock.db") ?? "{}");
+    const id = location.pathname.split("/").pop() ?? "";
+    const row = db.matching[id].find((r: { attached?: unknown }) => r.attached);
+    const csrf = document.cookie.match(/panelarr_csrf=([^;]+)/)?.[1] ?? "";
+    await fetch(`/api/v1/works/${id}/series/${row.attached.id}/detach`, {
+      method: "POST",
+      headers: { "X-CSRF-Token": csrf },
+    });
+  });
+  await join.click();
+  const said = dialog.getByText(/Something changed since you looked/);
+  await expect(said).toBeAttached();
+  const warning = dialog.getByText("This joins two series and can't be undone");
+  // Back at the top, where the warning starts; what changed comes after all of it.
+  await expect(warning).toBeInViewport();
+  await readable(dialog, false);
+  const gap = await dialog.evaluate((el) => {
+    const [first, second] = [...el.querySelectorAll('[data-slot="alert"]')].map((a) => a.getBoundingClientRect());
+    return first && second ? second.top - first.bottom : -1;
+  });
+  expect(gap).toBeGreaterThanOrEqual(0);
+  await said.scrollIntoViewIfNeeded();
+  await expect(said).toBeInViewport();
+});
+
 test("a long genre without spaces doesn't widen the page", async ({ page }) => {
   await open(page, "matching", ALONE);
   await page.evaluate((alone) => {
