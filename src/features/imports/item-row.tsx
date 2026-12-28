@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { Link } from "@tanstack/react-router";
 import { TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -142,6 +143,18 @@ export function ItemRow({
       </div>
       {entryId ? (
         <Match row={row} entryId={entryId} lead={skipped ? "Was going to" : applied ? "Went to" : "Goes to"} />
+      ) : matched && !skipped && !row.entry_id && row.work_id ? (
+        // A series added without metadata: there's no catalogue entry to show.
+        <p className="text-xs">
+          {applied ? "Went to" : "Goes to"}{" "}
+          <Link
+            to="/works/$workId"
+            params={{ workId: row.work_id }}
+            className="font-medium underline underline-offset-4"
+          >
+            your series without metadata
+          </Link>
+        </p>
       ) : null}
       {changeable ? (
         <div className="flex flex-wrap gap-2">
