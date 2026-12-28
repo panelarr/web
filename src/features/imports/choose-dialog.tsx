@@ -217,6 +217,12 @@ export function ChooseDialog({
             </div>
           ) : null}
         </section>
+        {had?.workId && (!row.result || row.result === "skipped") ? (
+          <p className="text-xs">
+            It goes to your series without metadata. Skipping or choosing another work can't be taken back in this
+            import.
+          </p>
+        ) : null}
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel

@@ -53,16 +53,51 @@ async function collect(
 }
 
 /** How many of a backup's series need a choice because their source didn't answer. */
-export function useUnanswered(item: Import | undefined): number {
+export function useUnanswered(item: Import | undefined): { count: number; known: boolean } {
   const open = item?.outcomes.find((o) => o.outcome === "needs_choice")?.series ?? 0;
   const enabled = item !== undefined && !isList(item) && !isRunning(item.state) && open > 0;
-  const { data } = useQuery({
+  const { data, isPlaceholderData } = useQuery({
     queryKey: ["get", "/me/imports/{id}/unanswered", { id: item?.id, revision: item?.revision }],
     queryFn: async () => (await collect(item?.id as string, "needs_choice", isUnanswered)).length,
     enabled,
     placeholderData: keepPreviousData,
   });
-  return enabled ? (data ?? 0) : 0;
+  const settled = item !== undefined && !isRunning(item.state);
+  return {
+    count: enabled ? (data ?? 0) : 0,
+    known: settled && (!enabled || (data !== undefined && !isPlaceholderData)),
+  };
+}
+
+/** How many series the last "Match again" of a backup asked about. */
+const matchedKey = (importId: string) => ["import-matched", importId] as const;
+
+export function rememberMatched(queryClient: ReturnType<typeof useQueryClient>, importId: string, asked: number) {
+  queryClient.setQueryDefaults(matchedKey(importId).slice(0, 1), { gcTime: Number.POSITIVE_INFINITY });
+  queryClient.setQueryData(matchedKey(importId), asked);
+}
+
+/** What came of matching a backup again, once it's done and the series were counted. */
+export function Rematched({ item, left }: { item: Import; left: number | undefined }) {
+  const { data: asked } = useQuery<number>({
+    queryKey: matchedKey(item.id),
+    queryFn: skipToken,
+    gcTime: Number.POSITIVE_INFINITY,
+  });
+  if (asked === undefined || left === undefined || isRunning(item.state)) return null;
+  return (
+    <p role="status" className="rounded-xl border bg-card p-4 text-sm font-medium">
+      {outcomeOfMatching(asked, left)}
+    </p>
+  );
+}
+
+function outcomeOfMatching(asked: number, left: number): string {
+  if (left === 0) return `Matched again: every source asked has answered (${plural(asked, "series", "series")}).`;
+  const without = `${plural(left, "series", "series")} still ${left === 1 ? "has" : "have"} no answer from the source`;
+  return left >= asked
+    ? `Matched again, but no source answered: ${without}. Try again later.`
+    : `Matched again: ${formatNumber(asked - left)} got an answer, ${without}. Try again later.`;
 }
 
 /** How many series the last "Ask the sources again" was about, for as long as the app runs. */
@@ -135,6 +170,8 @@ export function WithoutSource({ item }: { item: Import }) {
               </p>
             </div>
             <Button
+              // Large text on a small phone: the words wrap, the page doesn't widen.
+              className="h-auto min-h-9 max-w-full py-1.5 whitespace-normal"
               disabled={attach.isPending || resumeFirst}
               onClick={() => attach.mutate({ params: { path: { id: item.id } } })}
             >
@@ -239,4 +276,7 @@ function Which({ importId, count }: { importId: string; count: number }) {
 /** A new run over the import makes the last answer about asking old. */
 export function forgetAsked(queryClient: ReturnType<typeof useQueryClient>, importId: string) {
   queryClient.removeQueries({ queryKey: askedKey(importId) });
+  queryClient.removeQueries({ queryKey: matchedKey(importId) });
+  // Counted again: the source may have answered and left the numbers as they were.
+  queryClient.removeQueries({ queryKey: ["get", "/me/imports/{id}/unanswered"] });
 }

@@ -16,6 +16,20 @@ async function noSidewaysScroll(page: Page) {
   expect(overflow).toBeLessThanOrEqual(0);
 }
 
+/**
+ * The same screen with text at 200 % on a 360 px phone. A phone's emulation widens its layout
+ * to fit, so the desktop project sizes the screen itself.
+ */
+async function noSidewaysScrollWithLargeText(page: Page) {
+  if (test.info().project.name !== "desktop") return;
+  const size = page.viewportSize() as { width: number; height: number };
+  await page.setViewportSize({ width: 360, height: 740 });
+  const style = await page.addStyleTag({ content: "html { font-size: 200% }" });
+  await noSidewaysScroll(page);
+  await style.evaluate((el) => (el as Element).remove());
+  await page.setViewportSize(size);
+}
+
 test("match again, apply, send a busy choice again and ask the sources again", async ({ page }) => {
   test.setTimeout(150_000);
   await page.goto("/settings?tab=import&mock=silent-source");
@@ -32,9 +46,11 @@ test("match again, apply, send a busy choice again and ask the sources again", a
   await page.getByRole("tab", { name: /Needs a choice/ }).click();
   await expect(page.getByText(/A source didn't answer for 1 of them/)).toBeVisible();
   await noSidewaysScroll(page);
+  await noSidewaysScrollWithLargeText(page);
   await page.getByRole("button", { name: "Match again (1)" }).click();
   await expect(state).toHaveText("Ready to review", { timeout: 30_000 });
   await expect(page.getByRole("button", { name: /Match again/ })).toHaveCount(0);
+  await expect(page.getByText(/Matched again: every source asked has answered/)).toBeVisible();
 
   await page.getByRole("button", { name: "Apply import" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Apply", exact: true }).click();
@@ -43,6 +59,7 @@ test("match again, apply, send a busy choice again and ask the sources again", a
   // After apply: the counts first, then the series without their source.
   const without = page.getByRole("region", { name: "Without their source" });
   await expect(without).toContainText("3 series imported without their source");
+  await noSidewaysScrollWithLargeText(page);
 
   // A busy source: the choice is sent again until it gets through.
   const rows = page.getByRole("list", { name: "Series" });
@@ -51,6 +68,7 @@ test("match again, apply, send a busy choice again and ask the sources again", a
   await expect(page.getByText(/A source is busy: sending 1 answer again/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
   await noSidewaysScroll(page);
+  await noSidewaysScrollWithLargeText(page);
   await expect(page.getByText(/A source is busy/)).toHaveCount(0, { timeout: 30_000 });
   await expect(rows.getByText("Saved", { exact: true })).toBeVisible();
 

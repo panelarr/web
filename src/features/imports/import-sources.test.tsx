@@ -79,6 +79,29 @@ describe("matching a backup again", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: /Match again/ })).not.toBeInTheDocument());
   });
 
+  it("says so when the source still doesn't answer", async () => {
+    faults({ stillSilent: [33] });
+    const created = seedImport(db(), adminId());
+    const row = found(created.id).items[33];
+    if (row) row.message = WHY_NO_ANSWER;
+    await renderApp(`/settings/imports/${created.id}?outcome=needs_choice`);
+    await userEvent.click(await screen.findByRole("button", { name: "Match again (1)" }));
+    await waitFor(() => expect(found(created.id).import.state).toBe("previewing"));
+    finish();
+    expect(await screen.findByText(/Matched again, but no source answered: 1 series still has/)).toBeInTheDocument();
+  });
+
+  it("says so when the source answered", async () => {
+    const created = seedImport(db(), adminId());
+    const row = found(created.id).items[33];
+    if (row) row.message = WHY_NO_ANSWER;
+    await renderApp(`/settings/imports/${created.id}?outcome=needs_choice`);
+    await userEvent.click(await screen.findByRole("button", { name: "Match again (1)" }));
+    await waitFor(() => expect(found(created.id).import.state).toBe("previewing"));
+    finish();
+    expect(await screen.findByText(/Matched again: every source asked has answered/)).toBeInTheDocument();
+  });
+
   it("isn't offered when every source answered", async () => {
     const created = seedImport(db(), adminId());
     await renderApp(`/settings/imports/${created.id}?outcome=needs_choice`);
@@ -185,7 +208,8 @@ describe("choices a busy source refused", () => {
     const created = await addBoth(5);
     const bar = await screen.findByRole("region", { name: "Your answers" });
     await within(bar).findByText("2 answers couldn't be saved", {}, { timeout: 3000 });
-    expect(within(bar).getAllByText(/The source stayed busy\./)).toHaveLength(2);
+    // One reason for both, listed once.
+    expect(within(bar).getAllByText(/The source stayed busy\./)).toHaveLength(1);
     expect(calls).toHaveLength(5);
     await userEvent.click(within(bar).getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(results(created.id)).toEqual(["applied", "applied"]));
@@ -199,9 +223,32 @@ describe("choices a busy source refused", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Stop" }));
     const bar = screen.getByRole("region", { name: "Your answers" });
     expect(await within(bar).findByText("2 answers couldn't be saved")).toBeInTheDocument();
-    expect(within(bar).getAllByText(/you stopped sending it again/)).toHaveLength(2);
+    expect(within(bar).getAllByText(/you stopped sending it again/)).toHaveLength(1);
     expect(calls).toHaveLength(1);
     expect(results(created.id)).toEqual([undefined, undefined]);
+    expect(bar).toHaveFocus();
+  });
+
+  it("lock a row while its call runs, and once the series was added", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((done) => {
+      release = done;
+    });
+    server.use(
+      http.post(mockUrl("/me/imports/{id}/items/resolve"), async () => {
+        await gate;
+        return undefined;
+      }),
+    );
+    await addBoth(0);
+    const rows = screen.getByRole("list", { name: "Series" });
+    const skips = () => within(rows).getAllByRole("radio", { name: "Skip" });
+    await waitFor(() => expect(skips()[0]).toBeDisabled());
+    expect(within(rows).getAllByText("Being sent: it can be changed once that's done.")).toHaveLength(2);
+    release();
+    await waitFor(() => expect(within(rows).getAllByText(/It's in your library now/)).toHaveLength(2));
+    expect(skips()[0]).toBeDisabled();
+    expect(within(rows).queryByRole("button", { name: /Choose the work for/ })).not.toBeInTheDocument();
   });
 
   it("include one made in the dialog", async () => {
@@ -234,6 +281,21 @@ describe("a series without metadata", () => {
     await userEvent.click(await within(dialog).findByRole("button", { name: "Choose Glass Sea" }));
     return dialog;
   }
+
+  it("says before Don't import that it can't be taken back", async () => {
+    const created = bare();
+    const calls = watch("/items/0/resolve");
+    await renderApp(`/settings/imports/${created.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Don't import Harbor Lights" }));
+    const question = await screen.findByRole("alertdialog");
+    expect(question).toHaveTextContent("this can't be taken back in this import");
+    await userEvent.click(within(question).getByRole("button", { name: "Keep it" }));
+    expect(calls).toHaveLength(0);
+    await userEvent.click(screen.getByRole("button", { name: "Don't import Harbor Lights" }));
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Don't import" }));
+    await waitFor(() => expect(calls).toEqual([{ skip: true }]));
+    expect(await screen.findByText(/This import can't put it back there/)).toBeInTheDocument();
+  });
 
   it("takes a catalogue entry in one call", async () => {
     const created = bare();

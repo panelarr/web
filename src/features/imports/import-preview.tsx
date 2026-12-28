@@ -62,7 +62,7 @@ import {
 } from "./imports";
 import { OUTCOME_TABS, type OutcomeTab } from "./imports-search";
 import { ItemList } from "./item-list";
-import { AskedProgress, forgetAsked, useUnanswered, WithoutSource } from "./sources";
+import { AskedProgress, forgetAsked, Rematched, rememberMatched, useUnanswered, WithoutSource } from "./sources";
 import { StartError } from "./start-error";
 
 /**
@@ -81,7 +81,7 @@ export function ImportPreview({
 }) {
   const query = useQuery(importQuery(importId));
   const { store, picks } = useAnswers(importId);
-  const unanswered = useUnanswered(query.data);
+  const { count: unanswered, known } = useUnanswered(query.data);
   if (query.error) {
     return (
       <>
@@ -127,6 +127,7 @@ export function ImportPreview({
         <PreviewPanel item={item} />
         <ApplyPanel item={item} store={store} />
         <Report item={item} />
+        <Rematched item={item} left={known ? unanswered : undefined} />
         <WithoutSource item={item} />
         <Waiting item={item} />
         {draft ? null : <Totals item={item} />}
@@ -255,6 +256,7 @@ function Rematch({
   const rematch = $api.useMutation("post", "/me/imports/{id}/rematch", {
     onSuccess: (previewing) => {
       forgetAsked(queryClient, item.id);
+      if (silent) rememberMatched(queryClient, item.id, unanswered);
       queryClient.setQueryData(importQuery(item.id).queryKey, previewing);
       void invalidateImports(queryClient);
     },

@@ -881,8 +881,13 @@ export function importOperations(requireUser: () => S["User"] | Response, given:
       if (open.length === 0) {
         return problem(409, "import_nothing_to_match", "Nothing to match", "no item with these outcomes is left");
       }
-      // The mock finds what it didn't before.
+      // The mock finds what it didn't before, unless its source stays silent for one more try.
+      const faults = db().importFaults;
       for (const item of open) {
+        if (faults?.stillSilent.includes(item.idx)) {
+          faults.stillSilent = faults.stillSilent.filter((i) => i !== item.idx);
+          continue;
+        }
         item.outcome = "ready";
         item.entry_id = `ent_${1000 + (item.idx % 24)}`;
         item.highest_chapter = HIGHEST_CHAPTER;

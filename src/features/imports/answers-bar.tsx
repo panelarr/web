@@ -2,6 +2,7 @@
 
 import { useBlocker } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
+import { useRef } from "react";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -42,6 +43,10 @@ export function AnswersBar({
   const saving = all.filter((p) => p.status === "saving").length;
   const doubt = failed.some(([idx]) => store.inDoubt(idx));
   const busy = store.busy();
+  const bar = useRef<HTMLElement>(null);
+  // The same reason once, with the titles it holds for.
+  const reasons = new Map<string | undefined, string[]>();
+  for (const [, p] of failed) reasons.set(p.error, [...(reasons.get(p.error) ?? []), p.title]);
   if (picked.length === 0 && failed.length === 0 && !busy) return null;
   const adds = atOnce ? picked.filter((p) => p.want.entryId).length : 0;
   const send = async () => {
@@ -58,11 +63,14 @@ export function AnswersBar({
     const held = store.waiting();
     if (held > 0) parts.push(`${formatNumber(held)} held up by a busy source`);
     const text = parts.join(", ");
-    if (text) toast[refused > 0 ? "warning" : "success"](`${text.charAt(0).toUpperCase()}${text.slice(1)}.`);
+    const kind = refused > 0 ? "warning" : held > 0 ? "info" : "success";
+    if (text) toast[kind](`${text.charAt(0).toUpperCase()}${text.slice(1)}.`);
   };
   return (
     // Above the phone's bottom bar, and in reach however far down the page is.
     <section
+      ref={bar}
+      tabIndex={-1}
       aria-label="Your answers"
       className="sticky bottom-[calc(var(--bottom-nav-h)+env(safe-area-inset-bottom)+0.5rem)] z-20 grid gap-2 rounded-xl border bg-card p-3 shadow-lg md:bottom-4"
     >
@@ -76,7 +84,15 @@ export function AnswersBar({
                 : ""}
               …
             </p>
-            <Button variant="outline" size="sm" onClick={() => store.stop()}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                // The button goes away with what it stops: the focus stays on the answers.
+                bar.current?.focus();
+                store.stop();
+              }}
+            >
               Stop
             </Button>
           </div>
@@ -93,12 +109,13 @@ export function AnswersBar({
             {doubt ? (failed.length === 1 ? "may not be saved" : "may not all be saved") : "couldn't be saved"}
           </p>
           <ul className="text-xs">
-            {failed.slice(0, NAMED).map(([idx, p]) => (
-              <li key={idx}>
-                {p.title}: {p.error}
+            {[...reasons].slice(0, NAMED).map(([reason, held]) => (
+              <li key={reason}>
+                {held.slice(0, NAMED).join(", ")}
+                {held.length > NAMED ? ` and ${formatNumber(held.length - NAMED)} more` : ""}: {reason}
               </li>
             ))}
-            {failed.length > NAMED ? <li>and {formatNumber(failed.length - NAMED)} more</li> : null}
+            {reasons.size > NAMED ? <li>and other reasons</li> : null}
           </ul>
         </div>
       ) : null}
