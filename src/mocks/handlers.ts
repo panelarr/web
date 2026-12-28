@@ -28,8 +28,8 @@ import { mockProviderUrl, oidcOperations } from "./oidc";
 import { type MockOperation, mockUrl, op, problem } from "./op";
 import { type MockPackage, packageIconSvg, packageView, queuePackageTask, syncPackageSources } from "./packages";
 import { pageCount, pageSvg } from "./reader";
-import { FILTERS, listSeries, seriesIndex, sourceChapters, sourceSeries } from "./sources";
-import { entryCandidates, matchSeries, resolveUrl, startMatching } from "./works";
+import { FILTERS, listSeries, searchSeries, seriesIndex, sourceChapters, sourceSeries } from "./sources";
+import { entryCandidates, matchSeries, resolveUrl, stableUuid, startMatching } from "./works";
 
 type S = components["schemas"];
 
@@ -268,6 +268,9 @@ function workView(user: S["User"], workId: string): S["Work"] | undefined {
   const entry = d.library.find((e) => e.user_id === user.id && e.work_id === id);
   return {
     ...work,
+    ...(work.unmatched
+      ? { details: d.details[work.id] ?? { alt_titles: [], authors: [], artists: [], genres: [] } }
+      : {}),
     in_library: entry !== undefined,
     ...(entry ? { added_at: entry.added_at } : {}),
     sources: (d.matching[id] ?? []).filter((row) => canUseSource(user, row.source)),
@@ -310,9 +313,17 @@ function attachSeries(
   const d = db();
   const work = d.works.find((w) => w.id === workId);
   const row = d.matching[workId]?.find((r) => r.source.id === ref.source_id);
-  const forEntry = CATALOG.findIndex((e) => e.id === work?.entry_id);
   if (!work || !row) return undefined;
-  const series = matchSeries(ref.source_id, seriesIndex(ref.key), forEntry, "attached", origin, bestEffort);
+  const series = work.unmatched
+    ? ownSeries(ref, origin)
+    : matchSeries(
+        ref.source_id,
+        seriesIndex(ref.key),
+        CATALOG.findIndex((e) => e.id === work.entry_id),
+        "attached",
+        origin,
+        bestEffort,
+      );
   if (!series) return undefined;
   const previous = row.attached;
   row.candidates = row.candidates.filter((c) => c.key !== ref.key);
@@ -324,34 +335,74 @@ function attachSeries(
   return series;
 }
 
-/** Adds the entry's work (made once, shared) to the user's library, optionally attaching a series. */
-export function addToLibrary(
-  user: S["User"],
-  entryId: string,
-  source?: S["SeriesRef"],
-): { entry: S["LibraryEntry"]; created: boolean } | undefined {
-  const i = CATALOG.findIndex((e) => e.id === entryId);
-  const entry = CATALOG[i];
-  if (!entry) return undefined;
+/** A series of a work without an entry: known by its own title. */
+function ownSeries(ref: S["SeriesRef"], origin: S["MatchSeries"]["origin"]): S["MatchSeries"] | undefined {
+  const series = sourceSeries(ref.source_id, seriesIndex(ref.key));
+  if (!series) return undefined;
+  return {
+    id: stableUuid(`${ref.source_id}|${ref.key}|unmatched`),
+    source_id: ref.source_id,
+    key: series.key,
+    title: series.title,
+    state: "attached",
+    origin,
+    score: 1,
+    priority: 0,
+    evidence: {
+      entry_title: series.title,
+      matched_title: series.title,
+      query: series.title,
+      title_score: 1,
+      authors_match: false,
+      source_authors: series.authors,
+      chapter_count: sourceChapters(ref.source_id, seriesIndex(ref.key)).length,
+      best_effort: false,
+    },
+  };
+}
+
+/** The work that has a source's series attached. */
+function workOfSeries(sourceId: string, key: string): S["WorkSummary"] | undefined {
   const d = db();
-  let work = d.works.find((w) => w.entry_id === entry.id);
-  if (!work) {
-    const s = summary(entry, i);
-    work = {
-      id: newId(),
-      entry_id: entry.id,
-      title: entry.title,
-      ...(s.type ? { type: s.type } : {}),
-      ...(s.status ? { status: s.status } : {}),
-      content_rating: entry.content_rating,
-      ...(s.year ? { year: s.year } : {}),
-      cover_url: `/api/v1/catalog/entries/${entry.id}/cover`,
-      attached_sources: 0,
-    };
-    d.works.push(work);
-    startMatching(d, work);
+  return d.works.find((work) =>
+    d.matching[work.id]?.some((row) => row.source.id === sourceId && row.attached?.key === key),
+  );
+}
+
+/** A search result with its mark, when it is a work the user may see. */
+function marked(user: S["User"], sourceId: string, series: S["SourceSeries"]): S["SourceSeries"] {
+  const work = workOfSeries(sourceId, series.key);
+  if (!work || !withinCeiling(work.content_rating, user.grants.content_rating_ceiling)) return series;
+  const inLibrary = db().library.some((e) => e.user_id === user.id && e.work_id === work.id);
+  return { ...series, work: { work_id: work.id, in_library: inLibrary } };
+}
+
+/** May the user add series? */
+function requireAdder(): S["User"] | Response {
+  const user = requireUser();
+  if (user instanceof Response) return user;
+  if (user.role !== "admin" && !user.grants.may_add) {
+    return problem(403, "grant_required", "Not allowed", "You may not add works.");
   }
-  if (source) attachSeries(work.id, source, "manual");
+  return user;
+}
+
+function searchableSources(user: S["User"]): S["SourceInfo"][] {
+  return db().sources.filter(
+    (source) =>
+      canUseSource(user, source) &&
+      source.capabilities.includes("search") &&
+      db().plugins.find((p) => p.id === source.plugin_id)?.enabled !== false,
+  );
+}
+
+function searchableSource(user: S["User"], id: string): S["SourceInfo"] | Response {
+  return searchableSources(user).find((s) => s.id === id) ?? problem(404, "not_found", "Not found", "No such source.");
+}
+
+/** Puts an existing work in the user's library, or finds it there. */
+function addWork(user: S["User"], work: S["WorkSummary"]): { entry: S["LibraryEntry"]; created: boolean } {
+  const d = db();
   const existing = d.library.find((e) => e.user_id === user.id && e.work_id === work.id);
   if (existing) {
     const { added_at, new_chapters, auto_download } = existing;
@@ -385,6 +436,68 @@ export function addToLibrary(
     },
     created: true,
   };
+}
+
+/** A series added as it is, without a catalogue entry: the work that has it, else a new one. */
+function addWithoutEntry(user: S["User"], ref: S["SeriesRef"]): { entry: S["LibraryEntry"] } | undefined {
+  const have = workOfSeries(ref.source_id, ref.key);
+  if (have) return addWork(user, have);
+  const series = sourceSeries(ref.source_id, seriesIndex(ref.key));
+  if (!series) return undefined;
+  const d = db();
+  const work: S["WorkSummary"] = {
+    id: newId(),
+    entry_id: "",
+    unmatched: true,
+    title: series.title,
+    content_rating: "unknown",
+    // As the server maps a source's status onto a work's.
+    ...(series.status ? { status: series.status === "ongoing" ? "releasing" : series.status } : {}),
+    ...(series.cover_url ? { cover_url: series.cover_url } : {}),
+    attached_sources: 0,
+  };
+  d.works.push(work);
+  d.details[work.id] = {
+    ...(series.description ? { description: series.description } : {}),
+    alt_titles: series.alt_titles,
+    authors: series.authors,
+    artists: series.artists,
+    genres: series.genres,
+  };
+  startMatching(d, work);
+  attachSeries(work.id, ref, "manual");
+  return addWork(user, work);
+}
+
+/** Adds the entry's work (made once, shared) to the user's library, optionally attaching a series. */
+export function addToLibrary(
+  user: S["User"],
+  entryId: string,
+  source?: S["SeriesRef"],
+): { entry: S["LibraryEntry"]; created: boolean } | undefined {
+  const i = CATALOG.findIndex((e) => e.id === entryId);
+  const entry = CATALOG[i];
+  if (!entry) return undefined;
+  const d = db();
+  let work = d.works.find((w) => w.entry_id === entry.id);
+  if (!work) {
+    const s = summary(entry, i);
+    work = {
+      id: newId(),
+      entry_id: entry.id,
+      title: entry.title,
+      ...(s.type ? { type: s.type } : {}),
+      ...(s.status ? { status: s.status } : {}),
+      content_rating: entry.content_rating,
+      ...(s.year ? { year: s.year } : {}),
+      cover_url: `/api/v1/catalog/entries/${entry.id}/cover`,
+      attached_sources: 0,
+    };
+    d.works.push(work);
+    startMatching(d, work);
+  }
+  if (source) attachSeries(work.id, source, "manual");
+  return addWork(user, work);
 }
 
 /** A user's bookmarked chapters in a work, oldest bookmark first. */
@@ -1937,7 +2050,7 @@ export const operations: MockOperation[] = [
     if (user.role !== "admin" && !user.grants.may_add) {
       return problem(403, "grant_required", "Not allowed", "You may not add works.");
     }
-    const ref = (await request.json()) as S["SeriesRef"];
+    const { without_entry: withoutEntry, ...ref } = (await request.json()) as S["AddFromSourceRequest"];
     const candidates = entryCandidates(ref.source_id, ref.key);
     const best = candidates[0];
     // Clear: the exact title with a shared author.
@@ -1946,7 +2059,23 @@ export const operations: MockOperation[] = [
       commit();
       return json<S["AddFromSourceResult"]>({ added: true, ...(added ? { entry: added.entry } : {}), candidates: [] });
     }
+    if (withoutEntry) {
+      const added = addWithoutEntry(user, ref);
+      if (!added) return problem(404, "not_found", "Not found");
+      commit();
+      return json<S["AddFromSourceResult"]>({ added: true, entry: added.entry, candidates: [] });
+    }
     return json<S["AddFromSourceResult"]>({ added: false, candidates });
+  }),
+
+  op("put", "/library/{work_id}", ({ params }) => {
+    const user = requireAdder();
+    if (user instanceof Response) return user;
+    const work = db().works.find((w) => w.id === params.work_id);
+    if (!work || !workView(user, work.id)) return problem(404, "not_found", "Not found");
+    const added = addWork(user, work);
+    commit();
+    return json(added.entry, added.created ? 201 : 200);
   }),
 
   op("delete", "/library/{work_id}", ({ params }) => {
@@ -2668,6 +2797,49 @@ export const operations: MockOperation[] = [
     from.files = 0;
     commit();
     return json<S["TaskRef"]>({ task_id: newId() }, 202);
+  }),
+
+  // Searching the sources for something to add
+
+  op("get", "/search/sources", () => {
+    const user = requireAdder();
+    if (user instanceof Response) return user;
+    return json<S["SearchSourceList"]>({
+      sources: searchableSources(user).map(({ id, name, lang, icon_url, health }) => ({
+        id,
+        name,
+        lang,
+        health,
+        ...(icon_url ? { icon_url } : {}),
+      })),
+    });
+  }),
+
+  op("post", "/search/sources/{source_id}", async ({ params, request }) => {
+    const user = requireAdder();
+    if (user instanceof Response) return user;
+    const source = searchableSource(user, String(params.source_id));
+    if (source instanceof Response) return source;
+    const body = (await request.json()) as S["SearchSourceRequest"];
+    if (source.health.status === "failing") {
+      return problem(502, "source_failed", "The source failed", source.health.message ?? "The source failed.");
+    }
+    const found = searchSeries(source.id, body.query).map((series) => marked(user, source.id, series));
+    return json(seriesPage(found, String(body.page ?? 1)));
+  }),
+
+  op("get", "/search/sources/{source_id}/series", ({ params, request }) => {
+    const user = requireAdder();
+    if (user instanceof Response) return user;
+    const source = searchableSource(user, String(params.source_id));
+    if (source instanceof Response) return source;
+    const key = new URL(request.url).searchParams.get("key") ?? "";
+    const series = sourceSeries(source.id, seriesIndex(key));
+    if (!series) return problem(404, "not_found", "Not found");
+    return json<S["SearchSeries"]>({
+      series: marked(user, source.id, series),
+      chapters: sourceChapters(source.id, seriesIndex(key)),
+    });
   }),
 
   // Browsing sources

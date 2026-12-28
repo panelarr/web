@@ -115,15 +115,12 @@ describe("browsing sources", () => {
       expect(decodeURIComponent(router.state.location.pathname)).toBe("/admin/sources/example:1001/series"),
     );
     expect(router.state.location.search).toEqual({ key: "/series/1000" });
-    await router.navigate({ href: "/browse/sources" });
-    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/sources"));
   });
 
-  it("is for admins only: everyone else lands on Browse, with no Sources tab", async () => {
+  it("is for admins only: everyone else lands on Browse", async () => {
     resetDb("user");
     const { router } = await renderApp("/browse/sources/example:1001");
     await waitFor(() => expect(router.state.location.pathname).toBe("/browse"));
-    expect(screen.queryByRole("link", { name: "Sources" })).not.toBeInTheDocument();
     await router.navigate({ to: "/admin/sources/$sourceId", params: { sourceId: "example:1001" } });
     await waitFor(() => expect(router.state.location.pathname).toBe("/"));
   });

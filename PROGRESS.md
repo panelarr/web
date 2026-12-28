@@ -103,6 +103,11 @@ Everything in the metadata service's and source plugins' own admin pages, inside
 - [x] **W2. Linking and admin:** Accept with SSO on invites; Settings → Security: linked logins (provider, email, linked, last used, Unlink, the last-way-in refusal), Link SSO login through the CSRF-checked POST, the result when the provider sends you back, a first password for users created by single sign-on; admins: an SSO mark on linked users, a user's logins with Unlink, a first password, the read-only status on Health, and the warning on admin invites when the provider's groups decide the role. Nothing changes without single sign-on. The mock server plays a made-up provider (`docs/sso.md`).
 - [x] **W3. Refused starts:** the server sends a refused start back to `/login?sso_error=<code>&redirect=<page>` (a link start to its `return_to`), spec synced; plain messages for `invalid_return_to`, `invalid_request`, `csrf_failed`, `cross_site`, `unauthenticated` and `session_required`; Try again goes on towards `redirect`; the mock's start refuses the same way.
 
+## Searching the sources
+
+- [x] **W1. Search, adding, series without metadata:** the server's search and unmatched-work API (spec synced); Browse > Sources with a source picker, results per source and a series preview; "add without metadata" in the choice dialog, also in the admin's source view; the series page and library card of a work without metadata (`docs/search.md`).
+- [ ] Matching such a work to a catalogue entry by hand (`/works/{work_id}/entry`).
+
 ## Working assumptions
 
 Settled for now, cheap to change:

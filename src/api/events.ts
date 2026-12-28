@@ -51,7 +51,7 @@ export const TARGETED: Partial<
     key: `plugin:${event.plugin_id}`,
     matches: (query) => {
       const path = keyPath(query);
-      if (path === "/plugins" || path === "/sources") return true;
+      if (path === "/plugins" || path === "/sources" || path === "/search/sources") return true;
       return path === "/plugins/{plugin_id}" && pathParam(query, "plugin_id") === event.plugin_id;
     },
   }),
