@@ -69,6 +69,33 @@ describe("matching a series without metadata", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(`/works/${MATCHING.there}`), { timeout: 3000 });
   });
 
+  it("doesn't keep the buttons over an admin's decision, whose message is at the top at large text", async () => {
+    resetDb("matching-fixer");
+    // Held, and with no series to join yet: the message only says the match may join two series.
+    server.use(
+      http.get(mockUrl("/works/{work_id}/entry/preview"), () =>
+        HttpResponse.json({
+          entry: {
+            id: entry.id,
+            title: entry.title,
+            content_rating: entry.content_rating,
+            genres: entry.genres,
+            attribution: entry.attribution,
+          },
+          outcome: "held",
+          revision: "held-without-join",
+        }),
+      ),
+    );
+    await renderApp(`/works/${MATCHING.twin}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Review match" }));
+    const dialog = await screen.findByRole("dialog", { name: "What this match does" });
+    expect(await within(dialog).findByText("An admin has to decide")).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("this may join two series");
+    // Pinned, the footer would cover the message when the text is large; here it scrolls with it.
+    expect(dialog.querySelector('[data-slot="dialog-footer"]')).not.toHaveClass("sticky");
+  });
+
   it("lets a fixer join, and leaves an unclear case to an admin without saying why", async () => {
     resetDb("matching-fixer");
     // Two different series of one source: the join is held.

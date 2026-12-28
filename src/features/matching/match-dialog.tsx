@@ -334,6 +334,8 @@ function Confirmation({
   const busy = send.isPending || reject.isPending || reading || preview.isFetching;
   // A join can't be undone; a held match may be one.
   const joins = plan?.outcome === "join" || (plan?.outcome === "held" && plan.into !== undefined);
+  // The buttons aren't kept in view for a join or a held match: with large text they would cover the message.
+  const inline = joins || plan?.outcome === "held";
   const force = plan?.outcome === "held" && admin;
   const action = !plan
     ? undefined
@@ -405,8 +407,7 @@ function Confirmation({
           </Label>
         </div>
       ) : null}
-      {/* Before a join the buttons aren't kept in view: with large text they would cover the warning. */}
-      <DialogFooter className={joins ? "static sm:flex-wrap" : "sm:flex-wrap"}>
+      <DialogFooter className={inline ? "static sm:flex-wrap" : "sm:flex-wrap"}>
         <Button type="button" variant="ghost" className="sm:mr-auto" onClick={onBack} disabled={send.isPending}>
           <ArrowLeft aria-hidden />
           Other entries
