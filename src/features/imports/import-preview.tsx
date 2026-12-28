@@ -606,7 +606,7 @@ function Report({ item }: { item: Import }) {
   const dropped = item.summary.dropped_dates ?? 0;
   return (
     <section aria-label="Report" className="grid gap-2">
-      <dl className="grid grid-cols-3 gap-2">
+      <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(6rem,100%),1fr))] gap-2">
         {(["applied", "already_imported", "skipped"] as const).map((result) => (
           <div key={result} className="rounded-xl border bg-card px-4 py-3">
             <dt className="text-xs text-muted-foreground">{RESULT_LABELS[result]}</dt>
