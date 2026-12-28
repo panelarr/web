@@ -43,11 +43,13 @@ import { type AnswerStore, forgetAnswers, useAnswers } from "./answers";
 import { AnswersBar, LeaveGuard } from "./answers-bar";
 import {
   applyAction,
+  applyCounts,
   countItems,
   type Import,
   importQuery,
   importsQuery,
   invalidateImports,
+  isAskingSources,
   isList,
   isRunning,
   isUnfinishedList,
@@ -60,6 +62,8 @@ import {
 } from "./imports";
 import { OUTCOME_TABS, type OutcomeTab } from "./imports-search";
 import { ItemList } from "./item-list";
+import { AskedProgress, forgetAsked, useUnanswered, WithoutSource } from "./sources";
+import { StartError } from "./start-error";
 
 /**
  * One import: what the backup or list holds, how far matching or applying is, what apply did, and each
@@ -77,6 +81,7 @@ export function ImportPreview({
 }) {
   const query = useQuery(importQuery(importId));
   const { store, picks } = useAnswers(importId);
+  const unanswered = useUnanswered(query.data);
   if (query.error) {
     return (
       <>
@@ -122,6 +127,7 @@ export function ImportPreview({
         <PreviewPanel item={item} />
         <ApplyPanel item={item} store={store} />
         <Report item={item} />
+        <WithoutSource item={item} />
         <Waiting item={item} />
         {draft ? null : <Totals item={item} />}
         <PackageHints item={item} />
@@ -160,10 +166,13 @@ export function ImportPreview({
                         {id === "not_allowed" && limited > 0
                           ? ` ${formatNumber(limited)} of them ${limited === 1 ? "is" : "are"} left out by the content limit of this instance. If an admin raises it, match them again.`
                           : ""}
+                        {id === "needs_choice" && unanswered > 0
+                          ? ` A source didn't answer for ${formatNumber(unanswered)} of them, so only the backup's title was looked up. Match again asks about ${unanswered === 1 ? "that one" : "those"} only; your library changes when you apply.`
+                          : ""}
                       </p>
                       {((id === "needs_choice" || id === "not_found") && (counts.get(id) ?? 0) > 0) ||
                       (id === "not_allowed" && limited > 0) ? (
-                        <Rematch item={item} outcome={id} store={store} />
+                        <Rematch item={item} outcome={id} unanswered={unanswered} store={store} />
                       ) : null}
                     </div>
                     <ItemList
@@ -232,16 +241,20 @@ function PreviewPanel({ item }: { item: Import }) {
 function Rematch({
   item,
   outcome,
+  unanswered,
   store,
 }: {
   item: Import;
   outcome: "needs_choice" | "not_found" | "not_allowed";
+  /** A backup's series its source didn't answer for. */
+  unanswered: number;
   store: AnswerStore;
 }) {
   const queryClient = useQueryClient();
   const [asking, setAsking] = useState(false);
   const rematch = $api.useMutation("post", "/me/imports/{id}/rematch", {
     onSuccess: (previewing) => {
+      forgetAsked(queryClient, item.id);
       queryClient.setQueryData(importQuery(item.id).queryKey, previewing);
       void invalidateImports(queryClient);
     },
@@ -250,28 +263,33 @@ function Rematch({
       toast.error(`Couldn't match them again: ${errorMessage(error)}`);
     },
   });
-  // A backup is matched again only for what was refused.
-  const matchable = isList(item) || outcome === "not_allowed";
+  // A backup is matched again only for what was refused, or what its source didn't answer for.
+  const silent = !isList(item) && outcome === "needs_choice";
+  const matchable = isList(item) || outcome === "not_allowed" || (silent && unanswered > 0);
   if (!matchable || isRunning(item.state) || isUnfinishedList(item)) return null;
-  const run = () => rematch.mutate({ params: { path: { id: item.id } }, body: { outcomes: [outcome] } });
+  const run = () => {
+    store.stop();
+    rematch.mutate({ params: { path: { id: item.id } }, body: { outcomes: [outcome] } });
+  };
+  const unsent = store.unsent() + store.waiting();
   return (
     <>
       <Button
         variant="outline"
         size="sm"
         disabled={rematch.isPending}
-        onClick={() => (store.unsent() > 0 ? setAsking(true) : run())}
+        onClick={() => (unsent > 0 ? setAsking(true) : run())}
       >
         {rematch.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
-        Match again
+        Match again{silent ? ` (${formatNumber(unanswered)})` : ""}
       </Button>
       <AlertDialog open={asking} onOpenChange={setAsking}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Match again with unsaved answers?</AlertDialogTitle>
             <AlertDialogDescription>
-              Titles you chose or skipped and saved stay as they are. {plural(store.unsent(), "answer")}{" "}
-              {store.unsent() === 1 ? "isn't" : "aren't"} saved, and may no longer fit what matching finds.
+              Titles you chose or skipped and saved stay as they are. {plural(unsent, "answer")}{" "}
+              {unsent === 1 ? "isn't" : "aren't"} saved, and may no longer fit what matching finds.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -329,13 +347,20 @@ function BackLink() {
 function Running({ item }: { item: Import }) {
   const queryClient = useQueryClient();
   const { done, total } = item.progress;
+  const asking = isAskingSources(item);
   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
   const what = `${item.state === "applying" ? "Importing" : "Matching"} ${isList(item) ? "titles" : "series"}`;
   const cancel = $api.useMutation("post", "/me/imports/{id}/cancel", {
     onSuccess: (cancelled) => {
       queryClient.setQueryData(importQuery(item.id).queryKey, cancelled);
       void queryClient.invalidateQueries({ queryKey: importsQuery().queryKey });
-      toast.success(item.state === "applying" ? "Import cancelled: what it applied stays." : "Matching cancelled.");
+      toast.success(
+        asking
+          ? "Stopped asking: what was imported stays."
+          : item.state === "applying"
+            ? "Import cancelled: what it applied stays."
+            : "Matching cancelled.",
+      );
     },
     onError: (error) => {
       // It finished (or stopped) meanwhile: show where it is now.
@@ -351,8 +376,8 @@ function Running({ item }: { item: Import }) {
     <div className="grid gap-2 rounded-xl border bg-card p-4">
       <div className="flex flex-wrap items-center gap-2">
         <p className="flex flex-1 items-center gap-2 text-sm font-medium">
-          <Loader2 className="size-4 animate-spin" aria-hidden />
-          {what}: {formatNumber(done)} of {formatNumber(total)}
+          <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden />
+          {asking ? "Asking the sources again" : `${what}: ${formatNumber(done)} of ${formatNumber(total)}`}
         </p>
         <Button
           variant="outline"
@@ -361,14 +386,16 @@ function Running({ item }: { item: Import }) {
           onClick={() => cancel.mutate({ params: { path: { id: item.id } } })}
         >
           {cancel.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Square aria-hidden />}
-          Cancel import
+          {asking ? "Stop asking" : "Cancel import"}
         </Button>
       </div>
-      <Progress value={pct} aria-label={what} />
+      {asking ? <AskedProgress item={item} /> : <Progress value={pct} aria-label={what} />}
       <p className="text-xs text-muted-foreground">
-        {item.state === "applying"
-          ? "You can leave this page: the import goes on, and what it applied stays even if you cancel it."
-          : "You can leave this page: matching goes on, and the import stays under Settings → Import."}
+        {asking
+          ? "You can leave this page: asking goes on. Nothing is imported twice."
+          : item.state === "applying"
+            ? "You can leave this page: the import goes on, and what it applied stays even if you cancel it."
+            : "You can leave this page: matching goes on, and the import stays under Settings → Import."}
       </p>
     </div>
   );
@@ -380,6 +407,7 @@ function ApplyPanel({ item, store }: { item: Import; store: AnswerStore }) {
   const action = applyAction(item);
   const apply = $api.useMutation("post", "/me/imports/{id}/apply", {
     onSuccess: (applying) => {
+      forgetAsked(queryClient, item.id);
       queryClient.setQueryData(importQuery(item.id).queryKey, applying);
       void queryClient.invalidateQueries({ queryKey: importsQuery().queryKey });
     },
@@ -391,7 +419,9 @@ function ApplyPanel({ item, store }: { item: Import; store: AnswerStore }) {
   if (!action) return null;
   const list = isList(item);
   const { going, open } = applyCounts(item);
-  const unsent = store.unsent();
+  // A run that only asked sources again and was stopped leaves nothing to resume.
+  if (action === "resume" && going === 0 && (item.without_source ?? 0) > 0) return null;
+  const unsent = store.unsent() + store.waiting();
   // Always the revision of the numbers on screen: never more than was shown.
   const run = (revision: string | undefined) =>
     apply.mutateAsync({ params: { path: { id: item.id } }, body: revision ? { revision } : {} });
@@ -436,7 +466,11 @@ function ApplyPanel({ item, store }: { item: Import; store: AnswerStore }) {
         )}
       </div>
       {action === "resume" && unsent > 0 ? (
-        <p className="text-sm text-muted-foreground">Save or discard your unsaved answers first.</p>
+        <p className="text-sm text-muted-foreground">
+          {store.waiting() > 0
+            ? "Wait for the answers being sent again, or stop them."
+            : "Save or discard your unsaved answers first."}
+        </p>
       ) : null}
       {action === "resume" && unsent === 0 && store.doubtful() > 0 ? (
         <p className="text-sm text-muted-foreground">
@@ -446,20 +480,6 @@ function ApplyPanel({ item, store }: { item: Import; store: AnswerStore }) {
       {action === "resume" && apply.error ? <StartError error={apply.error} title="The import didn't start" /> : null}
     </div>
   );
-}
-
-/**
- * What apply would bring in now, and what still needs an answer. Skipped titles count for
- * neither, and applied again after matching again, only what's new goes in.
- */
-function applyCounts(item: Import): { going: number; open: number } {
-  const left = (...outcomes: string[]) =>
-    item.outcomes.reduce((n, o) => (outcomes.includes(o.outcome) ? n + o.series - (o.skipped ?? 0) : n), 0);
-  const done = item.results.reduce((n, r) => (r.result === "skipped" ? n : n + r.series), 0);
-  return {
-    going: Math.max(0, left("ready", "in_library", "source_missing") - done),
-    open: left("needs_choice", "not_found"),
-  };
 }
 
 /** How often the open question reads the import again: nothing announces another client's choices. */
@@ -488,7 +508,7 @@ function ApplyQuestion({
   /** The revision the question first showed, once the import was read for it. */
   const [first, setFirst] = useState<string>();
   const fresh = useQuery({ ...importQuery(item.id), enabled: open, refetchInterval: open ? RECHECK_MS : false });
-  const saving = [...store.snapshot().values()].filter((p) => p.status === "saving").length;
+  const saving = [...store.snapshot().values()].filter((p) => p.status === "saving" || p.status === "waiting").length;
   const doubtful = store.doubtful();
   // Of the unsent, those known not to be saved: the rest are counted as doubtful.
   const unsent =
@@ -574,48 +594,6 @@ function ApplyQuestion({
       </AlertDialogContent>
     </AlertDialog>
   );
-}
-
-function StartError({ error, title }: { error: unknown; title: string }) {
-  const imports = useQuery(importsQuery());
-  const running = imports.data?.imports.find((i) => isRunning(i.state));
-  const code = error instanceof ApiError ? error.code : undefined;
-  if (code === "import_running") {
-    return (
-      <Alert>
-        <AlertTitle>Another import is running</AlertTitle>
-        <AlertDescription>
-          <p>One import at a time: wait for it to finish or cancel it, then start this one.</p>
-          {running ? (
-            <Link
-              to="/settings/imports/$importId"
-              params={{ importId: running.id }}
-              className="mt-1 font-medium text-foreground underline underline-offset-4"
-            >
-              Open the running import
-            </Link>
-          ) : null}
-        </AlertDescription>
-      </Alert>
-    );
-  }
-  if (code === "import_changed") {
-    return (
-      <Alert>
-        <AlertTitle>The import changed</AlertTitle>
-        <AlertDescription>Nothing was applied. Look at what it holds now, then try again.</AlertDescription>
-      </Alert>
-    );
-  }
-  if (code === "import_state") {
-    return (
-      <Alert variant="destructive">
-        <AlertTitle>This import can't be applied</AlertTitle>
-        <AlertDescription className="[overflow-wrap:anywhere]">{errorMessage(error)}</AlertDescription>
-      </Alert>
-    );
-  }
-  return <ErrorAlert error={error} title={title} />;
 }
 
 /** What apply did: series imported, already imported and skipped, and times it capped. */

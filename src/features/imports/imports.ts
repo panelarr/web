@@ -121,6 +121,42 @@ export function applyAction(item: Import): "apply" | "resume" | undefined {
   return unmatched(item) > 0 ? undefined : "resume";
 }
 
+/**
+ * The server's messages for a backup's series that need a choice because their source didn't
+ * answer: matching again takes exactly these, and the import doesn't count them.
+ */
+const UNANSWERED = new Set([
+  "the source didn't answer for this series, so only the backup's title was looked up: choose the work, or match again later",
+  "the source had stopped answering, so it wasn't asked about this series: choose the work, or match again later",
+  "the source didn't answer in time, so only the backup's title was looked up: choose the work",
+]);
+
+export function isUnanswered(row: ImportItem): boolean {
+  return row.outcome === "needs_choice" && !row.result && UNANSWERED.has(row.message ?? "");
+}
+
+/**
+ * What apply would bring in now, and what still needs an answer. Skipped titles count for
+ * neither, and applied again after matching again, only what's new goes in.
+ */
+export function applyCounts(item: Import): { going: number; open: number } {
+  const left = (...outcomes: string[]) =>
+    item.outcomes.reduce((n, o) => (outcomes.includes(o.outcome) ? n + o.series - (o.skipped ?? 0) : n), 0);
+  const done = item.results.reduce((n, r) => (r.result === "skipped" ? n : n + r.series), 0);
+  return {
+    going: Math.max(0, left("ready", "in_library", "source_missing") - done),
+    open: left("needs_choice", "not_found"),
+  };
+}
+
+/**
+ * Whether the run going on only asks sources again: it starts once apply has nothing left to go
+ * through, which is what tells it from a resumed apply.
+ */
+export function isAskingSources(item: Import): boolean {
+  return item.state === "applying" && (item.without_source ?? 0) > 0 && applyCounts(item).going === 0;
+}
+
 /** Whether a series' work can be chosen by hand: it needs one, or it was skipped. */
 export function canChoose(row: ImportItem): boolean {
   if (row.result === "skipped") return true;
