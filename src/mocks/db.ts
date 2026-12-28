@@ -17,6 +17,7 @@
 //   matching        like ready, with series without metadata to match to the catalogue
 //   matching-fixer  the same, signed in as a user who may fix matches
 //   silent-source   like ready, with sources that don't answer, or are busy, during an import
+//   busy-covers     like ready, with a source that has no turn for its covers at first
 //
 // In the browser, pick one with `?mock=<scenario>`; it lasts for the tab (sessionStorage).
 import type { components } from "@/api/schema.gen";
@@ -62,6 +63,7 @@ export const SCENARIOS = [
   "matching",
   "matching-fixer",
   "silent-source",
+  "busy-covers",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
@@ -146,6 +148,11 @@ export interface MockDb extends JobsState, NetworkState, JoinsState, EntryMatchS
   imports: MockImport[];
   /** Sources that don't answer or are busy during imports (the silent-source scenario). */
   importFaults?: ImportFaults;
+  /**
+   * Sources' covers come from `/sources/{source_id}/image`, which has no turn for one: the first
+   * `refuse` times it is asked for, or every time for the refs in `dead` (the busy-covers scenario).
+   */
+  coverFaults?: { refuse: number; dead: string[]; asked: Record<string, number> };
   /** Series some import applied, per user ("user|source|key"): applying them again changes nothing. */
   importedSeries?: string[];
   /** Single sign-on's settings; undefined when it's off (the default). */
@@ -292,6 +299,9 @@ export function createDb(scenario: Scenario = "ready"): MockDb {
       };
     case "silent-source":
       return { ...ready, importFaults: { unanswered: [33], silent: [0, 1, 2], stillSilent: [2], busy: 2 } };
+    case "busy-covers":
+      // Each cover of a source is refused twice; the second series' every time.
+      return { ...ready, coverFaults: { refuse: 2, dead: ["/series/1001"], asked: {} } };
     case "joins":
       seedJoins(ready);
       return ready;

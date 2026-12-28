@@ -264,6 +264,13 @@ function browsableSource(id: string): S["SourceInfo"] | Response {
     : problem(404, "not_found", "Not found", "No such source, or its plugin no longer lists it.");
 }
 
+/** With `coverFaults`, a series' cover is the source's own image, which takes turns. */
+function sourceCovered(sourceId: string, series: S["SourceSeries"]): S["SourceSeries"] {
+  if (!db().coverFaults) return series;
+  const query = new URLSearchParams({ ref: series.key, sig: "mock" });
+  return { ...series, cover_url: `/api/v1/sources/${encodeURIComponent(sourceId)}/image?${query}` };
+}
+
 function seriesPage(list: S["SourceSeries"][], page: string | null): S["SourceSeriesPage"] {
   const n = Math.max(1, Number(page) || 1);
   const size = 12;
@@ -2933,7 +2940,26 @@ export const operations: MockOperation[] = [
     if (user instanceof Response) return user;
     const source = browsableSource(String(params.source_id));
     if (source instanceof Response) return source;
-    return json(seriesPage(listSeries(source.id), new URL(request.url).searchParams.get("page")));
+    const series = listSeries(source.id).map((s) => sourceCovered(source.id, s));
+    return json(seriesPage(series, new URL(request.url).searchParams.get("page")));
+  }),
+
+  op("get", "/sources/{source_id}/image", ({ request }) => {
+    const faults = db().coverFaults;
+    const ref = new URL(request.url).searchParams.get("ref") ?? "";
+    const i = seriesIndex(ref);
+    const entry = CATALOG[i];
+    if (!faults || !entry) return problem(404, "not_found", "Not found");
+    const asked = faults.asked[ref] ?? 0;
+    faults.asked[ref] = asked + 1;
+    if (asked < faults.refuse || faults.dead.includes(ref)) {
+      const refused = problem(429, "source_busy", "The source is busy", "no turn for the cover");
+      refused.headers.set("Retry-After", "1");
+      return refused;
+    }
+    return new HttpResponse(coverSvg(entry, i), {
+      headers: { "Content-Type": "image/svg+xml", "Cache-Control": "private, max-age=604800" },
+    });
   }),
 
   op("get", "/sources/{source_id}/latest", ({ params, request }) => {

@@ -10,6 +10,7 @@ import { mockUrl } from "@/mocks/op";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
 import { RESEND } from "./answers";
+import { POLL } from "./import-preview";
 
 // Sources that don't answer or are busy: matching again before apply, asking for them again
 // after it, sending busy choices again, and choosing for a series without metadata.
@@ -39,11 +40,13 @@ function applied(more: Partial<ImportFaults> = {}) {
 }
 
 const delays = RESEND.delays;
+const poll = POLL.ms;
 beforeEach(() => {
   RESEND.delays = [20, 20, 20, 20];
 });
 afterEach(() => {
   RESEND.delays = delays;
+  POLL.ms = poll;
 });
 
 /** The calls made to a path, with their bodies. */
@@ -66,7 +69,7 @@ describe("matching a backup again", () => {
   it("is offered for the series a source didn't answer for, says how many, and asks only those", async () => {
     const created = seedImport(db(), adminId());
     const row = found(created.id).items[33];
-    if (row) row.message = WHY_NO_ANSWER;
+    if (row) Object.assign(row, { message: WHY_NO_ANSWER, source_unanswered: true });
     const calls = watch("/rematch");
     await renderApp(`/settings/imports/${created.id}?outcome=needs_choice`);
     expect(await screen.findByText(/A source didn't answer for 1 of them/)).toHaveTextContent(
@@ -83,7 +86,7 @@ describe("matching a backup again", () => {
     faults({ stillSilent: [33] });
     const created = seedImport(db(), adminId());
     const row = found(created.id).items[33];
-    if (row) row.message = WHY_NO_ANSWER;
+    if (row) Object.assign(row, { message: WHY_NO_ANSWER, source_unanswered: true });
     await renderApp(`/settings/imports/${created.id}?outcome=needs_choice`);
     await userEvent.click(await screen.findByRole("button", { name: "Match again (1)" }));
     await waitFor(() => expect(found(created.id).import.state).toBe("previewing"));
@@ -94,12 +97,31 @@ describe("matching a backup again", () => {
   it("says so when the source answered", async () => {
     const created = seedImport(db(), adminId());
     const row = found(created.id).items[33];
-    if (row) row.message = WHY_NO_ANSWER;
+    if (row) Object.assign(row, { message: WHY_NO_ANSWER, source_unanswered: true });
     await renderApp(`/settings/imports/${created.id}?outcome=needs_choice`);
     await userEvent.click(await screen.findByRole("button", { name: "Match again (1)" }));
     await waitFor(() => expect(found(created.id).import.state).toBe("previewing"));
     finish();
     expect(await screen.findByText(/Matched again: every source asked has answered/)).toBeInTheDocument();
+  });
+
+  it("goes by the server's count, whatever the rows say", async () => {
+    const created = seedImport(db(), adminId());
+    const row = found(created.id).items[33];
+    if (row) Object.assign(row, { message: "worded in a new way", source_unanswered: true });
+    await renderApp(`/settings/imports/${created.id}?outcome=needs_choice`);
+    expect(await screen.findByRole("button", { name: "Match again (1)" })).toBeInTheDocument();
+  });
+
+  it("isn't offered while the import is applying, whatever the count says", async () => {
+    const created = seedImport(db(), adminId());
+    const imp = found(created.id);
+    Object.assign(imp.items[33] as object, { source_unanswered: true });
+    imp.import.state = "applying";
+    await renderApp(`/settings/imports/${created.id}?outcome=needs_choice`);
+    await screen.findByRole("list", { name: "Series" });
+    expect(screen.queryByRole("button", { name: /Match again/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/A source didn't answer for/)).not.toBeInTheDocument();
   });
 
   it("isn't offered when every source answered", async () => {
@@ -168,6 +190,31 @@ describe("series imported without their source", () => {
     expect(await within(await panel()).findByText("no rights")).toBeInTheDocument();
   });
 
+  it("says why when asking started somewhere else first", async () => {
+    const created = applied({ silent: [0] });
+    await renderApp(`/settings/imports/${created.id}`);
+    const button = await screen.findByRole("button", { name: "Ask the sources again" });
+    // Another tab got there first.
+    const imp = found(created.id);
+    imp.import.state = "applying";
+    imp.asking = [0];
+    await userEvent.click(button);
+    expect(await screen.findByText(/This import is running already, started somewhere else/)).toBeInTheDocument();
+    expect(await screen.findByText("Asking the sources again")).toBeInTheDocument();
+  });
+
+  it("stops saying Asking once the import was removed somewhere else", async () => {
+    POLL.ms = 20;
+    const created = applied({ silent: [0] });
+    await renderApp(`/settings/imports/${created.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Ask the sources again" }));
+    await screen.findByText("Asking the sources again");
+    // No event says so.
+    db().imports = [];
+    expect(await screen.findByText("No such import.")).toBeInTheDocument();
+    expect(screen.queryByText("Asking the sources again")).not.toBeInTheDocument();
+  });
+
   it("is nothing a list shows", async () => {
     const created = seedList(db(), adminId());
     await renderApp(`/settings/imports/${created.id}`);
@@ -227,6 +274,67 @@ describe("choices a busy source refused", () => {
     expect(calls).toHaveLength(1);
     expect(results(created.id)).toEqual([undefined, undefined]);
     expect(bar).toHaveFocus();
+  });
+
+  it("say Stopping while the call under way finishes", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((done) => {
+      release = done;
+    });
+    let calls = 0;
+    server.use(
+      http.post(mockUrl("/me/imports/{id}/items/resolve"), async () => {
+        // The first call finds the source busy; the one sent again is held.
+        if (++calls > 1) await gate;
+        return undefined;
+      }),
+    );
+    await addBoth(9);
+    await waitFor(() => expect(calls).toBe(2));
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+    const bar = screen.getByRole("region", { name: "Your answers" });
+    expect(within(bar).getByRole("status")).toHaveTextContent("Stopping…");
+    expect(within(bar).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+    release();
+    expect(await within(bar).findByText("2 answers couldn't be saved")).toBeInTheDocument();
+    expect(within(bar).queryByText("Stopping…")).not.toBeInTheDocument();
+  });
+
+  it("say the series may be in the library after a lost reply, and that it is when skipped then", async () => {
+    const created = applied();
+    let offline = true;
+    server.use(
+      http.get(mockUrl("/me/imports/{id}/items"), () => (offline ? HttpResponse.error() : undefined)),
+      http.post(
+        mockUrl("/me/imports/{id}/items/resolve"),
+        () => {
+          Object.assign(found(created.id).items[33] as object, {
+            outcome: "ready",
+            result: "applied",
+            entry_id: "ent_1014",
+            candidates: [],
+          });
+          return HttpResponse.error();
+        },
+        { once: true },
+      ),
+    );
+    offline = false;
+    await renderApp(`/settings/imports/${created.id}?outcome=needs_choice`);
+    const rows = await screen.findByRole("list", { name: "Series" });
+    const first = within(rows).getAllByRole("listitem")[0] as HTMLElement;
+    await userEvent.click(within(first).getByRole("radio", { name: /Glass Sea/ }));
+    offline = true;
+    await userEvent.click(screen.getByRole("button", { name: "Add 1 series to library" }));
+    expect(await within(first).findByText(/the series may be in your library/)).toBeInTheDocument();
+    offline = false;
+    await userEvent.click(within(first).getByRole("radio", { name: "Skip" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save answers" }));
+    expect(
+      await within(first).findByText("It's in your library already, so that answer wasn't saved."),
+    ).toBeInTheDocument();
+    expect(within(first).getByText(/It's in your library now/)).toBeInTheDocument();
+    expect(within(first).queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
   });
 
   it("lock a row while its call runs, and once the series was added", async () => {
@@ -330,6 +438,23 @@ describe("a series without metadata", () => {
     await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Don't import" }));
     await waitFor(() => expect(calls).toEqual([{ skip: true }]));
     expect(await screen.findByText(/This import can't put it back there/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["confirming the question", true],
+    ["pressing it, where nothing is asked", false],
+  ])("keeps the focus on the row after Don't import: %s", async (_, asks) => {
+    const created = asks ? bare() : seedImport(db(), adminId());
+    await renderApp(`/settings/imports/${created.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Don't import Harbor Lights" }));
+    if (asks) {
+      const question = await screen.findByRole("alertdialog");
+      await userEvent.click(within(question).getByRole("button", { name: "Don't import" }));
+    }
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await screen.findAllByRole("button", { name: /Import Harbor Lights after all|Change the work for Harbor Lights/ });
+    await waitFor(() => expect(document.activeElement).toHaveTextContent("Harbor Lights"));
+    expect(document.activeElement?.tagName).toBe("DIV");
   });
 
   it("takes a catalogue entry in one call", async () => {

@@ -192,7 +192,16 @@ function packageHints(items: S["ImportItem"][]): S["ImportPackageHint"][] {
 /** The series the preview has reached show their outcome; the rest are pending. */
 function visibleItem(found: MockImport, item: S["ImportItem"]): S["ImportItem"] {
   if (found.previewed || item.idx < found.import.progress.done) return item;
-  const { entry_id: _e, work_id: _w, source_id: _s, message: _m, result: _r, highest_chapter: _h, ...rest } = item;
+  const {
+    entry_id: _e,
+    work_id: _w,
+    source_id: _s,
+    message: _m,
+    result: _r,
+    highest_chapter: _h,
+    source_unanswered: _u,
+    ...rest
+  } = item;
   return { ...rest, outcome: "pending", candidates: [] };
 }
 
@@ -253,6 +262,9 @@ function revisionOf(found: MockImport): string {
   return hash.toString(36);
 }
 
+const unanswered = (item: S["ImportItem"]) =>
+  !!item.source_unanswered && item.outcome === "needs_choice" && !item.result;
+
 function view(found: MockImport): S["Import"] {
   const waiting = waitingOf(found);
   return {
@@ -261,6 +273,7 @@ function view(found: MockImport): S["Import"] {
     outcomes: outcomesOf(found),
     results: resultsOf(found),
     without_source: found.items.filter((item) => item.without_source).length,
+    source_unanswered: found.items.filter(unanswered).length,
     ...(waiting ? { waiting } : {}),
   };
 }
@@ -453,7 +466,7 @@ export async function receiveBackup(user: S["User"], bytes: Uint8Array): Promise
   const items = backupItems();
   for (const idx of d.importFaults?.unanswered ?? []) {
     const item = items[idx];
-    if (item?.outcome === "needs_choice") item.message = WHY_NO_ANSWER;
+    if (item?.outcome === "needs_choice") Object.assign(item, { message: WHY_NO_ANSWER, source_unanswered: true });
   }
   const found: MockImport = {
     user_id: user.id,
@@ -876,7 +889,7 @@ export function importOperations(requireUser: () => S["User"] | Response, given:
         (item) =>
           !item.result &&
           outcomes.includes(item.outcome) &&
-          (!backup || item.outcome !== "needs_choice" || item.message === WHY_NO_ANSWER),
+          (!backup || item.outcome !== "needs_choice" || item.source_unanswered),
       );
       if (open.length === 0) {
         return problem(409, "import_nothing_to_match", "Nothing to match", "no item with these outcomes is left");
@@ -893,6 +906,7 @@ export function importOperations(requireUser: () => S["User"] | Response, given:
         item.highest_chapter = HIGHEST_CHAPTER;
         item.candidates = [];
         delete item.message;
+        delete item.source_unanswered;
       }
       return startMatching(found, found.items.length - open.length);
     }),

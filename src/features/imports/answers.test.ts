@@ -132,6 +132,24 @@ describe("answers changed or stopped while a round is under way", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("sends no further call after Stop, Try again, Stop, once the first call is back", async () => {
+    const { calls, store } = held();
+    // Three calls' worth: 100, 100 and 1.
+    for (let idx = 0; idx <= 200; idx++) store.answer(row(idx), { entryId: "ent_1" }, false);
+    const first = store.sendPicked();
+    await called(calls, 1);
+    store.stop();
+    store.retry(false);
+    await called(calls, 2);
+    calls[0]?.answer();
+    await first;
+    store.stop();
+    calls[1]?.answer();
+    await expect.poll(() => status(store, 100)).toBe("saved");
+    expect(calls).toHaveLength(2);
+    expect(status(store, 200)).toBe("failed");
+  });
+
   it("shows the call under way as saved after Stop, and the rest as not sent", async () => {
     const { calls, store } = held();
     pickTwoCalls(store);

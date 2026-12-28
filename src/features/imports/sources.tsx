@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { keepPreviousData, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Loader2, Unplug } from "lucide-react";
 import { useState } from "react";
@@ -16,12 +16,10 @@ import {
   applyCounts,
   type Import,
   type ImportItem,
-  type ImportOutcome,
   importQuery,
   invalidateImports,
   isList,
   isRunning,
-  isUnanswered,
   plural,
 } from "./imports";
 import { StartError } from "./start-error";
@@ -32,7 +30,6 @@ import { StartError } from "./start-error";
 /** The series of an import that `match`, read page by page until there are `enough`. */
 async function collect(
   importId: string,
-  outcome: ImportOutcome | undefined,
   match: (row: ImportItem) => boolean,
   enough = Number.POSITIVE_INFINITY,
 ): Promise<ImportItem[]> {
@@ -42,7 +39,7 @@ async function collect(
     const { data } = await api.GET("/me/imports/{id}/items", {
       params: {
         path: { id: importId },
-        query: { page_size: 200, ...(outcome ? { outcome } : {}), ...(token ? { page_token: token } : {}) },
+        query: { page_size: 200, ...(token ? { page_token: token } : {}) },
       },
     });
     if (!data) throw new Error("The server answered without data.");
@@ -50,23 +47,6 @@ async function collect(
     token = data.next_page_token;
   } while (token && found.length < enough);
   return found;
-}
-
-/** How many of a backup's series need a choice because their source didn't answer. */
-export function useUnanswered(item: Import | undefined): { count: number; known: boolean } {
-  const open = item?.outcomes.find((o) => o.outcome === "needs_choice")?.series ?? 0;
-  const enabled = item !== undefined && !isList(item) && !isRunning(item.state) && open > 0;
-  const { data, isPlaceholderData } = useQuery({
-    queryKey: ["get", "/me/imports/{id}/unanswered", { id: item?.id, revision: item?.revision }],
-    queryFn: async () => (await collect(item?.id as string, "needs_choice", isUnanswered)).length,
-    enabled,
-    placeholderData: keepPreviousData,
-  });
-  const settled = item !== undefined && !isRunning(item.state);
-  return {
-    count: enabled ? (data ?? 0) : 0,
-    known: settled && (!enabled || (data !== undefined && !isPlaceholderData)),
-  };
 }
 
 /** How many series the last "Match again" of a backup asked about. */
@@ -78,13 +58,13 @@ export function rememberMatched(queryClient: ReturnType<typeof useQueryClient>, 
 }
 
 /** What came of matching a backup again, once it's done and the series were counted. */
-export function Rematched({ item, left }: { item: Import; left: number | undefined }) {
+export function Rematched({ item, left }: { item: Import; left: number }) {
   const { data: asked } = useQuery<number>({
     queryKey: matchedKey(item.id),
     queryFn: skipToken,
     gcTime: Number.POSITIVE_INFINITY,
   });
-  if (asked === undefined || left === undefined || isRunning(item.state)) return null;
+  if (asked === undefined || isRunning(item.state)) return null;
   return (
     <p role="status" className="rounded-xl border bg-card p-4 text-sm font-medium">
       {outcomeOfMatching(asked, left)}
@@ -138,10 +118,14 @@ export function WithoutSource({ item }: { item: Import }) {
       queryClient.setQueryData(importQuery(item.id).queryKey, applying);
       void invalidateImports(queryClient);
     },
-    onError: (error) => {
-      // The toast stays where the panel may not: with nothing left to ask it goes away.
+    onError: async (error) => {
+      // A toast stays where the panel may not: with nothing left to ask, or while it runs, it goes away.
       if (isApiError(error, "import_nothing_to_attach")) toast.info("No series is waiting for its source any more.");
-      void invalidateImports(queryClient);
+      await invalidateImports(queryClient);
+      const now = queryClient.getQueryData<Import>(importQuery(item.id).queryKey);
+      if (isApiError(error, "import_running") && now && isRunning(now.state)) {
+        toast.info("This import is running already, started somewhere else: nothing was asked from here.");
+      }
     },
   });
   const applied = item.state === "done" || item.state === "cancelled" || item.state === "failed";
@@ -220,7 +204,7 @@ function Which({ importId, count }: { importId: string; count: number }) {
   const [shown, setShown] = useState(FIRST);
   const rows = useQuery({
     queryKey: ["get", "/me/imports/{id}/without-source", { id: importId, count }],
-    queryFn: () => collect(importId, undefined, (row) => row.without_source === true, count),
+    queryFn: () => collect(importId, (row) => row.without_source === true, count),
   });
   if (rows.isError) {
     return (
@@ -277,6 +261,4 @@ function Which({ importId, count }: { importId: string; count: number }) {
 export function forgetAsked(queryClient: ReturnType<typeof useQueryClient>, importId: string) {
   queryClient.removeQueries({ queryKey: askedKey(importId) });
   queryClient.removeQueries({ queryKey: matchedKey(importId) });
-  // Counted again: the source may have answered and left the numbers as they were.
-  queryClient.removeQueries({ queryKey: ["get", "/me/imports/{id}/unanswered"] });
 }

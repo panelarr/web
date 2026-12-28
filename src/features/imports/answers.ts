@@ -47,6 +47,7 @@ export interface Pick {
   status: "picked" | "saving" | "waiting" | "saved" | "failed";
   /** It was sent for good and only the source was in the way: trying again sends it at once. */
   confirmed?: boolean | undefined;
+  /** Why it failed; on a saved answer, why the server holds another one than was asked for. */
   error?: string | undefined;
   /** When the server took it: rows read after that are newer than the answer. */
   savedAt?: number | undefined;
@@ -127,6 +128,8 @@ interface Changed {
   error?: unknown;
   /** The server couldn't be read after a call without a clear answer: `left` may be wrong. */
   doubt?: boolean;
+  /** The series turned out to be in the library, so the change wasn't taken. */
+  added?: boolean;
 }
 
 /**
@@ -156,6 +159,7 @@ export async function changeChoice(
     return { item, ...compare(item, want, atOnce) };
   };
   let left = had;
+  let added = false;
   try {
     if (doubt) {
       const now = await read();
@@ -190,6 +194,7 @@ export async function changeChoice(
         const now = await read();
         if (now.taken) return { left: now.left, item: now.item };
         left = now.left;
+        added = now.item.result === "applied" || now.item.result === "already_imported";
       } catch {
         unsure = true;
       }
@@ -209,14 +214,18 @@ export async function changeChoice(
         }
       }
     }
-    return { left, error, doubt: unsure };
+    return { left, error, doubt: unsure, added };
   }
 }
 
+const ADDED = "It's in your library already, so that answer wasn't saved.";
+
 /** Why a title's save failed, for the row and the bar. */
-function failure(error: unknown, doubt: boolean | undefined): string {
+function failure(error: unknown, doubt: boolean | undefined, mayBeIn?: boolean): string {
   if (isApiError(error, "import_preview_unfinished")) return refusal(error.code, undefined);
-  return doubt ? `Couldn't tell whether it was saved. ${errorMessage(error)}` : errorMessage(error);
+  if (!doubt) return errorMessage(error);
+  const unknown = mayBeIn ? "saved: the series may be in your library" : "saved";
+  return `Couldn't tell whether it was ${unknown}. ${errorMessage(error)}`;
 }
 
 /** Counts and other pages are stale; the rows on screen stay, so an answered one doesn't jump away. */
@@ -234,15 +243,21 @@ export class AnswerStore {
   private readonly listeners = new Set<() => void>();
   private readonly running = new Set<number>();
   /**
-   * Titles whose last save got no clear answer and couldn't be read since. Kept apart from the
-   * picks: discarding an answer doesn't tell what the server has.
+   * Titles whose last save got no clear answer and couldn't be read since, each with whether it
+   * may have added the series to the library. Kept apart from the picks: discarding an answer
+   * doesn't tell what the server has.
    */
-  private doubts: ReadonlySet<number> = new Set();
+  private doubts: ReadonlyMap<number, boolean> = new Map();
   /** Titles a busy source refused since the last time nothing was waiting: what progress counts. */
   private readonly held = new Set<number>();
   private resending = false;
-  /** Titles a round has taken up and not sent yet: stopping takes them back. */
-  private readonly queued = new Set<number>();
+  /**
+   * Titles a round has taken up and not sent yet: stopping takes them back. Each with the answer
+   * that round is about, so a round that ends leaves a later one's alone.
+   */
+  private readonly queued = new Map<number, Pick | undefined>();
+  /** Stopped, and nothing was sent or taken up since. */
+  private halted = false;
   /** Titles in a call that adds to the library: their answer can't change until it's back. */
   private readonly sending = new Set<number>();
   /** How often the user stopped: a call knows whether that happened while it was out. */
@@ -287,10 +302,10 @@ export class AnswerStore {
   }
 
   /** Choices a busy source refused that are still on their way. */
-  busy(): { left: number; total: number } | undefined {
+  busy(): { left: number; total: number; stopping: boolean } | undefined {
     const statuses = [...this.held].map((idx) => this.picks.get(idx)?.status);
     const left = statuses.filter((s) => s === "waiting" || s === "saving").length;
-    return this.resending && left > 0 ? { left, total: this.held.size } : undefined;
+    return this.resending && left > 0 ? { left, total: this.held.size, stopping: this.halted } : undefined;
   }
 
   waiting(): number {
@@ -303,7 +318,10 @@ export class AnswerStore {
    */
   stop() {
     this.stops++;
-    const unsent = [...this.queued].filter((idx) => !this.running.has(idx) && this.picks.get(idx)?.status === "saving");
+    this.halted = true;
+    const unsent = [...this.queued.keys()].filter(
+      (idx) => !this.running.has(idx) && this.picks.get(idx)?.status === "saving",
+    );
     this.queued.clear();
     this.put(
       [...unsent, ...this.waitingIdxs()].map((idx) => [
@@ -321,13 +339,14 @@ export class AnswerStore {
 
   /** One title's choice from the dialog that a busy source refused. */
   later(row: ImportItem, want: Choice, had: Choice | undefined, retryAfter?: number) {
+    this.halted = false;
     this.put([[row.idx, this.hold(row.idx, { title: row.title, want, had, status: "waiting" }, retryAfter)]]);
     void this.resend();
   }
 
   /** Reads the titles in doubt again, so the page says what the server has. */
   async check() {
-    const idxs = new Set([...this.doubts].filter((idx) => !this.running.has(idx)));
+    const idxs = new Set([...this.doubts.keys()].filter((idx) => !this.running.has(idx)));
     if (idxs.size === 0) return;
     const asked = [...this.picks].filter(([idx, p]) => idxs.has(idx) && p.status === "failed");
     this.put(asked.map(([idx, p]) => [idx, { ...p, status: "saving" }]));
@@ -336,7 +355,7 @@ export class AnswerStore {
     const same = (idx: number) => this.picks.get(idx) === reading.get(idx);
     try {
       const items = await readItems(this.importId, idxs);
-      this.doubts = new Set([...this.doubts].filter((idx) => !idxs.has(idx)));
+      this.doubts = new Map([...this.doubts].filter(([idx]) => !idxs.has(idx)));
       this.put(
         asked.flatMap(([idx]): Array<[number, Pick]> => {
           const now = this.picks.get(idx);
@@ -366,9 +385,9 @@ export class AnswerStore {
       doubt: this.doubts.has(row.idx),
       atOnce: this.atOnce(),
     });
-    this.mark(row.idx, result.doubt);
+    this.mark(row.idx, result.doubt, !!want.entryId);
     if (result.error && result.doubt) {
-      const error = failure(result.error, true);
+      const error = failure(result.error, true, this.doubts.get(row.idx));
       this.put([[row.idx, { title: row.title, want, had: result.left, status: "failed", error }]]);
     } else if (result.error && before) {
       // The dialog says why; an earlier answer goes on from what the server has now.
@@ -434,6 +453,7 @@ export class AnswerStore {
   }
 
   private async send(idxs: number[]): Promise<{ resolved: number; skipped: number; refused: number }> {
+    this.halted = false;
     this.put(
       idxs.flatMap((idx): Array<[number, Pick]> => {
         const pick = this.picks.get(idx);
@@ -448,7 +468,7 @@ export class AnswerStore {
     const chosen: number[] = [];
     for (const [idx, pick] of taken) {
       if (!pick) continue;
-      this.queued.add(idx);
+      this.queued.set(idx, pick);
       (pick.had?.entryId || this.doubts.has(idx) ? single : chosen).push(idx);
     }
     const total = { resolved: 0, skipped: 0, refused: 0 };
@@ -478,7 +498,7 @@ export class AnswerStore {
         try {
           items = await readItems(this.importId, new Set(open));
         } catch {
-          for (const idx of open) this.mark(idx, true);
+          for (const idx of open) this.mark(idx, true, !!this.picks.get(idx)?.want.entryId);
         }
       }
       this.put(
@@ -491,11 +511,12 @@ export class AnswerStore {
             return [idx, { ...pick, status: "saved", had: now.left, savedAt: Date.now() }];
           }
           const had = now ? now.left : pick.had;
-          return [idx, { ...pick, had, status: "failed", error: failure(error, this.doubts.has(idx)) }];
+          const why = failure(error, this.doubts.has(idx), this.doubts.get(idx));
+          return [idx, { ...pick, had, status: "failed", error: why }];
         }),
       );
     } finally {
-      for (const idx of taken.keys()) this.queued.delete(idx);
+      for (const [idx, pick] of taken) if (this.queued.get(idx) === pick) this.queued.delete(idx);
       refresh(this.queryClient);
     }
     return total;
@@ -545,6 +566,7 @@ export class AnswerStore {
   private async save(idx: number): Promise<Choice | undefined> {
     if (this.running.has(idx)) return;
     this.running.add(idx);
+    this.halted = false;
     let sent = false;
     let done: Choice | undefined;
     for (;;) {
@@ -558,12 +580,12 @@ export class AnswerStore {
         this.sending.add(idx);
         this.emit(new Map(this.picks));
       }
-      const { left, error, doubt } = await changeChoice(this.importId, idx, pick.had, pick.want, {
+      const { left, error, doubt, added } = await changeChoice(this.importId, idx, pick.had, pick.want, {
         doubt: this.doubts.has(idx),
         atOnce,
       });
       this.sending.delete(idx);
-      this.mark(idx, doubt);
+      this.mark(idx, doubt, atOnce && !!pick.want.entryId);
       if (!error) done = pick.want;
       const now = this.picks.get(idx);
       if (!now) break;
@@ -575,7 +597,12 @@ export class AnswerStore {
         this.put([[idx, this.hold(idx, { ...now, had: left }, error.retryAfter, this.stops !== stops)]]);
         break;
       }
-      const why = error ? failure(error, doubt) : undefined;
+      if (added && left) {
+        // What the server has is what the row shows from here, and why.
+        this.put([[idx, { ...now, want: left, had: left, status: "saved", error: ADDED, savedAt: Date.now() }]]);
+        break;
+      }
+      const why = error ? failure(error, doubt, this.doubts.get(idx)) : undefined;
       this.put([[idx, { ...now, had: left, status: error ? "failed" : "saved", error: why, savedAt: Date.now() }]]);
     }
     this.running.delete(idx);
@@ -638,9 +665,10 @@ export class AnswerStore {
     this.emit(new Map(this.picks));
   }
 
-  private mark(idx: number, doubt: boolean | undefined) {
-    const doubts = new Set(this.doubts);
-    if (doubt) doubts.add(idx);
+  /** `adding`: the call it is about could have added the series. */
+  private mark(idx: number, doubt: boolean | undefined, adding: boolean) {
+    const doubts = new Map(this.doubts);
+    if (doubt) doubts.set(idx, adding || doubts.get(idx) === true);
     else doubts.delete(idx);
     this.doubts = doubts;
   }
