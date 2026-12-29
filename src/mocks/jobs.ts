@@ -210,6 +210,8 @@ export interface JobStore {
   jobs: S["Job"][];
   runs: S["JobRun"][];
   quiet?: boolean;
+  /** Work that waits for a source (the resting-source scenario). */
+  resting?: S["QueueRest"][];
 }
 
 export interface JobsState extends JobStore {
@@ -566,6 +568,7 @@ export function initialPluginJobs(): Record<string, JobStore> {
 export function queueState(state: JobsState): S["QueueState"] {
   const kinds = new Set([...Object.keys(QUEUE_CONCURRENCY), ...state.tasks.map((t) => t.kind)]);
   return {
+    resting: state.resting ?? [],
     kinds: [...kinds].sort().map((kind) => {
       const tasks = state.tasks.filter((t) => t.kind === kind);
       return {

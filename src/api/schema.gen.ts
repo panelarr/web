@@ -1030,6 +1030,10 @@ export interface paths {
          *     the package (signature, checksum) and the task fails with its
          *     reason when it doesn't pass. The plugin is synced when it's done,
          *     so the package's sources appear within seconds. Needs a plugin with the `packages` capability (else `422`, code `no_packages`) that is turned on (else `409`, code `plugin_disabled`).
+         *     Asking again while the install is queued or running answers with
+         *     that task, when `origin_id` is the same or empty. Naming another
+         *     offer then, or any offer while the queued install named none, is
+         *     `409`, code `install_pending`.
          */
         post: operations["installPackage"];
         delete?: never;
@@ -3500,7 +3504,8 @@ export interface paths {
         /**
          * How the chapter checks of your library stand
          * @description Poll it after `POST /me/updates/refresh`: `checking` drops to 0 once
-         *     every queued check has run.
+         *     every queued check has run, or waits for a source that keeps failing
+         *     (`waiting`).
          */
         get: operations["getMyUpdatesStatus"];
         put?: never;
@@ -4237,7 +4242,7 @@ export interface paths {
         put?: never;
         /**
          * Move every file to another storage
-         * @description Runs as a task (with progress); files stay readable throughout.
+         * @description Runs as a task (with progress); files stay readable throughout. One move of a storage's files at a time: asking again for the same target answers with that task, and asking for another target while it is queued or running is `409`, code `move_pending`.
          */
         post: operations["moveStorage"];
         delete?: never;
@@ -4531,8 +4536,10 @@ export interface components {
              * @description The latest check of any series in your library; absent when none was checked yet.
              */
             last_checked_at?: string;
-            /** @description Checks of your library's series running or due now. */
+            /** @description Checks of your library's series running or due now, without those in `waiting`. */
             checking: number;
+            /** @description Checks that are due but wait because their source keeps failing. They run by themselves once it answers again. */
+            waiting: number;
             /** @description Series whose last check failed. */
             failing: number;
             /**
@@ -5561,6 +5568,7 @@ export interface components {
             disabled_reason?: string;
             id: string;
             name: string;
+            /** @description What the job does. It may end with how much there is to do at the moment: `works.rematch-failed` says how many works failed to match, per source. */
             description: string;
             group: string;
             schedule: components["schemas"]["JobSchedule"];
@@ -5628,8 +5636,36 @@ export interface components {
             /** Format: int64 */
             failed: number;
         };
+        /**
+         * @description Background work of one kind that waits because its source failed many
+         *     times in a row. One task now and then tries again; when one succeeds,
+         *     the others go on by themselves.
+         */
+        QueueRest: {
+            kind: string;
+            /** @description What the tasks have in common, as in `Task.limit_key`, e.g. `source:<id>`. */
+            limit_key: string;
+            /** @description The source that keeps failing. */
+            source_id?: string;
+            /** Format: date-time */
+            since: string;
+            /** @description The latest failure. */
+            reason: string;
+            /**
+             * Format: date-time
+             * @description When a waiting task may try again; absent while one does.
+             */
+            next_try_at?: string;
+            /**
+             * Format: int64
+             * @description Due tasks that wait for the source.
+             */
+            waiting: number;
+        };
         QueueState: {
             kinds: components["schemas"]["QueueKind"][];
+            /** @description Work that waits because its source keeps failing. A restart of the server forgets it, and finds out again after a few failures. */
+            resting: components["schemas"]["QueueRest"][];
         };
         UpdateQueueKindRequest: {
             paused: boolean;
@@ -13040,7 +13076,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Queued. */
+            /** @description Queued (or already queued). */
             202: {
                 headers: {
                     [name: string]: unknown;

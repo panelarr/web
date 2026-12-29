@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, ExternalLink, Link2, Loader2, RefreshCw, Search, TriangleAlert, X } from "lucide-react";
-import { useId, useState } from "react";
+import { Check, ExternalLink, Hourglass, Link2, Loader2, RefreshCw, Search, TriangleAlert, X } from "lucide-react";
+import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import { $api } from "@/api/client";
 import { errorMessage } from "@/api/errors";
@@ -25,6 +25,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { HealthBadge } from "@/features/admin/health-badge";
 import { Cover } from "@/features/catalog/cover";
+import { type QueueRest, restText } from "@/features/jobs/resting";
 import { cn } from "@/lib/utils";
 
 type Work = components["schemas"]["Work"];
@@ -39,6 +40,26 @@ const STATUS: Record<SourceState["status"], { label: string; className: string }
   no_match: { label: "Not found", className: "text-muted-foreground" },
   failed: { label: "Search failed", className: "text-destructive" },
 };
+
+/** How long a search may show as running before the spinner gives way to "Still waiting". */
+const STILL_WAITING_MS = 60_000;
+
+/**
+ * True once a search has been pending for a while. A search whose source rests stays pending for
+ * as long as the rest lasts, and only admins are told about rests.
+ */
+function useStillWaiting(pending: boolean): boolean {
+  const [still, setStill] = useState(false);
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setTimeout(() => setStill(true), STILL_WAITING_MS);
+    return () => {
+      clearTimeout(timer);
+      setStill(false);
+    };
+  }, [pending]);
+  return pending && still;
+}
 
 /** "Matched “Tsukiyo no Panya” · title 82% · authors match · 21 chapters" */
 export function evidenceText(series: Series): string {
@@ -92,6 +113,13 @@ export function SourcesPanel({ work }: { work: Work }) {
   const m = useWorkMutations(work);
   const [byUrl, setByUrl] = useState(false);
   const attached = work.sources.filter((s) => s.attached).length;
+  const queue = $api.useQuery(
+    "get",
+    "/queue",
+    {},
+    { enabled: user.role === "admin" && work.sources.some((s) => s.status === "pending") },
+  );
+  const resting = queue.data?.resting.filter((r) => r.kind === "match.source") ?? [];
 
   if (work.sources.length === 0) {
     return (
@@ -127,7 +155,14 @@ export function SourcesPanel({ work }: { work: Work }) {
       </div>
       <ul className="grid gap-3">
         {work.sources.map((state) => (
-          <SourceRow key={state.source.id} work={work} state={state} canFix={canFix} m={m} />
+          <SourceRow
+            key={state.source.id}
+            work={work}
+            state={state}
+            rest={state.status === "pending" ? resting.find((r) => r.source_id === state.source.id) : undefined}
+            canFix={canFix}
+            m={m}
+          />
         ))}
       </ul>
       <AttachUrlDialog work={work} open={byUrl} onOpenChange={setByUrl} m={m} />
@@ -135,9 +170,26 @@ export function SourcesPanel({ work }: { work: Work }) {
   );
 }
 
-function SourceRow({ work, state, canFix, m }: { work: Work; state: SourceState; canFix: boolean; m: WorkMutations }) {
+function SourceRow({
+  work,
+  state,
+  rest,
+  canFix,
+  m,
+}: {
+  work: Work;
+  state: SourceState;
+  /** Why this pending search waits, when an admin looks and its source rests. */
+  rest: QueueRest | undefined;
+  canFix: boolean;
+  m: WorkMutations;
+}) {
   const [searching, setSearching] = useState(false);
-  const status = STATUS[state.status];
+  const stillWaiting = useStillWaiting(state.status === "pending");
+  const waits = rest !== undefined || stillWaiting;
+  const status = waits
+    ? { label: rest ? "Waiting for the source" : "Still waiting", className: "text-muted-foreground" }
+    : STATUS[state.status];
   const candidates = state.candidates.filter((c) => c.state === "candidate");
   const rejected = state.candidates.filter((c) => c.state === "rejected");
   return (
@@ -150,10 +202,17 @@ function SourceRow({ work, state, canFix, m }: { work: Work; state: SourceState;
         </Badge>
         {state.source.health.status !== "ok" ? <HealthBadge status={state.source.health.status} /> : null}
         <span className={cn("ml-auto inline-flex items-center gap-1 text-sm font-medium", status.className)}>
-          {state.status === "pending" ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : null}
+          {waits ? <Hourglass className="size-3.5" aria-hidden /> : null}
+          {!waits && state.status === "pending" ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : null}
           {status.label}
         </span>
       </div>
+      {waits ? (
+        <p className="text-sm text-muted-foreground">
+          {rest ? restText(rest) : "The search hasn't run yet. It runs by itself; there is nothing you need to do."}
+          {canFix ? " “Search again” asks right away." : null}
+        </p>
+      ) : null}
       {/* Also says how a series got here ("attached by hand"): red only when it went wrong. */}
       {state.message ? (
         <p

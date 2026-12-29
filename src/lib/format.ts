@@ -9,6 +9,14 @@ export function formatDateTime(value: string | Date): string {
   return dateTime.format(new Date(value));
 }
 
+const time = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+
+/** A time of day ("14:05"); with its date when it is a day or more away. */
+export function formatClock(value: string | Date, now: Date = new Date()): string {
+  const at = new Date(value);
+  return Math.abs(at.getTime() - now.getTime()) < 86_400_000 ? time.format(at) : dateTime.format(at);
+}
+
 export function formatDate(value: string | Date): string {
   return date.format(new Date(value));
 }

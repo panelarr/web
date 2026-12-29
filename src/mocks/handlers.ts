@@ -2633,6 +2633,7 @@ export const operations: MockOperation[] = [
     return json<S["UpdatesStatus"]>({
       last_checked_at: d.updates.last_checked_at,
       checking: d.updates.checking,
+      waiting: d.updates.waiting ?? 0,
       failing: 0,
       next_check_at: new Date(Date.now() + 4 * 3_600_000).toISOString(),
     });

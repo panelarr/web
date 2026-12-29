@@ -10,6 +10,7 @@ import type { components } from "@/api/schema.gen";
 import { NativeSelect } from "@/components/native-select";
 import { EmptyState, ErrorAlert, Loading, PageHeader } from "@/components/states";
 import { Button } from "@/components/ui/button";
+import { RestingSources } from "@/features/jobs/resting";
 import { ProgressLine, RunStatusBadge } from "@/features/jobs/run-status";
 import { formatDateTime, formatRelative } from "@/lib/format";
 
@@ -68,6 +69,7 @@ function QueuePage() {
         description="Work waiting and running: matching, update checks, downloads. Updates live."
       />
       {queue.error ? <ErrorAlert error={queue.error} onRetry={() => void queue.refetch()} /> : null}
+      <RestingSources rests={queue.data?.resting ?? []} />
       {queue.data ? (
         <ul className="mb-8 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {queue.data.kinds.map((kind) => (
