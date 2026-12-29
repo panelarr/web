@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { server } from "@/test/server";
@@ -123,6 +123,31 @@ describe("a source's cover that failed", () => {
     expect(calls).toHaveLength(0);
     show();
     await screen.findByRole("img", { name: "Cover of Series A" });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("is asked for at a low priority, so the app's own calls aren't held up behind it", async () => {
+    const spy = vi.spyOn(globalThis, "fetch");
+    answers(200);
+    render(<Cover url={url} title="Series A" />);
+    fail();
+    await screen.findByRole("img", { name: "Cover of Series A" });
+    expect(spy).toHaveBeenCalledWith(
+      expect.stringContaining("/sources/example/image"),
+      expect.objectContaining({ priority: "low" }),
+    );
+    spy.mockRestore();
+  });
+
+  it("gives up its request when the page is left", async () => {
+    RETRY.most = 300;
+    const calls = answers(429);
+    const { unmount } = render(<Cover url={url} title="Series A" />);
+    fail();
+    // Asked once; the next try would come after the 300 ms wait.
+    await waitFor(() => expect(calls).toHaveLength(1), { interval: 1 });
+    unmount();
+    await new Promise((done) => setTimeout(done, 400));
     expect(calls).toHaveLength(1);
   });
 

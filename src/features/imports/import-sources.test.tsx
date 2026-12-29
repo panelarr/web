@@ -215,6 +215,55 @@ describe("series imported without their source", () => {
     expect(screen.queryByText("Asking the sources again")).not.toBeInTheDocument();
   });
 
+  it("keeps the page when a background read fails, and reads on once it works", async () => {
+    POLL.ms = 20;
+    const created = applied({ silent: [0] });
+    let down = false;
+    let reads = 0;
+    server.use(
+      http.get(mockUrl("/me/imports/{id}"), () => {
+        reads++;
+        return down
+          ? HttpResponse.json(
+              { type: "about:blank", title: "Down", status: 500, code: "internal", detail: "The server is down." },
+              { status: 500, headers: { "Content-Type": "application/problem+json" } },
+            )
+          : undefined;
+      }),
+    );
+    await renderApp(`/settings/imports/${created.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Ask the sources again" }));
+    await screen.findByText("Asking the sources again");
+    down = true;
+    await waitFor(() => expect(reads).toBeGreaterThan(2));
+    // Let the failed reads render, then check the page still stands.
+    await new Promise((d) => setTimeout(d, 200));
+    // The page itself stays (its state line, not a toast that may still say it).
+    expect(screen.getByTestId("import-state")).toBeInTheDocument();
+    down = false;
+    const before = reads;
+    await waitFor(() => expect(reads).toBeGreaterThan(before + 1));
+  });
+
+  it("reads a running import no more once it is gone", async () => {
+    POLL.ms = 20;
+    const created = applied({ silent: [0] });
+    let reads = 0;
+    server.events.on("request:start", ({ request }) => {
+      if (request.method === "GET" && new URL(request.url).pathname.endsWith(`/me/imports/${created.id}`)) reads++;
+    });
+    await renderApp(`/settings/imports/${created.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Ask the sources again" }));
+    await screen.findByText("Asking the sources again");
+    await waitFor(() => expect(reads).toBeGreaterThan(1));
+    db().imports = [];
+    expect(await screen.findByText("No such import.")).toBeInTheDocument();
+    await new Promise((done) => setTimeout(done, 60));
+    const settled = reads;
+    await new Promise((done) => setTimeout(done, 150));
+    expect(reads).toBe(settled);
+  });
+
   it("is nothing a list shows", async () => {
     const created = seedList(db(), adminId());
     await renderApp(`/settings/imports/${created.id}`);
