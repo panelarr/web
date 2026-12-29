@@ -2,7 +2,7 @@
 
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/mocks/db";
 import { addToLibrary } from "@/mocks/handlers";
 import { tickMatching } from "@/mocks/works";
@@ -20,9 +20,17 @@ function seed() {
   return { user, work };
 }
 
+// The feed's times are "N hours ago" from now, so the layout follows the clock: just after midnight the newest
+// chapters fall on yesterday. Pin the clock to mid-afternoon (local time), so Today and Yesterday hold the same
+// chapters at any hour. Only Date is faked: timers and waitFor keep running on real time.
 let ctx: ReturnType<typeof seed>;
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-10-18T15:00:00"));
   ctx = seed();
+});
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("updates", () => {
