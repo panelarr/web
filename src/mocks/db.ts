@@ -18,6 +18,7 @@
 //   matching-fixer  the same, signed in as a user who may fix matches
 //   silent-source   like ready, with sources that don't answer, or are busy, during an import
 //   busy-covers     like ready, with a source that has no turn for its covers at first
+//   resting-source  like ready, with a source that keeps failing: its checks and searches wait
 //
 // In the browser, pick one with `?mock=<scenario>`; it lasts for the tab (sessionStorage).
 import type { components } from "@/api/schema.gen";
@@ -64,6 +65,7 @@ export const SCENARIOS = [
   "matching-fixer",
   "silent-source",
   "busy-covers",
+  "resting-source",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
@@ -121,7 +123,7 @@ export interface MockDb extends JobsState, NetworkState, JoinsState, EntryMatchS
   /** Per user: what was taken out of their history (read before these times); read marks stay. */
   historyHidden: Record<string, { all?: string; works: Record<string, string> }>;
   /** The update check: when it last ran, and how many series are still being checked. */
-  updates: { last_checked_at: string; checking: number };
+  updates: { last_checked_at: string; checking: number; waiting?: number };
   fresh: Record<string, Record<string, string[]>>;
   bookmarks: Record<string, Record<string, string[]>>;
   downloaded: string[];
@@ -302,6 +304,22 @@ export function createDb(scenario: Scenario = "ready"): MockDb {
     case "busy-covers":
       // Each cover of a source is refused twice; the second series' every time.
       return { ...ready, coverFaults: { refuse: 2, dead: ["/series/1001"], asked: {} } };
+    case "resting-source": {
+      const rest = (kind: string, waiting: number): S["QueueRest"] => ({
+        kind,
+        limit_key: "source:example:1002",
+        source_id: "example:1002",
+        since: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+        reason: "The site's answer couldn't be read.",
+        next_try_at: new Date(Date.now() + 20 * 60_000).toISOString(),
+        waiting,
+      });
+      return {
+        ...ready,
+        resting: [rest("match.source", 1), rest("update.series", 312)],
+        updates: { ...ready.updates, waiting: 312 },
+      };
+    }
     case "joins":
       seedJoins(ready);
       return ready;

@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { $api, api } from "@/api/client";
 import { errorMessage } from "@/api/errors";
+import { useMe } from "@/auth/session";
 import { EmptyState, ErrorAlert, Loading } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,7 +19,7 @@ import {
 import { Cover } from "@/features/catalog/cover";
 import { useCanDownload } from "@/features/downloads/use-downloads";
 import { groupUpdates, type UpdateItem, type UpdateRow, updateLabel } from "@/features/updates/updates";
-import { formatRelative } from "@/lib/format";
+import { formatNumber, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_app/updates")({
@@ -43,17 +44,24 @@ function UpdatesPage() {
     initialPageParam: "",
     getNextPageParam: (last) => last.next_page_token || undefined,
   });
-  // While a check runs, ask how it's going; when it ends, the feed is fetched again.
+  // While a check runs, ask how it's going; when it ends, the feed is fetched again. Checks that
+  // wait for a source can go on for hours, so they are asked about less often.
   const status = useQuery({
     ...statusOptions(),
-    refetchInterval: (query) => ((query.state.data?.checking ?? 0) > 0 ? 2_000 : false),
+    refetchInterval: (query) => {
+      if ((query.state.data?.checking ?? 0) > 0) return 2_000;
+      return (query.state.data?.waiting ?? 0) > 0 ? 30_000 : false;
+    },
   });
   const checking = status.data?.checking ?? 0;
-  const wasChecking = useRef(false);
+  const waiting = status.data?.waiting ?? 0;
+  const before = useRef({ checking: 0, waiting: 0 });
   useEffect(() => {
-    if (wasChecking.current && checking === 0) void queryClient.invalidateQueries({ queryKey: FEED });
-    wasChecking.current = checking > 0;
-  }, [checking, queryClient]);
+    const ended = (before.current.checking > 0 && checking === 0) || waiting < before.current.waiting;
+    if (ended) void queryClient.invalidateQueries({ queryKey: FEED });
+    before.current = { checking, waiting };
+  }, [checking, waiting, queryClient]);
+  const isAdmin = useMe().user.role === "admin";
   const refresh = $api.useMutation("post", "/me/updates/refresh", {
     onSuccess: (result) => {
       if (result.queued === 0) toast.info("Nothing to check: add works to your library first.");
@@ -78,14 +86,29 @@ function UpdatesPage() {
           <RefreshCw className={cn((refresh.isPending || checking > 0) && "animate-spin")} aria-hidden />
         </Button>
       </header>
-      <p role="status" className="mb-4 text-xs text-muted-foreground md:mb-6">
-        {checking > 0
-          ? `Checking ${checking} series…`
-          : status.data?.last_checked_at
-            ? `Last update: ${formatRelative(status.data.last_checked_at)}`
-            : "Not checked yet"}
-        {status.data && status.data.failing > 0 ? ` · ${status.data.failing} couldn't be checked` : ""}
-      </p>
+      <div className="mb-4 text-xs text-muted-foreground md:mb-6">
+        <div role="status">
+          <p>
+            {checking > 0
+              ? `Checking ${checking} series…`
+              : status.data?.last_checked_at
+                ? `Last update: ${formatRelative(status.data.last_checked_at)}`
+                : "Not checked yet"}
+            {status.data && status.data.failing > 0 ? ` · ${status.data.failing} couldn't be checked` : ""}
+          </p>
+          {waiting > 0 ? (
+            <p>
+              {waiting === 1 ? "1 check waits" : `${formatNumber(waiting)} checks wait`} for a source that isn't
+              answering, and will run once it does. “Check for new chapters” asks right away.
+            </p>
+          ) : null}
+        </div>
+        {waiting > 0 && isAdmin ? (
+          <Link to="/admin/queue" className="underline underline-offset-4">
+            See which source and why
+          </Link>
+        ) : null}
+      </div>
       {feed.error ? <ErrorAlert error={feed.error} onRetry={() => void feed.refetch()} /> : null}
       {feed.isPending ? <Loading /> : null}
       {feed.data && items.length === 0 ? (

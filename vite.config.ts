@@ -112,6 +112,13 @@ export default defineConfig(({ command, mode }) => {
       target: "es2022",
       // Plain files only: the server serves them under a strict CSP.
       assetsInlineLimit: 0,
+      rolldownOptions: {
+        output: {
+          // One chunk for the icons. Left alone, each gets a file of a few hundred bytes, which
+          // compresses badly and adds up to kilobytes of the script budget.
+          codeSplitting: { groups: [{ name: "icons", test: /node_modules[\\/].*lucide-react/ }] },
+        },
+      },
     },
     test: {
       environment: "jsdom",
