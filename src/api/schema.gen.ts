@@ -3280,7 +3280,7 @@ export interface paths {
         put?: never;
         /**
          * Check the work's sources for new chapters now
-         * @description Also brings forward matching and first chapter checks the work still waits for, e.g. after an import.
+         * @description Also brings forward matching and first chapter checks the work still waits for, e.g. after an import. A series being checked at that moment is checked once more afterwards.
          */
         post: operations["refreshWork"];
         delete?: never;
@@ -4645,7 +4645,7 @@ export interface components {
             chapters: components["schemas"]["SeriesChapter"][];
         };
         RefreshQueued: {
-            /** @description Chapter checks queued, one per attached series. */
+            /** @description Chapter checks queued, one per attached series. A series being checked at that moment is checked once more afterwards. */
             queued: number;
             /** @description Only for one work: it is still being matched with sources, and what that attaches is checked next. */
             matching?: boolean;
