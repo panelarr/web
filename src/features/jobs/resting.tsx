@@ -15,15 +15,20 @@ const WORK: Record<string, { title: string; one: string; many: string }> = {
   "match.source": { title: "Searches", one: "search", many: "searches" },
 };
 
-/** "This source isn't answering. Panelarr tries again at 14:05; 312 checks wait for it." */
-export function restText(rest: QueueRest): string {
+/** "This source keeps failing. Panelarr tries again at 14:05; 312 checks wait for it." */
+export function restText(rest: QueueRest, now: Date = new Date()): string {
   const { one, many } = WORK[rest.kind] ?? { one: "task", many: "tasks" };
-  const next = rest.next_try_at ? `tries again at ${formatClock(rest.next_try_at)}` : "is trying it again now";
+  // The server leaves a time that has passed where it is, for example while that kind of work is paused.
+  const next = !rest.next_try_at
+    ? "is trying it again now"
+    : new Date(rest.next_try_at) <= now
+      ? "tries again as soon as it can"
+      : `tries again at ${formatClock(rest.next_try_at, now)}`;
   const waiting =
     rest.waiting === 0
       ? `no ${many} wait`
       : `${formatNumber(rest.waiting)} ${rest.waiting === 1 ? `${one} waits` : `${many} wait`}`;
-  return `This source isn't answering. Panelarr ${next}; ${waiting} for it.`;
+  return `This source keeps failing. Panelarr ${next}; ${waiting} for it.`;
 }
 
 export function RestingSources({ rests }: { rests: readonly QueueRest[] }) {
@@ -33,7 +38,7 @@ export function RestingSources({ rests }: { rests: readonly QueueRest[] }) {
   return (
     <section aria-labelledby={heading} className="mb-8 grid gap-2">
       <h2 id={heading} className="text-lg font-semibold">
-        Sources that aren't answering
+        Sources that keep failing
       </h2>
       <p className="text-sm text-muted-foreground">A check or search you start yourself is still tried right away.</p>
       <ul className="divide-y rounded-xl border bg-card">
