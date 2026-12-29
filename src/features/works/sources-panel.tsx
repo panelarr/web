@@ -46,19 +46,20 @@ const STILL_WAITING_MS = 60_000;
 
 /**
  * True once a search has been pending for a while. A search whose source rests stays pending for
- * as long as the rest lasts, and only admins are told about rests.
+ * as long as the rest lasts, and only admins are told about rests. `asked` counts the presses of
+ * "Search again": each starts the wait anew, so the row shows that something happens.
  */
-function useStillWaiting(pending: boolean): boolean {
-  const [still, setStill] = useState(false);
+function useStillWaiting(pending: boolean, asked: number): boolean {
+  const [stillSince, setStillSince] = useState<number>();
   useEffect(() => {
     if (!pending) return;
-    const timer = setTimeout(() => setStill(true), STILL_WAITING_MS);
+    const timer = setTimeout(() => setStillSince(asked), STILL_WAITING_MS);
     return () => {
       clearTimeout(timer);
-      setStill(false);
+      setStillSince(undefined);
     };
-  }, [pending]);
-  return pending && still;
+  }, [pending, asked]);
+  return pending && stillSince === asked;
 }
 
 /** "Matched “Tsukiyo no Panya” · title 82% · authors match · 21 chapters" */
@@ -112,6 +113,7 @@ export function SourcesPanel({ work }: { work: Work }) {
   const canFix = user.role === "admin" || user.grants.may_manage_matches;
   const m = useWorkMutations(work);
   const [byUrl, setByUrl] = useState(false);
+  const [asked, setAsked] = useState(0);
   const attached = work.sources.filter((s) => s.attached).length;
   const queue = $api.useQuery(
     "get",
@@ -119,7 +121,8 @@ export function SourcesPanel({ work }: { work: Work }) {
     {},
     { enabled: user.role === "admin" && work.sources.some((s) => s.status === "pending") },
   );
-  const resting = queue.data?.resting.filter((r) => r.kind === "match.source") ?? [];
+  // An older server sends no `resting`.
+  const resting = queue.data?.resting?.filter((r) => r.kind === "match.source") ?? [];
 
   if (work.sources.length === 0) {
     return (
@@ -145,7 +148,12 @@ export function SourcesPanel({ work }: { work: Work }) {
               variant="outline"
               size="sm"
               disabled={m.match.isPending}
-              onClick={() => m.match.mutate({ params: { path: { work_id: work.id } }, body: {} })}
+              onClick={() =>
+                m.match.mutate(
+                  { params: { path: { work_id: work.id } }, body: {} },
+                  { onSuccess: () => setAsked((n) => n + 1) },
+                )
+              }
             >
               <RefreshCw className={m.match.isPending ? "animate-spin" : undefined} aria-hidden />
               Search again
@@ -160,6 +168,7 @@ export function SourcesPanel({ work }: { work: Work }) {
             work={work}
             state={state}
             rest={state.status === "pending" ? resting.find((r) => r.source_id === state.source.id) : undefined}
+            asked={asked}
             canFix={canFix}
             m={m}
           />
@@ -174,6 +183,7 @@ function SourceRow({
   work,
   state,
   rest,
+  asked,
   canFix,
   m,
 }: {
@@ -181,11 +191,12 @@ function SourceRow({
   state: SourceState;
   /** Why this pending search waits, when an admin looks and its source rests. */
   rest: QueueRest | undefined;
+  asked: number;
   canFix: boolean;
   m: WorkMutations;
 }) {
   const [searching, setSearching] = useState(false);
-  const stillWaiting = useStillWaiting(state.status === "pending");
+  const stillWaiting = useStillWaiting(state.status === "pending", asked);
   const waits = rest !== undefined || stillWaiting;
   const status = waits
     ? { label: rest ? "Waiting for the source" : "Still waiting", className: "text-muted-foreground" }
@@ -209,7 +220,9 @@ function SourceRow({
       </div>
       {waits ? (
         <p className="text-sm text-muted-foreground">
-          {rest ? restText(rest) : "The search hasn't run yet. It runs by itself; there is nothing you need to do."}
+          {rest
+            ? restText(rest)
+            : "The search hasn't finished yet. It runs by itself; there is nothing you need to do."}
           {canFix ? " “Search again” asks right away." : null}
         </p>
       ) : null}
@@ -277,7 +290,13 @@ function SourceRow({
       ) : null}
       {canFix && state.source.capabilities.includes("search") ? (
         <div>
-          <Button variant="ghost" size="sm" onClick={() => setSearching(true)}>
+          {/* A source's name can be long and without spaces: it wraps rather than widening the page. */}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-auto min-h-8 max-w-full py-1.5 text-left whitespace-normal [overflow-wrap:anywhere]"
+            onClick={() => setSearching(true)}
+          >
             <Search aria-hidden />
             Search {state.source.name} yourself
           </Button>

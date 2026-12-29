@@ -98,8 +98,8 @@ function UpdatesPage() {
           </p>
           {waiting > 0 ? (
             <p>
-              {waiting === 1 ? "1 check waits" : `${formatNumber(waiting)} checks wait`} for a source that isn't
-              answering, and will run once it does. “Check for new chapters” asks right away.
+              {waiting === 1 ? "1 check waits" : `${formatNumber(waiting)} checks wait`} for a source that keeps
+              failing, and will run once it works again. “Check for new chapters” asks right away.
             </p>
           ) : null}
         </div>
