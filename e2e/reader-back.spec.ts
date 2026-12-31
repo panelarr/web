@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The reader's back arrow: a tap leaves for the series page at once, holding it goes back to the
+// library as it was left.
+import { expect, type Page, test } from "@playwright/test";
+
+const TITLE = "Moonlit Bakery";
+
+/** A library long enough to scroll, with the series in it. */
+async function fillLibrary(page: Page) {
+  await page.goto("/?mock=ready");
+  await expect(page.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
+  await page.evaluate(async () => {
+    const ids = Array.from({ length: 24 }, (_, i) => `ent_${1000 + i}`);
+    for (const entry_id of ["ent_1001", ...ids.filter((id) => id !== "ent_1001")]) {
+      const response = await fetch("/api/v1/library", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entry_id }),
+      });
+      if (!response.ok) throw new Error(`adding ${entry_id}: ${response.status}`);
+    }
+  });
+  // Without `?mock=`, which would start the scenario over.
+  await page.goto("/");
+}
+
+const scrollY = (page: Page) => page.evaluate(() => Math.round(window.scrollY));
+
+/** From the scrolled library into the series and its first chapter; says where the library was. */
+async function read(page: Page): Promise<number> {
+  const card = page.locator("main a[href^='/works/']").filter({ hasText: TITLE });
+  await card.scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollBy(0, 120));
+  await card.scrollIntoViewIfNeeded();
+  const at = await scrollY(page);
+  expect(at).toBeGreaterThan(0);
+  await card.click();
+  await page.getByRole("link", { name: /Start reading/ }).click({ timeout: 15_000 });
+  await expect(page.getByTestId("strip-viewer")).toBeVisible();
+  return at;
+}
+
+const arrow = (page: Page) => page.getByRole("link", { name: "Close the reader" });
+
+async function showBars(page: Page) {
+  await expect(async () => {
+    if (!(await arrow(page).isVisible())) await page.getByTestId("strip-viewer").click();
+    await expect(arrow(page)).toBeInViewport({ timeout: 1_000 });
+  }).toPass();
+  // They slide in.
+  await page.waitForTimeout(300);
+}
+
+/** Holds the arrow with the project's pointer. */
+async function hold(page: Page, browserName: string, touch: boolean) {
+  await showBars(page);
+  const box = await arrow(page).boundingBox();
+  if (!box) throw new Error("no arrow");
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  if (!touch) {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.waitForTimeout(800);
+    await page.mouse.up();
+  } else if (browserName === "chromium") {
+    // A real finger, long enough for the browser's own long-press.
+    const session = await page.context().newCDPSession(page);
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await page.waitForTimeout(1_000);
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  } else {
+    // Playwright can't hold a finger on WebKit: the events a held one sends.
+    await arrow(page).dispatchEvent("pointerdown", { button: 0, pointerType: "touch", clientX: x, clientY: y });
+    await page.waitForTimeout(800);
+  }
+}
+
+async function backInTheLibrary(page: Page, at: number) {
+  await expect(page.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+  await expect.poll(() => scrollY(page)).toBe(at);
+}
+
+test.beforeEach(async ({ page }) => {
+  await fillLibrary(page);
+});
+
+test("a tap goes to the series at once", async ({ page, hasTouch }) => {
+  await read(page);
+  await showBars(page);
+  if (hasTouch) await arrow(page).tap();
+  else await arrow(page).click();
+  // Well before a second tap could be waited for.
+  await expect(page).toHaveURL(/\/works\/[^/?]+$/, { timeout: 2_000 });
+});
+
+test("holding goes back to the library where it was", async ({ page, browserName, hasTouch }) => {
+  const at = await read(page);
+  await hold(page, browserName, hasTouch);
+  await backInTheLibrary(page, at);
+  // And stays: the finger lifting presses nothing.
+  await page.waitForTimeout(500);
+  await expect(page).toHaveURL(/\/$/);
+});
+
+test("the reader's menu goes there too, by keyboard", async ({ page }) => {
+  const at = await read(page);
+  await showBars(page);
+  await page.getByRole("button", { name: "More" }).focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("menuitem", { name: "Library" }).focus();
+  await page.keyboard.press("Enter");
+  await backInTheLibrary(page, at);
+});

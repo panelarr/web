@@ -3,6 +3,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRouter, type RouterHistory } from "@tanstack/react-router";
 import { Loading } from "@/components/states";
+import { watchLibraryPlace } from "./features/reader/library-place";
 import { routeTree } from "./routeTree.gen";
 
 /** The path the app is served under, from <base href> ("/" unless the server sets a URL base). */
@@ -11,7 +12,7 @@ export function basePath(): string {
 }
 
 export function createAppRouter(queryClient: QueryClient, history?: RouterHistory) {
-  return createRouter({
+  const router = createRouter({
     routeTree,
     context: { queryClient },
     basepath: basePath(),
@@ -22,6 +23,8 @@ export function createAppRouter(queryClient: QueryClient, history?: RouterHistor
     scrollRestoration: true,
     ...(history ? { history } : {}),
   });
+  watchLibraryPlace(router);
+  return router;
 }
 
 declare module "@tanstack/react-router" {
