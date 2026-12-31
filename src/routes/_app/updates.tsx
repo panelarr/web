@@ -20,7 +20,7 @@ import { Cover } from "@/features/catalog/cover";
 import { useCanDownload } from "@/features/downloads/use-downloads";
 import { UpdatePanel } from "@/features/updates/update-panel";
 import { groupUpdates, type UpdateItem, type UpdateRow, updateLabel } from "@/features/updates/updates";
-import { statusOptions } from "@/features/updates/use-run";
+import { staleReason, statusOptions } from "@/features/updates/use-run";
 import { formatNumber, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -58,6 +58,9 @@ function UpdatesPage() {
     },
   });
   const checking = status.data?.checking ?? 0;
+  const stale = staleReason(status);
+  // Your own update's card counts what it checks; this counts every check of your library.
+  const own = Boolean(status.data?.active_run);
   const waiting = status.data?.waiting ?? 0;
   const before = useRef({ checking: 0, waiting: 0 });
   useEffect(() => {
@@ -77,15 +80,15 @@ function UpdatesPage() {
         </Link>
       </header>
       <UpdatePanel status={status.data} isAdmin={isAdmin} />
-      {status.isError && (checking > 0 || status.data?.active_run || status.data?.everyone_run) ? (
+      {stale && (checking > 0 || own || status.data?.everyone_run) ? (
         <p role="alert" className="mb-2 text-sm text-warning">
-          Can't reach the server, so what is shown about updates may be out of date.
+          {stale}, so what is shown about updates may be out of date.
         </p>
       ) : null}
       <div className="mb-4 text-xs text-muted-foreground md:mb-6">
         <div role="status">
           <p>
-            {checking > 0
+            {checking > 0 && !own
               ? `Checking ${checking} series…`
               : status.data?.last_checked_at
                 ? `Last update: ${formatRelative(status.data.last_checked_at)}`

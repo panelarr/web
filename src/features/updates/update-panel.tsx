@@ -6,6 +6,7 @@ import { useId, useState } from "react";
 import type { components } from "@/api/schema.gen";
 import { Button } from "@/components/ui/button";
 import { formatClock, formatRelative } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { RunCard } from "./run-card";
 import { conditionsText, type UpdateKind } from "./runs";
 import { useStartUpdate } from "./use-run";
@@ -35,6 +36,8 @@ export function UpdatePanel({ status, isAdmin }: { status: Status | undefined; i
     else setOwnId(runId);
   });
   const busy = start.isPending || Boolean(own);
+  // On a phone the feed matters more than the explanations while an update's card is there.
+  const short = Boolean(own) || (isAdmin && Boolean(everyone));
   return (
     <div className="mb-4 grid gap-3 md:mb-6">
       <div className="grid gap-3 sm:grid-cols-2">
@@ -44,6 +47,7 @@ export function UpdatePanel({ status, isAdmin }: { status: Status | undefined; i
           next={status?.next_reading_at}
           loaded={Boolean(status)}
           busy={busy}
+          short={short}
           onStart={start.mutate}
         >
           {status?.conditions ? conditionsText(status.conditions, "you") : "The series you're reading."}
@@ -54,6 +58,7 @@ export function UpdatePanel({ status, isAdmin }: { status: Status | undefined; i
           next={status?.next_full_at}
           loaded={Boolean(status)}
           busy={busy}
+          short={short}
           onStart={start.mutate}
         >
           Every series in your library.
@@ -77,6 +82,7 @@ function UpdateButton({
   next,
   loaded,
   busy,
+  short,
   onStart,
   children,
 }: {
@@ -85,6 +91,8 @@ function UpdateButton({
   next: string | undefined;
   loaded: boolean;
   busy: boolean;
+  /** Only say the explanation to screen readers, on a phone. */
+  short: boolean;
   onStart: (kind: UpdateKind) => void;
   children: string;
 }) {
@@ -105,7 +113,7 @@ function UpdateButton({
         <Icon aria-hidden />
         {label}
       </Button>
-      <p id={id} className="text-xs text-muted-foreground">
+      <p id={id} className={cn("text-xs text-muted-foreground", short && "max-sm:sr-only")}>
         {children}
         {loaded ? ` ${nextText(next)}` : ""}
       </p>

@@ -25,6 +25,39 @@ const settingsOptions = () => $api.queryOptions("get", "/system/updates/settings
 /** The intervals as typed: a field being edited may hold anything. */
 type Hours = Record<Kind, string>;
 
+/** What the form holds. */
+interface Draft {
+  conditions: Settings["conditions"];
+  enabled: Record<Kind, boolean>;
+  hours: Hours;
+}
+
+const toDraft = ({ conditions, reading, full }: Settings): Draft => ({
+  conditions,
+  enabled: { reading: reading.enabled, full: full.enabled },
+  hours: { reading: String(reading.interval_hours), full: String(full.interval_hours) },
+});
+
+/** What was edited keeps the edit; the rest takes what is saved now. */
+function rebase(draft: Draft, from: Draft, to: Draft): Draft {
+  const keep = <T,>(mine: T, old: T, now: T) => (mine === old ? now : mine);
+  const c = draft.conditions;
+  const [a, b] = [from.conditions, to.conditions];
+  const both = <T,>(pick: (d: Draft) => T) => keep(pick(draft), pick(from), pick(to));
+  return {
+    conditions: {
+      match: keep(c.match, a.match, b.match),
+      started: keep(c.started, a.started, b.started),
+      not_completed: keep(c.not_completed, a.not_completed, b.not_completed),
+      auto_download: keep(c.auto_download, a.auto_download, b.auto_download),
+    },
+    enabled: { reading: both((d) => d.enabled.reading), full: both((d) => d.enabled.full) },
+    hours: { reading: both((d) => d.hours.reading), full: both((d) => d.hours.full) },
+  };
+}
+
+const same = (a: Draft, b: Draft) => JSON.stringify(rebase(a, a, b)) === JSON.stringify(a);
+
 function hoursError(text: string): string | undefined {
   const n = Number(text);
   return Number.isInteger(n) && n >= 1 && n <= 168 ? undefined : "A whole number of hours, from 1 to 168 (7 days).";
@@ -48,30 +81,38 @@ export function meaning(settings: Settings): string {
 export function ScheduleForm({ saved }: { saved: Settings }) {
   const id = useId();
   const queryClient = useQueryClient();
-  const [value, setValue] = useState(saved);
-  const [hours, setHours] = useState<Hours>({
-    reading: String(saved.reading.interval_hours),
-    full: String(saved.full.interval_hours),
-  });
+  const [draft, setDraft] = useState(() => toDraft(saved));
+  // Another admin's change, once read, replaces what wasn't edited here. Without that, Save,
+  // which sends everything, would undo it.
+  const [seen, setSeen] = useState(saved);
+  const [changed, setChanged] = useState(false);
+  if (seen !== saved) {
+    setSeen(saved);
+    const [from, to] = [toDraft(seen), toDraft(saved)];
+    setDraft(rebase(draft, from, to));
+    setChanged(!same(draft, from));
+  }
+  const { conditions: c, enabled, hours } = draft;
+  const setConditions = (conditions: Settings["conditions"]) => setDraft({ ...draft, conditions });
   const save = $api.useMutation("put", "/system/updates/settings", {
     onSuccess: (answer) => {
       queryClient.setQueryData(settingsOptions().queryKey, answer);
+      setChanged(false);
       void queryClient.invalidateQueries({ queryKey: statusOptions().queryKey });
       toast.success("Saved.");
     },
   });
-  const c = value.conditions;
   const none = !c.started && !c.not_completed && !c.auto_download;
   // A schedule that is off keeps its saved interval, whatever its field holds.
   const next: Settings = {
     conditions: c,
-    reading: { ...value.reading, interval_hours: interval("reading") },
-    full: { ...value.full, interval_hours: interval("full") },
+    reading: { enabled: enabled.reading, interval_hours: interval("reading") },
+    full: { enabled: enabled.full, interval_hours: interval("full") },
   };
   function interval(kind: Kind) {
     return hoursError(hours[kind]) ? saved[kind].interval_hours : Number(hours[kind]);
   }
-  const invalid = none || (["reading", "full"] as const).some((k) => value[k].enabled && hoursError(hours[k]));
+  const invalid = none || (["reading", "full"] as const).some((k) => enabled[k] && hoursError(hours[k]));
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!invalid && !save.isPending) save.mutate({ body: next });
@@ -97,13 +138,13 @@ export function ScheduleForm({ saved }: { saved: Settings }) {
     </div>
   );
   const condition = (key: "started" | "not_completed" | "auto_download", label: string, help: string) =>
-    check(key, label, c[key], (on) => setValue({ ...value, conditions: { ...c, [key]: on } }), help);
+    check(key, label, c[key], (on) => setConditions({ ...c, [key]: on }), help);
   const schedule = (kind: Kind, label: string) => (
     <div className="grid gap-2">
-      {check(kind, label, value[kind].enabled, (on) => setValue({ ...value, [kind]: { ...value[kind], enabled: on } }))}
+      {check(kind, label, enabled[kind], (on) => setDraft({ ...draft, enabled: { ...enabled, [kind]: on } }))}
       <Field
         label={`Hours between ${kind === "reading" ? "updates of what's being read" : "updates of everything"}`}
-        error={value[kind].enabled ? hoursError(hours[kind]) : undefined}
+        error={enabled[kind] ? hoursError(hours[kind]) : undefined}
         className="ml-7"
       >
         {(aria) => (
@@ -114,9 +155,9 @@ export function ScheduleForm({ saved }: { saved: Settings }) {
             min={1}
             max={168}
             className="w-28"
-            disabled={!value[kind].enabled}
+            disabled={!enabled[kind]}
             value={hours[kind]}
-            onChange={(e) => setHours({ ...hours, [kind]: e.target.value })}
+            onChange={(e) => setDraft({ ...draft, hours: { ...hours, [kind]: e.target.value } })}
           />
         )}
       </Field>
@@ -153,7 +194,7 @@ export function ScheduleForm({ saved }: { saved: Settings }) {
                 {...aria}
                 value={c.match}
                 disabled={!(c.started && c.not_completed)}
-                onChange={(e) => setValue({ ...value, conditions: { ...c, match: e.target.value as "all" | "any" } })}
+                onChange={(e) => setConditions({ ...c, match: e.target.value as "all" | "any" })}
               >
                 <option value="all">All: a series must be both</option>
                 <option value="any">Any: one of the two is enough</option>
@@ -175,6 +216,12 @@ export function ScheduleForm({ saved }: { saved: Settings }) {
       <p className="rounded-xl border bg-card p-4 text-sm" aria-live="polite">
         {none ? "No condition is on." : meaning(next)}
       </p>
+      {changed && !same(draft, toDraft(saved)) ? (
+        <p role="alert" className="text-sm text-warning">
+          These settings were changed elsewhere while you were editing. Your edits are kept and the rest shows what is
+          saved now; check before you save.
+        </p>
+      ) : null}
       {save.error ? <ErrorAlert error={save.error} title="Not saved" /> : null}
       <Button
         type="submit"

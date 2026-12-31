@@ -19,7 +19,7 @@ admin key, and reaches plugins through the source contract.
 | Admin → Plugins → a plugin → Jobs | Its jobs | the plugin has `jobs` |
 | Admin → Plugins → a plugin → Network | Its network profiles, proxies and solvers | always |
 | Admin → Library updates | How often the library is checked by itself (each of the two updates on or off, 1 to 168 hours) and what counts as being read; updates for everyone are started and cancelled on Updates → Running and past updates | always |
-| Admin → Updates | Extensions with an update, from every plugin that manages packages: update one, or all of a plugin's (asked first); each plugin loads and fails on its own, one that's off is a line | some plugin has `packages` (else it says none does) |
+| Admin → Extension updates | Extensions with an update, from every plugin that manages packages: update one, or all of a plugin's (asked first); each plugin loads and fails on its own, one that's off is a line | some plugin has `packages` (else it says none does) |
 | Admin → Health | Everything Panelarr depends on: the server's components, the metadata service, each source plugin, and failing or unchecked sources per plugin with health checks (`/admin/system` redirects here) | always |
 
 A source that needs the optional browser service (its `needs_webview` capability) gets a "Needs a browser" badge on Admin → Sources and a hint on its admin page; a browser that's set up but didn't answer at the last check gets a hint there too. Only admins see these.

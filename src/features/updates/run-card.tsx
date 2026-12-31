@@ -3,11 +3,13 @@
 import { Link } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
 import { useId, useState } from "react";
+import { isApiError } from "@/api/errors";
 import { ErrorAlert } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { countsText, percent, RUN_STATE, runTitle, type UpdateRun } from "./runs";
-import { useCancelRun, useRun } from "./use-run";
+import { cn } from "@/lib/utils";
+import { countsText, percent, RUN_STATE, runTitle, shortCountsText, type UpdateRun } from "./runs";
+import { staleReason, useCancelRun, useRun } from "./use-run";
 
 /**
  * What a screen reader is told: a change of state, and each quarter of the way. The counts on
@@ -32,14 +34,14 @@ function Announce({ run }: { run: UpdateRun }) {
 export function RunProgress({
   run,
   stale,
-  link,
+  compact,
   heading = true,
 }: {
   run: UpdateRun;
-  /** The server didn't answer the last time: what is shown may be out of date. */
-  stale?: boolean;
-  /** Links to the run's page. */
-  link?: boolean;
+  /** Why what is shown may be out of date; see staleReason. */
+  stale?: string | undefined;
+  /** The short form, above the feed: it links to the run's page, which says the rest. */
+  compact?: boolean;
   heading?: boolean;
 }) {
   const id = useId();
@@ -48,7 +50,7 @@ export function RunProgress({
   return (
     <section
       {...(heading ? { "aria-labelledby": id } : { "aria-label": "Progress" })}
-      className="grid gap-2 rounded-xl border bg-card p-4"
+      className={cn("grid gap-2 rounded-xl border bg-card", compact ? "p-3" : "p-4")}
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {running && !stale && !run.paused ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
@@ -67,22 +69,27 @@ export function RunProgress({
           aria-valuetext={countsText(run)}
         />
       )}
-      <p className="text-sm tabular-nums">{countsText(run)}</p>
+      <p className="text-sm tabular-nums">{compact ? shortCountsText(run) : countsText(run)}</p>
       <Announce run={run} />
       {run.paused && running ? (
         <p className="text-sm text-warning">Chapter checks are paused by an admin, so this update stands still.</p>
       ) : null}
       {stale && running ? (
         <p role="alert" className="text-sm text-warning">
-          Can't reach the server, so this may be out of date.
+          {stale}, so this may be out of date.
         </p>
       ) : null}
-      {run.counts.waiting > 0 ? (
+      {cancel.isPaused && running ? (
+        <p role="alert" className="text-sm text-warning">
+          Cancel hasn't been sent: you're offline. It is sent once you're back.
+        </p>
+      ) : null}
+      {run.counts.waiting > 0 && !compact ? (
         <p className="text-sm text-muted-foreground">
           Waiting series haven't failed: their source keeps failing, or their turn hasn't come. They are checked later.
         </p>
       ) : null}
-      {link || running ? (
+      {compact || running ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           {running ? (
             <Button
@@ -97,13 +104,13 @@ export function RunProgress({
               Cancel update
             </Button>
           ) : null}
-          {link ? (
+          {compact ? (
             <Link to="/updates/runs/$runId" params={{ runId: run.id }} className="text-sm underline underline-offset-4">
               See every series<span className="sr-only">: {runTitle(run)}</span>
             </Link>
           ) : null}
           {running ? (
-            <p id={`${id}-cancel`} className="text-xs text-muted-foreground">
+            <p id={`${id}-cancel`} className={compact ? "sr-only" : "text-xs text-muted-foreground"}>
               Checks already running will finish.
             </p>
           ) : null}
@@ -116,6 +123,8 @@ export function RunProgress({
 /** The progress of a run named by the status. */
 export function RunCard({ id, initial }: { id: string; initial?: UpdateRun | undefined }) {
   const run = useRun(id, initial);
+  // Gone, or no longer this person's to see: nothing to show or cancel.
+  if (isApiError(run.error) && run.error.status === 404) return null;
   if (!run.data) return run.error ? <ErrorAlert error={run.error} onRetry={() => void run.refetch()} /> : null;
-  return <RunProgress run={run.data} stale={run.isError} link />;
+  return <RunProgress run={run.data} stale={staleReason(run)} compact />;
 }

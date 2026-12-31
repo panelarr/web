@@ -42,9 +42,9 @@ export const ITEM_STATE: Record<ItemState, string> = {
   cancelled: "Cancelled",
 };
 
-/** How far a run is: a series that is waiting no longer holds it open. */
+/** How far a run got: a series that is waiting no longer holds it open, a cancelled one wasn't checked. */
 export function percent({ counts }: Pick<UpdateRun, "counts">): number {
-  const settled = counts.total - counts.queued - counts.checking;
+  const settled = counts.total - counts.queued - counts.checking - counts.cancelled;
   return counts.total ? Math.floor((settled * 100) / counts.total) : 100;
 }
 
@@ -62,6 +62,20 @@ export function countsText(run: UpdateRun): string {
     c.failed ? `${formatNumber(c.failed)} failed` : "",
     c.waiting ? `${formatNumber(c.waiting)} waiting` : "",
     c.cancelled ? `${formatNumber(c.cancelled)} cancelled` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** The same in one line of a phone: "12 of 80 checked · 3 new · 1 failed · 2 waiting". */
+export function shortCountsText(run: UpdateRun): string {
+  const { counts: c, state } = run;
+  if (state === "skipped" || c.total === 0) return countsText(run);
+  return [
+    `${formatNumber(c.done + c.failed + c.skipped)} of ${formatNumber(c.total)} checked`,
+    `${formatNumber(c.new_chapters)} new`,
+    c.failed ? `${formatNumber(c.failed)} failed` : "",
+    c.waiting ? `${formatNumber(c.waiting)} waiting` : "",
   ]
     .filter(Boolean)
     .join(" · ");

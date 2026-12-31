@@ -9,7 +9,7 @@ import { RunProgress } from "@/features/updates/run-card";
 import { RunItems } from "@/features/updates/run-items";
 import { type RunSearch, runSearch } from "@/features/updates/run-search";
 import { conditionsText, ITEM_STATE, ITEM_STATES, plural, runTitle, type UpdateRun } from "@/features/updates/runs";
-import { useRun } from "@/features/updates/use-run";
+import { staleReason, useRun } from "@/features/updates/use-run";
 import { formatDateTime, formatNumber } from "@/lib/format";
 
 export const Route = createFileRoute("/_app/updates_/runs_/$runId")({
@@ -46,7 +46,7 @@ function RunPage() {
     <>
       {back}
       {run.data && run.data.id === runId ? (
-        <Run run={run.data} stale={run.isError} />
+        <Run run={run.data} stale={staleReason(run)} />
       ) : run.error ? (
         <ErrorAlert error={run.error} onRetry={() => void run.refetch()} />
       ) : (
@@ -56,7 +56,7 @@ function RunPage() {
   );
 }
 
-function Run({ run, stale }: { run: UpdateRun; stale: boolean }) {
+function Run({ run, stale }: { run: UpdateRun; stale: string | undefined }) {
   const { state } = Route.useSearch();
   const navigate = Route.useNavigate();
   const show = (next: RunSearch) => void navigate({ search: next, replace: true });

@@ -117,9 +117,11 @@ export function RunItems({ run, state }: { run: UpdateRun; state: ItemState | un
   const counts = `${run.state} ${Object.values(run.counts).join(" ")}`;
   const [outdated, setOutdated] = useState(false);
   const read = useRef({ counts, at: 0 });
-  const refetch = list.refetch;
+  const { refetch, isFetching } = list;
   useEffect(() => {
-    if (read.current.counts === counts) return;
+    // A reading under way is left to finish, the next page above all: reading again would
+    // drop it. This runs again once it is done.
+    if (isFetching || read.current.counts === counts) return;
     if (pages > LIVE_PAGES) {
       setOutdated(true);
       return;
@@ -132,7 +134,7 @@ export function RunItems({ run, state }: { run: UpdateRun; state: ItemState | un
       Math.max(0, read.current.at + LIST_REFRESH.ms - Date.now()),
     );
     return () => clearTimeout(timer);
-  }, [counts, pages, refetch]);
+  }, [counts, pages, refetch, isFetching]);
   const refresh = () => {
     read.current = { counts, at: Date.now() };
     setOutdated(false);
@@ -173,7 +175,15 @@ export function RunItems({ run, state }: { run: UpdateRun; state: ItemState | un
       ) : null}
       {list.hasNextPage ? (
         <div className="mt-4 flex justify-center">
-          <Button variant="outline" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
+          <Button
+            variant="outline"
+            disabled={list.isFetchingNextPage}
+            onClick={() => {
+              // This drops a re-reading under way: do it afterwards.
+              if (list.isRefetching) read.current.counts = "";
+              void list.fetchNextPage();
+            }}
+          >
             {list.isFetchingNextPage ? <Loader2 className="animate-spin" aria-hidden /> : null}
             Show more series
           </Button>

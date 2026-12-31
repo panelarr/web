@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { QueryClient } from "@tanstack/react-query";
+import { focusManager, onlineManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http } from "msw";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { db, resetDb } from "@/mocks/db";
 import { addToLibrary } from "@/mocks/handlers";
 import { mockUrl, problem } from "@/mocks/op";
-import { runCounts } from "@/mocks/update-runs";
+import { DEFAULT_UPDATE_SETTINGS, runCounts } from "@/mocks/update-runs";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
 import { applyRunEvent, keepEnd } from "./run-events";
-import { itemNote } from "./run-items";
+import { itemNote, LIST_REFRESH } from "./run-items";
 import { conditionsText, countsText, percent, type UpdateRun } from "./runs";
 
 const runs = () => db().updates.runs ?? [];
@@ -227,6 +227,190 @@ describe("the schedule", () => {
   });
 });
 
+describe("out of reach", () => {
+  afterEach(() => onlineManager.setOnline(true));
+
+  const refetch = (queryClient: QueryClient, path: string) =>
+    // Not awaited: offline, the request is held back and never answers.
+    act(() => void queryClient.refetchQueries({ predicate: (q) => q.queryKey[1] === path }));
+
+  it("says so instead of spinning on when offline, and that a cancel is held back", async () => {
+    resetDb("updating");
+    const { queryClient } = await renderApp("/updates");
+    const card = await screen.findByRole("region", { name: "Your reading update" });
+    await act(async () => onlineManager.setOnline(false));
+    await refetch(queryClient, "/updates/runs/{run_id}");
+    await refetch(queryClient, "/me/updates/status");
+    expect(await within(card).findByText("Can't reach the server, so this may be out of date.")).toBeInTheDocument();
+    expect(card.querySelector(".animate-spin")).toBeNull();
+    expect(
+      screen.getByText("Can't reach the server, so what is shown about updates may be out of date."),
+    ).toBeInTheDocument();
+    await userEvent.click(within(card).getByRole("button", { name: "Cancel update" }));
+    expect(await within(card).findByText(/Cancel hasn't been sent: you're offline/)).toBeInTheDocument();
+    expect(run(0).state).toBe("running");
+    await act(async () => onlineManager.setOnline(true));
+    await waitFor(() => expect(run(0).state).toBe("cancelled"));
+  });
+
+  it("doesn't blame the connection for an error the server answered with", async () => {
+    resetDb("updating");
+    const { queryClient } = await renderApp("/updates");
+    const card = await screen.findByRole("region", { name: "Your reading update" });
+    server.use(http.get(mockUrl("/updates/runs/:id"), () => problem(500, "internal", "Failed")));
+    await refetch(queryClient, "/updates/runs/{run_id}");
+    expect(
+      await within(card).findByText("The server didn't say how it is going, so this may be out of date.", undefined, {
+        timeout: 10_000,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Can't reach the server/)).not.toBeInTheDocument();
+  });
+
+  it("drops the card of an update that isn't there any more", async () => {
+    resetDb("updating");
+    const { queryClient } = await renderApp("/updates");
+    await screen.findByRole("region", { name: "Your reading update" });
+    server.use(http.get(mockUrl("/updates/runs/:id"), () => problem(404, "not_found", "Not found")));
+    await refetch(queryClient, "/updates/runs/{run_id}");
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Your reading update" })).not.toBeInTheDocument());
+  });
+});
+
+describe("the Updates page while your update runs", () => {
+  it("shows a short card and leaves the count of all checks out", async () => {
+    resetDb("updating");
+    await renderApp("/updates");
+    const card = await screen.findByRole("region", { name: "Your reading update" });
+    expect(within(card).getByText(/^\d+ of 12 checked · \d+ new/)).toBeInTheDocument();
+    expect(within(card).queryByText(/Waiting series haven't failed/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Checking \d+ series/)).not.toBeInTheDocument();
+  });
+});
+
+describe("following a run by its events", () => {
+  const event = (id: string, done: number) => ({
+    run_id: id,
+    kind: "full" as const,
+    everyone: true,
+    state: "running" as const,
+    counts: { ...runCounts(run(0)), done },
+  });
+
+  it("moves it in the loaded list without reading the list again", () => {
+    resetDb("updating");
+    const client = new QueryClient();
+    const listed = { id: "x", state: "running", counts: runCounts(run(0)) };
+    client.setQueryData(["update-runs"], { pages: [{ runs: [] }, { runs: [listed] }], pageParams: ["", "30"] });
+    applyRunEvent(client, event("x", 7));
+    expect(client.getQueryData(["update-runs"])).toMatchObject({ pages: [{}, { runs: [{ counts: { done: 7 } }] }] });
+    expect(client.getQueryState(["update-runs"])?.isInvalidated).toBe(false);
+  });
+
+  it("lets a slow reading of the list finish, however many events come", async () => {
+    resetDb("updating");
+    const client = new QueryClient();
+    let reads = 0;
+    let answer = (_: unknown) => {};
+    const observer = new QueryObserver(client, {
+      queryKey: ["update-runs"],
+      queryFn: () => {
+        reads += 1;
+        return reads === 1 ? { pages: [] } : new Promise((resolve) => (answer = resolve));
+      },
+    });
+    const stop = observer.subscribe(() => {});
+    await waitFor(() => expect(observer.getCurrentResult().data).toBeDefined());
+    applyRunEvent(client, event("new", 1));
+    applyRunEvent(client, event("new", 2));
+    applyRunEvent(client, event("new", 3));
+    expect(reads).toBe(2);
+    answer({ pages: [], read: true });
+    await waitFor(() => expect(observer.getCurrentResult().data).toMatchObject({ read: true }));
+    stop();
+  });
+
+  it("keeps the next page asked for while the run moves on", async () => {
+    resetDb("big-update");
+    const big = run(0);
+    Object.assign(big, { state: "running", processed: 100, hold: true, finished_at: undefined });
+    const asked: string[] = [];
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.get(mockUrl("/updates/runs/:id/items"), async ({ request }) => {
+        const search = new URL(request.url).search;
+        asked.push(search);
+        if (search.includes("page_token")) await held;
+      }),
+    );
+    const every = LIST_REFRESH.ms;
+    LIST_REFRESH.ms = 0;
+    try {
+      const { queryClient } = await renderApp(`/updates/runs/${big.id}`);
+      await userEvent.click(await screen.findByRole("button", { name: "Show more series" }));
+      big.processed = 150;
+      await act(() => applyRunEvent(queryClient, { ...event(big.id, 150), kind: big.kind }));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      release();
+      const pages = () => queryClient.getQueryData<{ pages: unknown[] }>(["update-items", big.id, "all"])?.pages.length;
+      await waitFor(() => expect(pages()).toBe(2));
+      // And what was loaded is read again afterwards.
+      await waitFor(() => expect(asked.length).toBeGreaterThan(2));
+      expect(pages()).toBe(2);
+    } finally {
+      LIST_REFRESH.ms = every;
+    }
+  });
+});
+
+describe("the schedule, changed by another admin", () => {
+  const theirs = () => {
+    const settings = db().updates.settings ?? DEFAULT_UPDATE_SETTINGS;
+    db().updates.settings = {
+      ...settings,
+      full: { ...settings.full, enabled: false },
+      conditions: { ...settings.conditions, match: "any" },
+    };
+  };
+
+  it("shows the change when opened again", async () => {
+    const { router } = await renderApp("/admin/schedule");
+    expect(await screen.findByRole("checkbox", { name: "Update everything" })).toBeChecked();
+    await act(() => router.navigate({ to: "/admin/users" }));
+    theirs();
+    await act(() => router.navigate({ to: "/admin/schedule" }));
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Update everything" })).not.toBeChecked());
+    expect(screen.getByRole("combobox", { name: "When both are on" })).toHaveValue("any");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps your edits, says so, and doesn't save over the change", async () => {
+    await renderApp("/admin/schedule");
+    const hours = await screen.findByRole("spinbutton", { name: "Hours between updates of what's being read" });
+    await userEvent.clear(hours);
+    await userEvent.type(hours, "3");
+    theirs();
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("changed elsewhere");
+    expect(hours).toHaveValue(3);
+    expect(screen.getByRole("checkbox", { name: "Update everything" })).not.toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(db().updates.settings).toMatchObject({
+        reading: { interval_hours: 3 },
+        full: { enabled: false },
+        conditions: { match: "any" },
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    focusManager.setFocused(undefined);
+  });
+});
+
 describe("the words", () => {
   const base = { match: "all", started: true, not_completed: true, auto_download: false } as const;
   const counts = {
@@ -247,6 +431,26 @@ describe("the words", () => {
     expect(countsText(value)).toBe("16 of 80 series checked · 1 new chapter · 1 failed · 2 waiting");
     expect(percent(value)).toBe(22);
     expect(countsText({ ...value, state: "skipped" })).toMatch(/Nothing was checked/);
+  });
+
+  it("doesn't count cancelled series as checked", () => {
+    const value: UpdateRun = {
+      ...running,
+      state: "cancelled",
+      started_at: "2026-12-31T10:00:00Z",
+      counts: {
+        ...counts,
+        total: 12,
+        queued: 0,
+        checking: 0,
+        waiting: 0,
+        done: 5,
+        failed: 0,
+        skipped: 0,
+        cancelled: 7,
+      },
+    };
+    expect(percent(value)).toBe(41);
   });
 
   it("puts conditions into words", () => {
@@ -271,7 +475,7 @@ describe("the words", () => {
 
   it("reads status and lists again for a run it doesn't know", () => {
     const client = new QueryClient();
-    client.setQueryData(["update-runs"], {});
+    client.setQueryData(["update-runs"], { pages: [], pageParams: [] });
     applyRunEvent(client, { run_id: "x", kind: "full", everyone: false, state: "running", counts });
     expect(client.getQueryState(["update-runs"])?.isInvalidated).toBe(true);
   });

@@ -11,7 +11,13 @@ export const Route = createFileRoute("/_app/admin/schedule")({
 
 /** How often the library is checked for new chapters. `/admin/updates` is for extensions. */
 function SchedulePage() {
-  const settings = $api.useQuery("get", "/system/updates/settings");
+  // Another admin may have changed them: read again on coming back.
+  const settings = $api.useQuery(
+    "get",
+    "/system/updates/settings",
+    {},
+    { refetchOnMount: "always", refetchOnWindowFocus: "always" },
+  );
   return (
     <>
       <PageHeader

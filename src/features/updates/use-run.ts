@@ -10,9 +10,19 @@ import {
 } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { $api, api } from "@/api/client";
-import { errorMessage, isApiError } from "@/api/errors";
+import { errorMessage, isApiError, NETWORK_ERROR } from "@/api/errors";
 import { keepEnd } from "./run-events";
 import type { UpdateKind, UpdateRun } from "./runs";
+
+/** Why what is shown may be out of date, when the last try to read it didn't work. */
+export function staleReason(query: { error: unknown; fetchStatus: string }): string | undefined {
+  const { error, fetchStatus } = query;
+  // Offline, requests are held back instead of failing.
+  const unreachable =
+    fetchStatus === "paused" || (isApiError(error) && [NETWORK_ERROR, 502, 504].includes(error.status));
+  if (unreachable) return "Can't reach the server";
+  return error ? "The server didn't say how it is going" : undefined;
+}
 
 export const statusOptions = () => $api.queryOptions("get", "/me/updates/status");
 

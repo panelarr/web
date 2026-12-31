@@ -2,7 +2,7 @@
 
 // How `updates.run` events land in the cache. Apart from runs.ts: this is part of the first
 // visit's download, as the event stream is.
-import type { Query, QueryClient } from "@tanstack/react-query";
+import type { InfiniteData, Query, QueryClient } from "@tanstack/react-query";
 import type { components } from "@/api/schema.gen";
 
 type S = components["schemas"];
@@ -18,22 +18,44 @@ export function keepEnd<T extends { state: State }>(known: T | undefined, next: 
 
 export function applyRunEvent(client: QueryClient, event: S["UpdateRunEvent"]): void {
   let ended = false;
-  let known = false;
+  let read = false;
+  let listed = false;
   const path = (query: Query) => query.queryKey[1];
+  const move = (run: S["UpdateRun"]) => {
+    const next = keepEnd(run, { ...run, state: event.state, counts: event.counts });
+    ended ||= run.state === "running" && next.state !== "running";
+    return next;
+  };
   client.setQueriesData<S["UpdateRun"]>({ predicate: (q) => path(q) === "/updates/runs/{run_id}" }, (old) => {
     if (old?.id !== event.run_id) return old;
-    known = true;
-    const next = keepEnd(old, { ...old, state: event.state, counts: event.counts });
-    ended ||= old.state === "running" && next.state !== "running";
-    return next;
+    read = true;
+    return move(old);
   });
-  // A run this tab hasn't read yet, or one that just ended: read the status and the lists again.
-  if (!known || ended) {
+  client.setQueriesData<InfiniteData<S["UpdateRunList"]>>({ queryKey: ["update-runs"] }, (old) => {
+    if (!old?.pages.some((page) => page.runs.some((run) => run.id === event.run_id))) return old;
+    listed = true;
+    return {
+      ...old,
+      pages: old.pages.map((page) => ({
+        ...page,
+        runs: page.runs.map((run) => (run.id === event.run_id ? move(run) : run)),
+      })),
+    };
+  });
+  if (ended) {
+    // It just ended: read everything that shows it again.
     void client.invalidateQueries({
       predicate: (q) =>
         path(q) === "/me/updates/status" ||
+        path(q) === "/updates/runs/{run_id}" ||
         q.queryKey[0] === "update-runs" ||
-        (ended && (q.queryKey[0] === "updates" || path(q) === "/updates/runs/{run_id}")),
+        q.queryKey[0] === "updates",
     });
+    return;
   }
+  // A run this tab hasn't read yet. Events come every second: a reading that is under way is
+  // left to finish, or a slow server's answer would never arrive.
+  const missing = (q: Query) =>
+    (!listed && q.queryKey[0] === "update-runs") || (!read && !listed && path(q) === "/me/updates/status");
+  void client.invalidateQueries({ predicate: missing }, { cancelRefetch: false });
 }

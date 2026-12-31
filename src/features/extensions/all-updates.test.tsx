@@ -35,7 +35,7 @@ describe("Admin → Updates", () => {
   it("lists each packages plugin's updates, installed → new, with a link to its extensions", async () => {
     addShelfPlugin();
     await renderApp(UPDATES);
-    expect(await screen.findByRole("heading", { name: "Updates" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Extension updates" })).toBeInTheDocument();
     const stores = await waitFor(() => section("Example Store Plugin"));
     const list = await within(stores).findByRole("list", { name: "Updates from Example Store Plugin" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(1);
