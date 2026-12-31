@@ -154,10 +154,13 @@ test("webtoon: marked unread since, it opens at the start", async ({ page }) => 
 });
 
 test("webtoon: a one-page last chapter from a longer copy is read by the first move", async ({ page }) => {
-  await page.goto("/catalog/ent_1001");
+  // A manga: its pages are short enough for one to fit the screen.
+  await page.goto("/catalog/ent_1000");
   await page.getByRole("button", { name: "Add to library" }).filter({ visible: true }).click();
   await expect(page).toHaveURL(/\/works\/[^/?]+\?tab=sources$/);
   await call(page, "/me/reader-settings/global", "PUT", { mode: "webtoon" });
+  await page.getByRole("tab", { name: "Chapters" }).click();
+  await expect(page.getByRole("link", { name: /Start reading/ })).toBeVisible({ timeout: 15_000 });
   const chapter = await page.evaluate(async () => {
     const work = location.pathname.split("/").pop();
     const { chapters } = await (await fetch(`/api/v1/works/${work}/chapters?order=asc`)).json();
@@ -169,10 +172,18 @@ test("webtoon: a one-page last chapter from a longer copy is read by the first m
   page.on("request", (request) => {
     if (request.method() === "PUT" && request.url().endsWith("/progress")) saved.push(request.postDataJSON());
   });
+  // Without the chapter before, which would be added above, all of this one fits a phone's screen.
+  await page.addInitScript((wanted) => {
+    const send = window.fetch;
+    window.fetch = (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return /\/chapters\/[^/]+\/pages(\?|$)/.test(url) && !url.includes(wanted)
+        ? Promise.reject(new TypeError("offline"))
+        : send(input, init);
+    };
+  }, chapter);
   await page.goto(`/read/${chapter}`);
-  const image = page.locator("[data-testid=strip-viewer] img");
-  // The chapter before is added above it.
-  await expect(image.last()).toBeVisible();
+  await expect(page.locator("[data-testid=strip-viewer] img")).toBeVisible();
   await page.waitForTimeout(1500);
   expect(saved).toEqual([]);
   await page.getByTestId("strip-viewer").dispatchEvent("wheel", { deltaY: 100 });

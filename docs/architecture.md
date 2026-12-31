@@ -76,12 +76,16 @@ replaces both bars. No page may scroll sideways at 360 px; a Playwright test che
   value comes from.
 - **Progress** (`use-progress.ts`): saved at most every 2 seconds while reading, and at once
   (keepalive) when leaving.
+- **Where a chapter opens** (`src/api/places.ts`): page lists are kept, so the progress in one
+  can be older than the reading done since. The place read in this tab is noted as the reader
+  moves, saved or not, and wins while it is the newer one. Marking read or unread and saves
+  from other devices drop what is out of date. Opening saves nothing: a long strip reports
+  only once the reader has moved it.
 - **A change of copy** (another source chosen for the chapter) starts the viewer over on the
   new pages, as far through the chapter as before; saved progress from a copy with another
   number of pages is scaled the same way. Page image addresses name their copy, so the
   browser's cache can't show one copy's images for another. The change itself saves no
-  progress, and neither does opening a chapter at a place saved in a copy with another number
-  of pages: only the reader's own scrolling or page turning afterwards does, so a shorter copy
+  progress: only the reader's own scrolling or page turning afterwards does, so a shorter copy
   never marks a chapter read by itself.
 
 ## Downloads and live updates
