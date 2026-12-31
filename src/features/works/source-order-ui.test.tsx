@@ -249,6 +249,63 @@ describe("the source order", () => {
     await screen.findByText("This is the order the server has now.");
   }, 20_000);
 
+  it("reports a failed save after the page was left", async () => {
+    setPriority(ctx.top.id, -5);
+    setPriority(ctx.bottom.id, -5);
+    let calls = 0;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.patch(mockUrl("/works/{work_id}/series/{series_id}"), async () => {
+        calls += 1;
+        if (calls === 1) {
+          await gate;
+          return undefined;
+        }
+        return problem(500, "internal", "Broken");
+      }),
+    );
+    const app = await sourcesTab();
+    await list();
+    const shown = (await names())[1] === "top" ? ctx.top : ctx.bottom;
+    await userEvent.click(button(`Move ${shown.name} up`));
+    await waitFor(() => expect(calls).toBe(1));
+    await act(async () => app.router.history.push("/library"));
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Source order" })).not.toBeInTheDocument());
+    release();
+    await screen.findByText(/The order wasn't saved/);
+  });
+
+  it("claims no earlier move was saved when none was", async () => {
+    third();
+    await sourcesTab();
+    await list();
+    let reads = 0;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.patch(mockUrl("/works/{work_id}/series/{series_id}"), () => HttpResponse.error()),
+      // Only reading the order again after the first failure fails, once a second move waits.
+      http.get(mockUrl("/works/{work_id}"), async () => {
+        reads += 1;
+        if (reads !== 2) return undefined;
+        await gate;
+        return HttpResponse.error();
+      }),
+    );
+    await userEvent.click(button("Move Third Source up"));
+    await waitFor(() => expect(reads).toBe(2));
+    await userEvent.click(button("Use Third Source first"));
+    release();
+    await screen.findByText(/The order wasn't saved/);
+    expect(screen.queryByText(/moves before it|later move/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Read the order again" })).not.toBeInTheDocument();
+  });
+
   it("drags by the handle", async () => {
     await sourcesTab();
     const items = within(await list()).getAllByRole("listitem");

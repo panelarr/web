@@ -56,6 +56,8 @@ const wasRead = (client: QueryClient, workId: string) =>
     .getQueryCache()
     .findAll({
       queryKey: $api.queryOptions("get", "/works/{work_id}", { params: { path: { work_id: workId } } }).queryKey,
+      // Once the page is left nothing reads it again, and a failure must still be said.
+      type: "active",
     })
     .every((query) => !query.state.isInvalidated);
 
@@ -74,9 +76,13 @@ function useSaveOrder(workId: string) {
     if (busy.current) return;
     busy.current = true;
     let done: Done | undefined;
+    // Whether any move of this run was written.
+    let kept = false;
     for (let next = queue.current.shift(); next; next = queue.current.shift()) {
       try {
-        done = together(done, await next());
+        const result = await next();
+        kept ||= result !== undefined;
+        done = together(done, result);
         if (queue.current.length === 0) await refreshOrder(queryClient, workId);
       } catch (error) {
         // What waited was asked of an order that didn't come about.
@@ -89,13 +95,15 @@ function useSaveOrder(workId: string) {
           };
           continue;
         }
-        const changed = done ? "a later move wasn't saved" : "nothing was saved";
+        const changed = kept ? "a later move wasn't saved" : "nothing was saved";
         toast.error(
           error instanceof OrderChanged
             ? `The sources changed meanwhile: ${changed}. Look at the order and try again.`
-            : `${done ? "A later move" : "The order"} wasn't saved: ${errorMessage(error)} It shows as the server has it now.`,
+            : `${kept ? "A later move" : "The order"} wasn't saved: ${errorMessage(error)} It shows as the server has it now.`,
         );
-        done = done && { ...done, text: "The moves before it were saved." };
+        // An earlier "isn't known" is out of date now that the order was read.
+        if (done?.unknown) done = undefined;
+        done = kept ? { ...done, text: "The moves before it were saved." } : undefined;
       }
     }
     busy.current = false;
