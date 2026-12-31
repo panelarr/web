@@ -66,15 +66,6 @@ describe("fixing matches", () => {
     expect(within(row("Example Source")).getByText("1 rejected series")).toBeInTheDocument();
   });
 
-  it("sets a series' priority", async () => {
-    const [work] = seed("ent_1000");
-    await renderApp(`/works/${work?.id}?tab=sources`);
-    const priority = await screen.findByLabelText("Priority");
-    await userEvent.clear(priority);
-    await userEvent.type(priority, "10{Enter}");
-    await waitFor(() => expect(db().matching[work?.id ?? ""]?.[0]?.attached?.priority).toBe(10));
-  });
-
   it("attaches by URL, explaining an unknown one", async () => {
     const [work] = seed("ent_1000");
     await renderApp(`/works/${work?.id}?tab=sources`);

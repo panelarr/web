@@ -2351,6 +2351,12 @@ export const operations: MockOperation[] = [
     const d = db();
     d.pins[workId] ??= {};
     const pins = d.pins[workId];
+    // A file already downloaded keeps the copy it was made from.
+    const before = unifiedChapters(d, workId, user.id).find((c) => c.chapter.id === chapterId)?.chapter;
+    if (before?.downloaded && before.chosen) {
+      d.fileCopies ??= {};
+      d.fileCopies[chapterId] ??= before.chosen.id;
+    }
     if (variant_id) pins[chapterId] = variant_id;
     else delete pins[chapterId];
     const found = unifiedChapters(d, workId, user.id).find((c) => c.chapter.id === chapterId);
@@ -2456,7 +2462,10 @@ export const operations: MockOperation[] = [
     const { work, list, index } = found;
     const { chapter, variants } = list[index] as { chapter: S["UnifiedChapter"]; variants: S["ChapterVariant"][] };
     const variantId = new URL(request.url).searchParams.get("variant_id");
-    const variant = variants.find((v) => v.id === variantId) ?? chapter.chosen ?? variants[0];
+    // A downloaded chapter is read from its file, whichever copy is chosen since.
+    const held = chapter.downloaded && !variantId ? db().fileCopies?.[chapter.id] : undefined;
+    const wanted = variantId ?? held;
+    const variant = variants.find((v) => v.id === wanted) ?? chapter.chosen ?? variants[0];
     if (!variant) return problem(404, "no_copy", "No copy", "No source you may use has this chapter.");
     // As the server does: the copy read is given as the chosen one, and page addresses name it when
     // it was asked for by name or isn't the chosen one. A named copy is read from its source.

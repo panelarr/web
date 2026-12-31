@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, ExternalLink, Hourglass, Link2, Loader2, RefreshCw, Search, TriangleAlert, X } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { $api } from "@/api/client";
 import { errorMessage } from "@/api/errors";
@@ -23,11 +23,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { HealthBadge } from "@/features/admin/health-badge";
 import { Cover } from "@/features/catalog/cover";
 import { type QueueRest, restText } from "@/features/jobs/resting";
 import { cn } from "@/lib/utils";
+import { SourceOrder } from "./source-order-lazy";
 
 type Work = components["schemas"]["Work"];
 type SourceState = components["schemas"]["WorkSourceState"];
@@ -90,7 +90,6 @@ function useWorkMutations(work: Work) {
   return {
     attach: $api.useMutation("post", "/works/{work_id}/series/{series_id}/attach", { onSuccess: refresh, onError }),
     detach: $api.useMutation("post", "/works/{work_id}/series/{series_id}/detach", { onSuccess: refresh, onError }),
-    priority: $api.useMutation("patch", "/works/{work_id}/series/{series_id}", { onSuccess: refresh, onError }),
     // A pick that fails says so at once: the dialog's own message may be out of sight.
     add: $api.useMutation("post", "/works/{work_id}/series", {
       onSuccess: refresh,
@@ -163,6 +162,7 @@ export function SourcesPanel({ work }: { work: Work }) {
           </>
         ) : null}
       </div>
+      {attached > 1 ? <SourceOrder work={work} canFix={canFix} /> : null}
       <ul className="grid gap-3">
         {work.sources.map((state) => (
           <SourceRow
@@ -242,9 +242,7 @@ function SourceRow({
       {state.queries.length > 0 && !state.attached ? (
         <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">Searched: {state.queries.join(" · ")}</p>
       ) : null}
-      {state.attached ? (
-        <AttachedSeries key={state.attached.id} work={work} series={state.attached} canFix={canFix} m={m} />
-      ) : null}
+      {state.attached ? <AttachedSeries key={state.attached.id} series={state.attached} canFix={canFix} m={m} /> : null}
       {candidates.length > 0 ? (
         <div className="grid gap-2">
           <p className="text-sm font-medium">{state.attached ? "Other candidates" : "Is it one of these?"}</p>
@@ -311,64 +309,18 @@ function SourceRow({
   );
 }
 
-function AttachedSeries({
-  work,
-  series,
-  canFix,
-  m,
-}: {
-  work: Work;
-  series: Series;
-  canFix: boolean;
-  m: WorkMutations;
-}) {
-  const [priority, setPriority] = useState(String(series.priority));
-  // The field holds its own value while typed in; a priority changed elsewhere takes its place.
-  // Updated, not mounted again, so that the field keeps the keyboard.
-  const [known, setKnown] = useState(series.priority);
-  if (known !== series.priority) {
-    setKnown(series.priority);
-    setPriority(String(series.priority));
-  }
-  const priorityId = useId();
-  const save = () => {
-    const value = Number(priority);
-    if (!Number.isInteger(value) || value === series.priority) return;
-    m.priority.mutate({ ...m.path(series.id), body: { priority: Math.max(-1000, Math.min(1000, value)) } });
-  };
+function AttachedSeries({ series, canFix, m }: { series: Series; canFix: boolean; m: WorkMutations }) {
   return (
     <SeriesRow series={series} attached as="div">
       {canFix ? (
-        <>
-          <div className="flex items-center gap-1.5">
-            <label htmlFor={priorityId} className="text-xs text-muted-foreground">
-              Priority
-            </label>
-            <Input
-              id={priorityId}
-              type="number"
-              inputMode="numeric"
-              title={`Priority of ${series.title} for ${work.title}`}
-              className="h-8 w-20"
-              min={-1000}
-              max={1000}
-              value={priority}
-              onChange={(e) => setPriority(e.target.value)}
-              onBlur={save}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") save();
-              }}
-            />
-          </div>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={m.detach.isPending}
-            onClick={() => m.detach.mutate(m.path(series.id))}
-          >
-            Detach
-          </Button>
-        </>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={m.detach.isPending}
+          onClick={() => m.detach.mutate(m.path(series.id))}
+        >
+          Detach
+        </Button>
       ) : null}
     </SeriesRow>
   );

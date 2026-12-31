@@ -47,6 +47,7 @@ import { cn } from "@/lib/utils";
 import { type ChapterView, chapterName, filtersOn, nextToDownload, scanlators, viewChapters } from "./chapter-view";
 import { ChapterViewSheet } from "./chapter-view-sheet";
 import { type Chapter, chapterLabel, chaptersAfter, chaptersBefore, type Progress, reasonText } from "./chapters";
+import { DownloadNote, UseSourceFirst } from "./source-order-lazy";
 import { useBookmarks } from "./use-bookmarks";
 
 type Work = components["schemas"]["Work"];
@@ -668,7 +669,6 @@ function Variants({ work, chapter }: { work: Work; chapter: Chapter }) {
                     variant.scanlator,
                     variant.lang?.toUpperCase(),
                     variant.uploaded_at ? formatDate(variant.uploaded_at) : undefined,
-                    `priority ${variant.priority}`,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -683,6 +683,12 @@ function Variants({ work, chapter }: { work: Work; chapter: Chapter }) {
                 <Button size="sm" variant="ghost" disabled={pin.isPending} onClick={() => setPin(null)}>
                   Unpin
                 </Button>
+              ) : null}
+              {chosen && detail.data.chapter.pinned ? (
+                <>
+                  {detail.data.chapter.downloaded ? <DownloadNote workId={work.id} chapterId={chapter.id} /> : null}
+                  {canPin ? <UseSourceFirst work={work} seriesId={variant.series_id} /> : null}
+                </>
               ) : null}
             </li>
           );
