@@ -73,6 +73,18 @@ export function startPage(data: ChapterPages, asked: number | "last" | undefined
 }
 
 /**
+ * The sideways strip is scrolled to its end. The page last reported there is the last one, or one
+ * before it: in a copy cut otherwise that would no longer be the end.
+ */
+function atSidewaysEnd(): boolean {
+  const strip = document.querySelector('[data-testid="horizontal-viewer"]');
+  if (!strip) return false;
+  // One that fits the screen whole isn't "at" either end.
+  const at = Math.abs(strip.scrollLeft);
+  return at > 0 && strip.scrollWidth - at - strip.clientWidth < 2;
+}
+
+/**
  * The full-screen reader for one chapter: pages from the server (the downloaded file or the
  * source, live), the mode and controls from the user's settings, and progress saved as they read.
  */
@@ -80,10 +92,13 @@ export function ReaderScreen({
   data,
   work,
   asked,
+  named,
 }: {
   data: ChapterPages;
   work: Work | undefined;
   asked: number | "last" | undefined;
+  /** The copy shown was asked for by name. */
+  named?: boolean;
 }) {
   const navigate = useNavigate();
   const leave = useLeaveReader(data.work_id);
@@ -157,7 +172,7 @@ export function ReaderScreen({
       offset: swapped && reading.total === total ? intoPage(copy.chapter, index) : undefined,
     });
     if (swapped) {
-      setIndex(samePlace(index, reading.total, total));
+      setIndex(atSidewaysEnd() ? total : samePlace(index, reading.total, total));
       setSizes({});
       setTurn(undefined);
       setScroll(undefined);
@@ -166,6 +181,8 @@ export function ReaderScreen({
   const indexRef = useRef(index);
   indexRef.current = index;
   const restart = useCallback(() => {
+    // Not asked of the strip built next: it would read as the reader's own move.
+    setScroll(undefined);
     setReading((now) => ({ ...now, swaps: now.swaps + 1, offset: intoPage(now.chapter, indexRef.current) }));
   }, []);
   const save = useProgressSaver(data.chapter.id, total);
@@ -217,6 +234,11 @@ export function ReaderScreen({
     [save, total],
   );
 
+  // The chapter opened in a copy asked for by name: scrolled back to, it keeps being named. A strip
+  // built again for another copy loads it like any other.
+  const [byName] = useState(() => (named ? { chapter: data.chapter.id, variant: data.variant.id } : undefined));
+  const swaps = reading.swaps;
+
   // In a long strip the reader can scroll into another chapter: it becomes the current one (the
   // URL and progress follow it), and the one left behind going forward is read.
   const arriving = useRef<number | undefined>(undefined);
@@ -228,12 +250,12 @@ export function ReaderScreen({
       void navigate({
         to: "/read/$chapterId",
         params: { chapterId },
-        search: {},
+        search: swaps === 0 && chapterId === byName?.chapter ? { variant: byName.variant } : {},
         replace: true,
         state: { ...carriedRef.current, continuing: true } satisfies ReaderState,
       });
     },
-    [data.chapter.id, data.next_chapter_id, onIndexChange, save, total, navigate],
+    [data.chapter.id, data.next_chapter_id, onIndexChange, save, total, navigate, byName, swaps],
   );
   useEffect(() => {
     if (arriving.current === undefined || data.chapter.id === "") return;
@@ -437,6 +459,8 @@ export function ReaderScreen({
           startIndex={index}
           startOffset={reading.swaps ? reading.offset : offset}
           onStale={restart}
+          named={!!named}
+          quiet={reading.swaps > 0}
           onPosition={onStripPosition}
           settings={settings}
           onMenu={() => setOverlay((v) => !v)}

@@ -62,6 +62,8 @@ export function StripViewer({
   onPageSize,
   scroll,
   onStale,
+  named,
+  quiet = false,
 }: {
   first: ChapterPages;
   startIndex: number;
@@ -78,6 +80,10 @@ export function StripViewer({
   scroll?: { to: number | "forward" | "back"; id: number } | undefined;
   /** Another chapter in the strip is read from another copy now: it has to be built again. */
   onStale: () => void;
+  /** The first chapter's copy was asked for by name: it stays, whatever is chosen. */
+  named?: boolean;
+  /** Built again for another copy: where it is isn't reported until the reader moves it. */
+  quiet?: boolean;
 }) {
   const queryClient = useQueryClient();
   const container = useRef<HTMLDivElement>(null);
@@ -93,13 +99,9 @@ export function StripViewer({
     );
   }, [first]);
   // The other chapters' lists stay watched, as the route watches the one being read: a changed
-  // source reaches them too. A copy opened by name stays, whatever is chosen.
-  const [named] = useState(() =>
-    first.origin === "source" && first.chapter.chosen && first.chapter.chosen.id !== first.variant.id
-      ? first.chapter.id
-      : undefined,
-  );
-  const others = segments.filter((s) => s.chapter.id !== first.chapter.id && s.chapter.id !== named);
+  // source reaches them too.
+  const [kept] = useState(() => (named ? first.chapter.id : undefined));
+  const others = segments.filter((s) => s.chapter.id !== first.chapter.id && s.chapter.id !== kept);
   const lists = useQueries({
     queries: others.map((s) => ({ ...chapterPagesOptions(s.chapter.id), refetchOnMount: false })),
   });
@@ -116,7 +118,14 @@ export function StripViewer({
   const [loaded, setLoaded] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   // Where the reader is, as the key of the page in the middle of the screen: keys don't move when
   // a chapter is added above (positions in the list would).
-  const [current, setCurrent] = useState(() => `${first.chapter.id}:${Math.max(0, startIndex)}`);
+  const [current, setCurrent] = useState(
+    () => `${first.chapter.id}:${Math.max(0, Math.min(startIndex, first.pages.length - 1))}`,
+  );
+  /** The reader has moved this strip: by wheel, finger, scrollbar, key or a scroll they asked for. */
+  const byHand = useRef(false);
+  // Opened past the last page, with no chapter after it: it stays at its very end while pages
+  // arrive, until the reader moves it.
+  const atEnd = useRef(startIndex >= first.pages.length && !first.next_chapter_id);
 
   const items = useMemo(() => {
     const list: Item[] = [{ key: "start", kind: "start", seg: 0 }];
@@ -209,6 +218,11 @@ export function StripViewer({
   useEffect(() => {
     if (started.current || width === 0) return;
     started.current = true;
+    // Past its last page: the band after it, at the bottom of the screen.
+    if (startIndex >= first.pages.length) {
+      virtualizer.scrollToIndex(items.length - 1, { align: "end" });
+      return;
+    }
     const index = items.findIndex((item) => item.key === `${first.chapter.id}:${startIndex}`);
     if ((startIndex <= 0 && startOffset === 0) || index < 0) return;
     const start = virtualizer.getOffsetForIndex(index, "start")?.[0] ?? 0;
@@ -218,7 +232,7 @@ export function StripViewer({
     // showed before the scroll, which would pull the strip about while pages arrive.
     anchor.current = { key: `${first.chapter.id}:${startIndex}`, top: -startOffset };
     seen.current = container.current?.scrollTop ?? 0;
-  }, [width, startIndex, startOffset, virtualizer, items, first.chapter.id]);
+  }, [width, startIndex, startOffset, virtualizer, items, first.chapter.id, first.pages.length]);
 
   // The reader's own scrolling moves the page being read with it. Browsers fire "scroll" a frame
   // after the position changed, so this is also checked before every correction: anything that
@@ -274,6 +288,11 @@ export function StripViewer({
   const holdAnchor = useCallback(() => {
     const element = container.current;
     account();
+    if (element && atEnd.current && !byHand.current) {
+      element.scrollTop = element.scrollHeight;
+      seen.current = element.scrollTop;
+      return;
+    }
     // Nothing read yet (just opened, not scrolled): what's in the middle now is the page to keep.
     if (!anchor.current) return pickAnchor();
     const kept = anchor.current;
@@ -400,6 +419,8 @@ export function StripViewer({
         if (!segment) return;
         const page = item.kind === "page" ? item.page : item.kind === "start" ? -1 : segment.pages.length;
         if (item.kind === "page") setCurrent(item.key);
+        // Built for another copy, it scrolls to its place by itself: that is no reading.
+        if (quiet && !byHand.current) return;
         const at = `${segment.chapter.id}:${page}`;
         if (at !== reported.current) {
           reported.current = at;
@@ -412,7 +433,56 @@ export function StripViewer({
       element.removeEventListener("scroll", onScroll);
       cancelAnimationFrame(frame);
     };
-  }, [virtualizer, items, segments, onPosition, account, pickAnchor, settleLater]);
+  }, [virtualizer, items, segments, onPosition, account, pickAnchor, settleLater, quiet]);
+
+  // The reader's own hand on the strip, which alone makes a rebuilt one report where it is.
+  useEffect(() => {
+    const element = container.current;
+    if (!element) return;
+    const move = () => {
+      byHand.current = true;
+    };
+    const onWheel = (event: WheelEvent) => {
+      // With Ctrl it zooms.
+      if (!event.ctrlKey) move();
+    };
+    let touched: number | undefined;
+    const onTouchStart = (event: TouchEvent) => {
+      touched = event.touches[0]?.clientY;
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      const y = event.touches[0]?.clientY;
+      // More than a finger that only rests.
+      if (touched !== undefined && y !== undefined && Math.abs(y - touched) > 10) move();
+    };
+    // The scrollbar, or the middle button's scrolling; and tabbing to a button on a page.
+    const onPress = (event: MouseEvent) => {
+      if (event.target === element || event.button === 1) move();
+    };
+    const onFocus = (event: FocusEvent) => {
+      if (event.target !== element) move();
+    };
+    // Arrows scroll natively (the other keys are asked for through `scroll`).
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as Element | null;
+      if (["ArrowUp", "ArrowDown"].includes(event.key) && !target?.closest("input, select, [role=dialog], [role=menu]"))
+        move();
+    };
+    element.addEventListener("wheel", onWheel, { passive: true });
+    element.addEventListener("touchstart", onTouchStart, { passive: true });
+    element.addEventListener("touchmove", onTouchMove, { passive: true });
+    element.addEventListener("mousedown", onPress);
+    element.addEventListener("focusin", onFocus);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      element.removeEventListener("wheel", onWheel);
+      element.removeEventListener("touchstart", onTouchStart);
+      element.removeEventListener("touchmove", onTouchMove);
+      element.removeEventListener("mousedown", onPress);
+      element.removeEventListener("focusin", onFocus);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
 
   // At the very top there's nothing to scroll: a wheel or a pull down asks for the chapter before.
   useEffect(() => {
@@ -513,6 +583,7 @@ export function StripViewer({
   const scrollScreen = (direction: 1 | -1) => {
     const element = container.current;
     if (!element) return;
+    byHand.current = true;
     // Moving from now on: pages arriving meanwhile must not set the position, which would end it.
     deferred.current.last = performance.now();
     // Through the virtualizer, so that it stops heading for the page the strip opened at.
@@ -530,6 +601,7 @@ export function StripViewer({
     const element = container.current;
     if (!scroll || !element || width === 0 || done.current === scroll.id) return;
     done.current = scroll.id;
+    byHand.current = true;
     if (typeof scroll.to === "number") {
       const { items, segments, position } = latest.current;
       const chapter = segments[position.seg]?.chapter.id;

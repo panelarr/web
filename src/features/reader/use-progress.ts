@@ -23,7 +23,8 @@ export function useProgressSaver(chapterId: string, pages: number) {
   const saved = useRef<string | undefined>(undefined);
 
   const send = (spot: Spot, keepalive = false) => {
-    const key = `${spot.chapterId}:${spot.page}`;
+    // The same page of a copy cut otherwise is another place.
+    const key = `${spot.chapterId}:${spot.page}:${spot.pages}`;
     if (saved.current === key || spot.pages === 0) return;
     saved.current = key;
     if (pending.current === spot) pending.current = undefined;

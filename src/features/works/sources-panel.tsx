@@ -243,14 +243,7 @@ function SourceRow({
         <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">Searched: {state.queries.join(" · ")}</p>
       ) : null}
       {state.attached ? (
-        // Anew when its priority changes elsewhere: the field holds its own value while typed in.
-        <AttachedSeries
-          key={`${state.attached.id}:${state.attached.priority}`}
-          work={work}
-          series={state.attached}
-          canFix={canFix}
-          m={m}
-        />
+        <AttachedSeries key={state.attached.id} work={work} series={state.attached} canFix={canFix} m={m} />
       ) : null}
       {candidates.length > 0 ? (
         <div className="grid gap-2">
@@ -330,6 +323,13 @@ function AttachedSeries({
   m: WorkMutations;
 }) {
   const [priority, setPriority] = useState(String(series.priority));
+  // The field holds its own value while typed in; a priority changed elsewhere takes its place.
+  // Updated, not mounted again, so that the field keeps the keyboard.
+  const [known, setKnown] = useState(series.priority);
+  if (known !== series.priority) {
+    setKnown(series.priority);
+    setPriority(String(series.priority));
+  }
   const priorityId = useId();
   const save = () => {
     const value = Number(priority);

@@ -72,7 +72,7 @@ function ReadPage() {
     );
   }
   if (!pages.data) return <Opening chapterId={chapterId} />;
-  return <ReaderScreen key={session.current} data={pages.data} work={work.data} asked={page} />;
+  return <ReaderScreen key={session.current} data={pages.data} work={work.data} asked={page} named={!!variant} />;
 }
 
 /** How long opening may take before the reader says it's slow and offers the way back. */

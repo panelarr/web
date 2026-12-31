@@ -79,7 +79,9 @@ replaces both bars. No page may scroll sideways at 360 px; a Playwright test che
 - **A change of copy** (another source chosen for the chapter) starts the viewer over on the
   new pages, as far through the chapter as before; saved progress from a copy with another
   number of pages is scaled the same way. Page image addresses name their copy, so the
-  browser's cache can't show one copy's images for another.
+  browser's cache can't show one copy's images for another. The change itself saves no
+  progress: only the reader's own scrolling or page turning afterwards does, so a shorter copy
+  never marks a chapter read by itself.
 
 ## Downloads and live updates
 

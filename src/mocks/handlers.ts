@@ -2458,17 +2458,21 @@ export const operations: MockOperation[] = [
     const variantId = new URL(request.url).searchParams.get("variant_id");
     const variant = variants.find((v) => v.id === variantId) ?? chapter.chosen ?? variants[0];
     if (!variant) return problem(404, "no_copy", "No copy", "No source you may use has this chapter.");
+    // As the server does: the copy read is given as the chosen one, and page addresses name it when
+    // it was asked for by name or isn't the chosen one. A named copy is read from its source.
+    const origin = chapter.downloaded && !variantId ? "file" : "source";
+    const named = origin === "source" && (variantId !== null || chapter.chosen?.id !== variant.id);
     const progress = db().progress[user.id]?.[chapter.id];
     const prev = list[index - 1]?.chapter.id;
     const next = list[index + 1]?.chapter.id;
     return json<S["ChapterPages"]>({
       work_id: work.id,
-      chapter,
+      chapter: { ...chapter, chosen: variant },
       variant,
-      origin: chapter.downloaded ? "file" : "source",
+      origin,
       pages: Array.from({ length: pageCount(chapter, variant.source_id) }, (_, i) => ({
         index: i,
-        url: `/api/v1/chapters/${chapter.id}/pages/${i}`,
+        url: `/api/v1/chapters/${chapter.id}/pages/${i}${named ? `?variant_id=${variant.id}` : ""}`,
       })),
       ...(prev ? { prev_chapter_id: prev } : {}),
       ...(next ? { next_chapter_id: next } : {}),
