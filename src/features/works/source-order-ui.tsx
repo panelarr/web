@@ -3,7 +3,7 @@
 // The controls of a work's source order, and what goes with pinning a copy. Loaded when one of
 // them is shown (see source-order-lazy.tsx).
 
-import { useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, ChevronsUp, GripVertical } from "lucide-react";
 import { type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -30,49 +30,97 @@ import {
 
 type Work = components["schemas"]["Work"];
 
+interface Done {
+  text: string;
+  changes?: Change[];
+  /** The server's order couldn't be read after a failed save. */
+  unknown?: boolean;
+}
+
+/** Two saves in a row as one, so that "Undo" takes back both. */
+function together(before: Done | undefined, next: Done | undefined): Done | undefined {
+  // Nothing to write: the order was so already, so an earlier place may no longer be right.
+  if (!next) return before && { ...before, text: "Saved." };
+  if (!before?.changes || !next.changes) return next;
+  const changes = next.changes.flatMap((c) => {
+    const first = before.changes?.find((b) => b.id === c.id);
+    // Changed by someone else in between: only the later save can be taken back.
+    return first?.to === c.from ? [{ ...c, from: first.from }] : [];
+  });
+  return changes.length === next.changes.length ? { text: next.text, changes } : next;
+}
+
+/** Whether the work was read again since it was last known to be out of date. */
+const wasRead = (client: QueryClient, workId: string) =>
+  client
+    .getQueryCache()
+    .findAll({
+      queryKey: $api.queryOptions("get", "/works/{work_id}", { params: { path: { work_id: workId } } }).queryKey,
+    })
+    .every((query) => !query.state.isInvalidated);
+
 /** Saving moves of one work's order: what is on its way, what was saved, and taking it back. */
 function useSaveOrder(workId: string) {
   const queryClient = useQueryClient();
   // The order as asked for, while it's being saved.
   const [pending, setPending] = useState<string[]>();
-  const [saved, setSaved] = useState<{ text: string; changes?: Change[] }>();
+  const [saved, setSaved] = useState<Done>();
+  // Moves asked for while one is being saved wait their turn.
+  const queue = useRef<(() => Promise<Done | undefined>)[]>([]);
   const busy = useRef(false);
-  const run = async (action: () => Promise<{ text: string; changes?: Change[] } | undefined>) => {
-    // A second press while one is on its way would write the same again.
+  const run = async (action: () => Promise<Done | undefined>) => {
+    queue.current.push(action);
+    setSaved({ text: "Saving…" });
     if (busy.current) return;
     busy.current = true;
-    setSaved({ text: "Saving…" });
-    try {
-      const done = await action();
-      await refreshOrder(queryClient, workId);
-      setSaved(done);
-    } catch (error) {
-      setSaved(undefined);
-      toast.error(
-        error instanceof OrderChanged
-          ? "The sources changed meanwhile: nothing was saved. Look at the order and try again."
-          : `The order wasn't saved: ${errorMessage(error)} It shows as the server has it now.`,
-      );
-      await refreshOrder(queryClient, workId);
-    } finally {
-      busy.current = false;
-      setPending(undefined);
+    let done: Done | undefined;
+    for (let next = queue.current.shift(); next; next = queue.current.shift()) {
+      try {
+        done = together(done, await next());
+        if (queue.current.length === 0) await refreshOrder(queryClient, workId);
+      } catch (error) {
+        // What waited was asked of an order that didn't come about.
+        queue.current = [];
+        await refreshOrder(queryClient, workId);
+        if (!wasRead(queryClient, workId)) {
+          done = {
+            text: "The save didn't finish and the order couldn't be read again, so it isn't known which order the server has.",
+            unknown: true,
+          };
+          continue;
+        }
+        const changed = done ? "a later move wasn't saved" : "nothing was saved";
+        toast.error(
+          error instanceof OrderChanged
+            ? `The sources changed meanwhile: ${changed}. Look at the order and try again.`
+            : `${done ? "A later move" : "The order"} wasn't saved: ${errorMessage(error)} It shows as the server has it now.`,
+        );
+        done = done && { ...done, text: "The moves before it were saved." };
+      }
     }
+    busy.current = false;
+    setSaved(done);
+    setPending(undefined);
   };
   return {
     pending,
     saved,
-    save: (move: Move, ids: string[], text: string) =>
-      run(async () => {
-        setPending(ids);
+    save: (move: Move, ids: string[], text: (order: Change[]) => string) => {
+      setPending(ids);
+      void run(async () => {
         const changes = await saveMove(workId, move);
-        return changes.length > 0 ? { text, changes } : undefined;
-      }),
+        return changes.length > 0 ? { text: text(changes), changes } : undefined;
+      });
+    },
     undo: (changes: Change[]) =>
-      run(async () => {
+      void run(async () => {
         await undoChanges(workId, changes);
         return { text: "The order is as it was before." };
       }),
+    reread: async () => {
+      await refreshOrder(queryClient, workId);
+      if (wasRead(queryClient, workId)) setSaved({ text: "This is the order the server has now." });
+    },
   };
 }
 
@@ -84,8 +132,13 @@ function Saved({ order }: { order: ReturnType<typeof useSaveOrder> }) {
         {order.saved?.text}
       </p>
       {changes ? (
-        <Button variant="outline" size="sm" onClick={() => void order.undo(changes)}>
+        <Button variant="outline" size="sm" onClick={() => order.undo(changes)}>
           Undo
+        </Button>
+      ) : null}
+      {order.saved?.unknown ? (
+        <Button variant="outline" size="sm" onClick={() => void order.reread()}>
+          Read the order again
         </Button>
       ) : null}
     </div>
@@ -109,11 +162,13 @@ export function SourceOrder({ work, canFix }: { work: Work; canFix: boolean }) {
   const ids = shown.map((s) => s.id);
   const rows = useRef(new Map<string, HTMLLIElement>());
   const [drag, setDrag] = useState<Drag>();
-  // A row moved in the page can drop the keyboard: it goes back to the button pressed.
-  const pressed = useRef<HTMLElement>(null);
+  // A row moved in the page can drop the keyboard: whatever had it when the list was drawn again
+  // gets it back. Nothing is remembered from earlier, so it never pulls someone back.
+  const listRef = useRef<HTMLOListElement>(null);
+  const held = useRef<HTMLElement>(null);
+  held.current = listRef.current?.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
   useLayoutEffect(() => {
-    if (pressed.current && pressed.current !== document.activeElement) pressed.current.focus();
-    pressed.current = null;
+    if (document.activeElement === document.body) held.current?.focus();
   });
 
   const move = (source: Ranked, what: Move) => {
@@ -122,10 +177,12 @@ export function SourceOrder({ work, canFix }: { work: Work; canFix: boolean }) {
     // The first one can be asked to be first: that settles a tie.
     const settles = "first" in what && !isFirst(shown, source.id);
     if (!settles && next.every((id, i) => id === ids[i])) return;
-    void order.save(
+    order.save(
       what,
       next,
-      `${source.source.name} is now ${next.indexOf(source.id) + 1} of ${next.length}. Saved.`,
+      // From the order as saved, which a change made elsewhere may have made another.
+      (saved) =>
+        `${source.source.name} is now ${saved.findIndex((c) => c.id === source.id) + 1} of ${saved.length}. Saved.`,
     );
   };
 
@@ -170,7 +227,7 @@ export function SourceOrder({ work, canFix }: { work: Work; canFix: boolean }) {
   }, [dragging]);
 
   const take = (id: string, event: ReactPointerEvent) => {
-    if (event.button !== 0 || order.pending) return;
+    if (event.button !== 0) return;
     event.preventDefault();
     setDrag({ id, start: event.pageY, dy: 0, to: ids.indexOf(id) });
   };
@@ -186,7 +243,7 @@ export function SourceOrder({ work, canFix }: { work: Work; canFix: boolean }) {
         The first source with a chapter is used, after preferred language and source health.
         {tied ? " The first ones are equal now, so the newest upload is used: move one to decide." : ""}
       </p>
-      <ol className="grid gap-2" aria-label="Source order">
+      <ol ref={listRef} className="grid gap-2" aria-label="Source order">
         {shown.map((s, i) => {
           const gap = drag && drag.to !== ids.indexOf(drag.id) ? others[drag.to] : undefined;
           const name = s.source.name;
@@ -228,12 +285,7 @@ export function SourceOrder({ work, canFix }: { work: Work; canFix: boolean }) {
               </p>
               {i === 0 && !tied ? <Badge variant="secondary">Used first</Badge> : null}
               {canFix ? (
-                <div
-                  className="ml-auto flex"
-                  onClickCapture={(event) => {
-                    pressed.current = (event.target as HTMLElement).closest("button");
-                  }}
-                >
+                <div className="ml-auto flex">
                   {(
                     [
                       ["first", ChevronsUp, isFirst(shown, s.id), { id: s.id, first: true }],
@@ -284,10 +336,10 @@ export function UseSourceFirst({ work, seriesId }: { work: Work; seriesId: strin
             size="sm"
             className="h-auto min-h-8 max-w-full py-1.5 text-left whitespace-normal"
             onClick={() =>
-              void order.save(
+              order.save(
                 { id: seriesId, first: true },
                 [seriesId, ...list.map((s) => s.id).filter((id) => id !== seriesId)],
-                `${source.name} is now first for this work. Saved.`,
+                () => `${source.name} is now first for this work. Saved.`,
               )
             }
           >

@@ -155,6 +155,100 @@ describe("the source order", () => {
     expect(seen).toHaveLength(1);
   });
 
+  const THIRD = "0f0e0d0c-0b0a-4908-8706-050403020100";
+  /** A third source, last in the order. */
+  function third() {
+    const rows = db().matching[ctx.work.id] ?? [];
+    const row = structuredClone(ctx.bottom.row);
+    row.source = { ...row.source, id: "example:third", name: "Third Source" };
+    if (row.attached) Object.assign(row.attached, { id: THIRD, priority: 0 });
+    setPriority(ctx.bottom.id, 5);
+    rows.push(row);
+    return THIRD;
+  }
+  const button = (name: string) => screen.getByRole("button", { name });
+  /** Holds every write until released. */
+  function held() {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.patch(mockUrl("/works/{work_id}/series/{series_id}"), async () => {
+        await gate;
+      }),
+    );
+    return () => release();
+  }
+
+  it("doesn't pull the keyboard back to a button that did nothing", async () => {
+    await sourcesTab();
+    await list();
+    button(`Move ${ctx.top.name} up`).focus();
+    await userEvent.keyboard("{Enter}");
+    const elsewhere = button(`Move ${ctx.bottom.name} down`);
+    elsewhere.focus();
+    setPriority(ctx.bottom.id, 50);
+    act(() => emit("work.updated", { work_id: ctx.work.id }));
+    await waitFor(async () => expect(await names()).toEqual(["bottom", "top"]));
+    expect(elsewhere).toHaveFocus();
+  });
+
+  it("keeps the keyboard where it went while a move was being saved", async () => {
+    const release = held();
+    await sourcesTab();
+    await list();
+    button(`Move ${ctx.bottom.name} up`).focus();
+    await userEvent.keyboard("{Enter}{Enter}");
+    const elsewhere = button(`Move ${ctx.top.name} up`);
+    elsewhere.focus();
+    release();
+    await screen.findByText(`${ctx.bottom.name} is now 1 of 2. Saved.`);
+    expect(elsewhere).toHaveFocus();
+  });
+
+  it("counts a second press made while the first is being saved, and undoes both", async () => {
+    const id = third();
+    const release = held();
+    await sourcesTab();
+    await list();
+    button("Move Third Source up").focus();
+    await userEvent.keyboard("{Enter}{Enter}");
+    release();
+    await screen.findByText("Third Source is now 1 of 3. Saved.");
+    expect(priority(id)).toBeGreaterThan(priority(ctx.top.id) as number);
+    await userEvent.click(button("Undo"));
+    await screen.findByText("The order is as it was before.");
+    expect([priority(ctx.top.id), priority(ctx.bottom.id), priority(id)]).toEqual([10, 5, 0]);
+  });
+
+  it("names the place in the order as saved, after a change made elsewhere", async () => {
+    const id = third();
+    await sourcesTab();
+    await list();
+    setPriority(id, 20);
+    await userEvent.click(button(`Move ${ctx.bottom.name} up`));
+    await screen.findByText(`${ctx.bottom.name} is now 2 of 3. Saved.`);
+  });
+
+  it("claims nothing when the order can't be read after a failed save, and reads it again", async () => {
+    await sourcesTab();
+    await list();
+    let online = false;
+    server.use(
+      http.patch(mockUrl("/works/{work_id}/series/{series_id}"), () => HttpResponse.error(), { once: true }),
+      http.get(mockUrl("/works/{work_id}"), () => (online ? undefined : HttpResponse.error())),
+    );
+    // The save's own read of the order goes through; reading it again for the page doesn't.
+    server.use(http.get(mockUrl("/works/{work_id}"), () => undefined, { once: true }));
+    await userEvent.click(button(`Move ${ctx.bottom.name} up`));
+    await screen.findByText(/isn't known which order the server has/, {}, { timeout: 10_000 });
+    expect(screen.queryByText(/put back|as the server has it now|Saved\./)).not.toBeInTheDocument();
+    online = true;
+    await userEvent.click(button("Read the order again"));
+    await screen.findByText("This is the order the server has now.");
+  }, 20_000);
+
   it("drags by the handle", async () => {
     await sourcesTab();
     const items = within(await list()).getAllByRole("listitem");
