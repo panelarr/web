@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { $api } from "@/api/client";
 import { errorMessage } from "@/api/errors";
@@ -22,6 +22,8 @@ export function useReaderSettings(workId: string | undefined, sourceId: string |
   const query = $api.useQuery("get", "/me/reader-settings", init, {
     enabled: !!workId && !!sourceId,
     staleTime: Number.POSITIVE_INFINITY,
+    // Another source's copy taking over mustn't take the pages down while its settings are read.
+    placeholderData: keepPreviousData,
   });
   const levels = query.data ?? { effective: {} };
   const resolved: ResolvedSettings = resolve(type, levels);

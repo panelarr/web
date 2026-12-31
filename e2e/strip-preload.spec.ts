@@ -24,7 +24,7 @@ async function watchPages(page: Page) {
     Object.defineProperty(HTMLImageElement.prototype, "src", {
       ...src,
       set(url: string) {
-        if (/\/pages\/\d+$/.test(url)) asked.push(new URL(url, location.href).pathname);
+        if (/\/pages\/\d+(\?|$)/.test(url)) asked.push(new URL(url, location.href).pathname);
         src?.set?.call(this, url);
       },
     });

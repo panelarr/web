@@ -46,8 +46,9 @@ function ReadPage() {
     "get",
     "/chapters/{chapter_id}/pages",
     { params: { path: { chapter_id: chapterId }, query: variant ? { variant_id: variant } : {} } },
-    // Fetched once per chapter: progress saves echo back as events, which mustn't reload it.
-    { staleTime: 5 * 60_000, meta: MANUAL },
+    // Progress saves echo back as events, which mustn't reload it. A list loaded ahead shows at
+    // once and is asked for again, in case the copy changed without this tab hearing of it.
+    { staleTime: 5 * 60_000, meta: MANUAL, refetchOnMount: "always" },
   );
   const work = $api.useQuery(
     "get",
@@ -56,7 +57,9 @@ function ReadPage() {
     { enabled: !!pages.data },
   );
 
-  if (pages.error) {
+  // Asking again can fail while the pages on screen still read; only a chapter that's gone takes them down.
+  const gone = isApiError(pages.error) && pages.error.status === 404;
+  if (pages.error && (!pages.data || gone)) {
     return (
       <div className="mx-auto grid max-w-md gap-4 px-gutter py-16 pt-safe">
         <ErrorAlert
@@ -69,7 +72,7 @@ function ReadPage() {
     );
   }
   if (!pages.data) return <Opening chapterId={chapterId} />;
-  return <ReaderScreen key={session.current} data={pages.data} work={work.data} asked={page} />;
+  return <ReaderScreen key={session.current} data={pages.data} work={work.data} asked={page} named={!!variant} />;
 }
 
 /** How long opening may take before the reader says it's slow and offers the way back. */

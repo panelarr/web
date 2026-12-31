@@ -6,6 +6,7 @@ import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import { $api } from "@/api/client";
 import { errorMessage } from "@/api/errors";
+import { refreshPageLists } from "@/api/page-lists";
 import type { components } from "@/api/schema.gen";
 import { useMe } from "@/auth/session";
 import { formValues, TextField } from "@/components/form";
@@ -83,6 +84,7 @@ function useWorkMutations(work: Work) {
       predicate: (q) => typeof q.queryKey[1] === "string" && q.queryKey[1].startsWith("/works"),
     });
     void queryClient.invalidateQueries({ queryKey: ["library-index"] });
+    refreshPageLists(queryClient, work.id);
   };
   const onError = (error: unknown) => toast.error(errorMessage(error));
   return {
@@ -240,7 +242,9 @@ function SourceRow({
       {state.queries.length > 0 && !state.attached ? (
         <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">Searched: {state.queries.join(" · ")}</p>
       ) : null}
-      {state.attached ? <AttachedSeries work={work} series={state.attached} canFix={canFix} m={m} /> : null}
+      {state.attached ? (
+        <AttachedSeries key={state.attached.id} work={work} series={state.attached} canFix={canFix} m={m} />
+      ) : null}
       {candidates.length > 0 ? (
         <div className="grid gap-2">
           <p className="text-sm font-medium">{state.attached ? "Other candidates" : "Is it one of these?"}</p>
@@ -319,6 +323,13 @@ function AttachedSeries({
   m: WorkMutations;
 }) {
   const [priority, setPriority] = useState(String(series.priority));
+  // The field holds its own value while typed in; a priority changed elsewhere takes its place.
+  // Updated, not mounted again, so that the field keeps the keyboard.
+  const [known, setKnown] = useState(series.priority);
+  if (known !== series.priority) {
+    setKnown(series.priority);
+    setPriority(String(series.priority));
+  }
   const priorityId = useId();
   const save = () => {
     const value = Number(priority);

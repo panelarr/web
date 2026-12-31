@@ -93,7 +93,9 @@ export function listSeries(sourceId: string): S["SourceSeries"][] {
 
 /** A source's chapters for a series: numbered, some decimals, an extra, newest first. */
 export function sourceChapters(sourceId: string, i: number): S["SourceChapter"][] {
-  const count = 8 + ((i * 3) % 9) + (sourceId === "example:1001" ? 4 : 0);
+  // A browser test can ask for every source to list the same chapters, for this tab.
+  const same = typeof sessionStorage !== "undefined" && sessionStorage.getItem("panelarr-mock-same-lists") !== null;
+  const count = 8 + ((i * 3) % 9) + (sourceId === "example:1001" && !same ? 4 : 0);
   const chapters: S["SourceChapter"][] = [];
   for (let n = 1; n <= count; n++) {
     chapters.push({
@@ -109,7 +111,7 @@ export function sourceChapters(sourceId: string, i: number): S["SourceChapter"][
       chapters.push({ key: `${seriesKey(i)}/ch/5.5`, name: "Chapter 5.5: Side story", number: 5.5, lang: "en" });
     }
   }
-  chapters.push({ key: `${seriesKey(i)}/extra`, name: "Extra: Character sketches", lang: "en" });
+  if (!same) chapters.push({ key: `${seriesKey(i)}/extra`, name: "Extra: Character sketches", lang: "en" });
   return chapters.reverse();
 }
 

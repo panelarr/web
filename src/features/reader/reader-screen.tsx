@@ -7,12 +7,13 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { toast } from "sonner";
 import { $api, api } from "@/api/client";
 import { useEvent } from "@/api/events-context";
+import { pageUrls, samePlace } from "@/api/page-lists";
 import type { components } from "@/api/schema.gen";
 import { useBookmarks } from "@/features/works/use-bookmarks";
 import { serverUrl } from "@/lib/server-url";
 import { cn } from "@/lib/utils";
 import { ChapterEdge, ChapterJumpSheet, PageNumber, ReaderOverlay } from "./chrome";
-import { useFollowJoin } from "./follow-join";
+import { intoPage, useFollowJoin } from "./follow-join";
 import { HorizontalViewer } from "./horizontal-viewer";
 import { type ReaderState, readerState, useLeaveReader } from "./leave";
 import { PagedViewer } from "./paged-viewer";
@@ -20,7 +21,7 @@ import { edgeColor, TapZonePreview, useFullscreen, useWakeLock } from "./screen-
 import { isContinuous, type Mode, type ReaderSettings } from "./settings";
 import { ReaderSettingsSheet } from "./settings-sheet";
 import { isSpread, pairPages, viewOf } from "./spreads";
-import { type EdgeKind, StripViewer } from "./strip-viewer";
+import { chapterPagesOptions, type EdgeKind, StripViewer } from "./strip-viewer";
 import { useProgressSaver } from "./use-progress";
 import { type SaveLevel, useReaderSettings } from "./use-reader-settings";
 
@@ -61,8 +62,39 @@ export function startPage(data: ChapterPages, asked: number | "last" | undefined
   const last = data.pages.length - 1;
   if (asked === "last") return Math.max(0, last);
   if (typeof asked === "number") return Math.min(Math.max(0, asked), Math.max(0, last));
-  if (data.progress && !data.progress.completed) return Math.min(data.progress.page, Math.max(0, last));
-  return 0;
+  const saved = data.progress;
+  if (!saved || saved.completed) return 0;
+  // Saved in a copy with another number of pages: as far through this one.
+  const page =
+    saved.pages && saved.pages !== data.pages.length
+      ? samePlace(saved.page, saved.pages, data.pages.length)
+      : saved.page;
+  return Math.min(page, Math.max(0, last));
+}
+
+/** The saved place is another copy's (cut otherwise, or past this one's end): it opens scaled. */
+function opensScaled(data: ChapterPages, asked: number | "last" | undefined): boolean {
+  const saved = data.progress;
+  if (asked !== undefined || !saved || saved.completed) return false;
+  const total = data.pages.length;
+  return (!!saved.pages && saved.pages !== total) || saved.page >= total;
+}
+
+/** The long strip, or something on it, has the keyboard. */
+function stripHasFocus(): boolean {
+  return !!document.querySelector('[data-testid="strip-viewer"]')?.contains(document.activeElement);
+}
+
+/**
+ * The sideways strip is scrolled to its end. The page last reported there is the last one, or one
+ * before it: in a copy cut otherwise that would no longer be the end.
+ */
+function atSidewaysEnd(): boolean {
+  const strip = document.querySelector('[data-testid="horizontal-viewer"]');
+  if (!strip) return false;
+  // One that fits the screen whole isn't "at" either end.
+  const at = Math.abs(strip.scrollLeft);
+  return at > 0 && strip.scrollWidth - at - strip.clientWidth < 2;
 }
 
 /**
@@ -73,10 +105,13 @@ export function ReaderScreen({
   data,
   work,
   asked,
+  named,
 }: {
   data: ChapterPages;
   work: Work | undefined;
   asked: number | "last" | undefined;
+  /** The copy shown was asked for by name. */
+  named?: boolean;
 }) {
   const navigate = useNavigate();
   const leave = useLeaveReader(data.work_id);
@@ -96,7 +131,7 @@ export function ReaderScreen({
   };
   const continuous = isContinuous(settings.mode);
   const total = data.pages.length;
-  const urls = useMemo(() => data.pages.map((p) => p.url), [data.pages]);
+  const urls = useMemo(() => pageUrls(data), [data]);
 
   // Page sizes, learnt as images load: for spreads and long strips.
   const [sizes, setSizes] = useState<Record<number, Size>>({});
@@ -121,6 +156,14 @@ export function ReaderScreen({
   );
 
   const [index, setIndex] = useState(() => startPage(data, asked));
+  const [scaled] = useState(() => opensScaled(data, asked));
+  // A strip built again takes the keyboard over from the one before it, or Down would do nothing.
+  const refocus = useRef(false);
+  const takeFocus = useCallback(() => {
+    const wanted = refocus.current;
+    refocus.current = false;
+    return wanted;
+  }, []);
   const [overlay, setOverlay] = useState(true);
   const [sheet, setSheet] = useState(false);
   const [jumping, setJumping] = useState(false);
@@ -137,6 +180,34 @@ export function ReaderScreen({
       setScroll(undefined);
     }
   }
+  // Another copy can take this one's place while it's read (a pin or a priority changed, a source
+  // gone): the viewers start over on its pages, at the same place in the chapter.
+  const copy = { chapter: data.chapter.id, variant: data.variant.id, total };
+  const [reading, setReading] = useState({ ...copy, swaps: 0, offset: undefined as number | undefined });
+  if (reading.chapter !== copy.chapter || reading.variant !== copy.variant || reading.total !== total) {
+    const swapped = reading.chapter === copy.chapter;
+    setReading({
+      ...copy,
+      swaps: swapped ? reading.swaps + 1 : reading.swaps,
+      // How far into the page a long strip was, which only means the same in pages cut alike.
+      offset: swapped && reading.total === total ? intoPage(copy.chapter, index) : undefined,
+    });
+    if (swapped) {
+      refocus.current = stripHasFocus();
+      setIndex(atSidewaysEnd() ? total : samePlace(index, reading.total, total));
+      setSizes({});
+      setTurn(undefined);
+      setScroll(undefined);
+    }
+  }
+  const indexRef = useRef(index);
+  indexRef.current = index;
+  const restart = useCallback(() => {
+    // Not asked of the strip built next: it would read as the reader's own move.
+    setScroll(undefined);
+    refocus.current = stripHasFocus();
+    setReading((now) => ({ ...now, swaps: now.swaps + 1, offset: intoPage(now.chapter, indexRef.current) }));
+  }, []);
   const save = useProgressSaver(data.chapter.id, total);
   useFollowJoin(data, index);
   // The chapter's bookmark, shown at once and saved in the background.
@@ -186,6 +257,11 @@ export function ReaderScreen({
     [save, total],
   );
 
+  // The chapter opened in a copy asked for by name: scrolled back to, it keeps being named. A strip
+  // built again for another copy loads it like any other.
+  const [byName] = useState(() => (named ? { chapter: data.chapter.id, variant: data.variant.id } : undefined));
+  const swaps = reading.swaps;
+
   // In a long strip the reader can scroll into another chapter: it becomes the current one (the
   // URL and progress follow it), and the one left behind going forward is read.
   const arriving = useRef<number | undefined>(undefined);
@@ -197,12 +273,12 @@ export function ReaderScreen({
       void navigate({
         to: "/read/$chapterId",
         params: { chapterId },
-        search: {},
+        search: swaps === 0 && chapterId === byName?.chapter ? { variant: byName.variant } : {},
         replace: true,
         state: { ...carriedRef.current, continuing: true } satisfies ReaderState,
       });
     },
-    [data.chapter.id, data.next_chapter_id, onIndexChange, save, total, navigate],
+    [data.chapter.id, data.next_chapter_id, onIndexChange, save, total, navigate, byName, swaps],
   );
   useEffect(() => {
     if (arriving.current === undefined || data.chapter.id === "") return;
@@ -239,11 +315,7 @@ export function ReaderScreen({
   // Near the end, fetch the next chapter's page list so it opens at once.
   useEffect(() => {
     if (!data.next_chapter_id || index < total - 3) return;
-    void queryClient.prefetchQuery(
-      $api.queryOptions("get", "/chapters/{chapter_id}/pages", {
-        params: { path: { chapter_id: data.next_chapter_id } },
-      }),
-    );
+    void queryClient.prefetchQuery(chapterPagesOptions(data.next_chapter_id));
   }, [index, total, data.next_chapter_id, queryClient]);
 
   const settingsUnknown = reader.loading;
@@ -392,7 +464,7 @@ export function ReaderScreen({
       {/* Until the settings are known, no viewer: one for the wrong mode would load pages for nothing. */}
       {settingsLoading ? null : settings.mode === "horizontal" ? (
         <HorizontalViewer
-          key={`${data.chapter.id}-${settings.mode}-${settings.direction}`}
+          key={`${data.chapter.id}-${settings.mode}-${settings.direction}-${reading.swaps}`}
           urls={urls}
           startIndex={index}
           onIndexChange={onIndexChange}
@@ -405,10 +477,14 @@ export function ReaderScreen({
       ) : continuous ? (
         // One strip for the whole session: chapters follow one another in it.
         <StripViewer
-          key={`strip-${settings.mode}`}
+          key={`strip-${settings.mode}-${reading.swaps}`}
           first={data}
           startIndex={index}
-          startOffset={offset}
+          startOffset={reading.swaps ? reading.offset : offset}
+          onStale={restart}
+          named={!!named}
+          quiet={reading.swaps > 0 || scaled}
+          takeFocus={takeFocus}
           onPosition={onStripPosition}
           settings={settings}
           onMenu={() => setOverlay((v) => !v)}
@@ -420,7 +496,7 @@ export function ReaderScreen({
         />
       ) : (
         <PagedViewer
-          key={`${data.chapter.id}-${settings.mode}`}
+          key={`${data.chapter.id}-${settings.mode}-${reading.swaps}`}
           urls={urls}
           views={views}
           onPageSize={recordSize}

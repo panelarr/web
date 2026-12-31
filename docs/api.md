@@ -101,6 +101,11 @@ message, the code and a copyable request ID.
   refetches, except those marked `meta: MANUAL` (a store's package list, about a megabyte),
   which reload only when asked or when what they show changed. A refused stream (signed out)
   is retried with back-off.
+- **Page lists and the chosen copy.** A chapter's page list is `MANUAL`, but it names one copy,
+  and a pin, a priority or a source attached, detached or turned off chooses another. The server
+  says so with `work.updated`: `page-lists.ts` then drops that work's lists nobody shows and asks
+  again for the ones on screen; the app's own changes and a reconnect do the same. The reader also
+  asks again as it opens a list loaded earlier.
 
 The data of each event is typed in `src/api/event-types.ts`, following the server. In tests a
 fake `EventSource` (`src/test/fake-event-source.ts`) receives the mock server's events, and in

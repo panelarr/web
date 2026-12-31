@@ -42,7 +42,7 @@ async function prepare(client: QueryClient, pages: ChapterPages): Promise<void> 
 }
 
 /** How far the long strip on screen is into a page, if it's one that's there. */
-function intoPage(chapterId: string, page: number): number | undefined {
+export function intoPage(chapterId: string, page: number): number | undefined {
   const strip = document.querySelector('[data-testid="strip-viewer"]');
   const at = strip?.querySelector(`[data-key="${chapterId}:${page}"]`);
   return strip && at ? Math.round(strip.getBoundingClientRect().top - at.getBoundingClientRect().top) : undefined;

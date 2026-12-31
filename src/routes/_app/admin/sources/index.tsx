@@ -5,6 +5,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Library, X } from "lucide-react";
 import { useMemo } from "react";
 import { $api } from "@/api/client";
+import { refreshPageLists } from "@/api/page-lists";
 import type { components } from "@/api/schema.gen";
 import { NativeSelect } from "@/components/native-select";
 import { SearchInput } from "@/components/search-input";
@@ -188,7 +189,13 @@ function SourcesPage() {
 function SourceRow({ source }: { source: Source }) {
   const queryClient = useQueryClient();
   const update = $api.useMutation("patch", "/sources/{source_id}", {
-    onSuccess: () => void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[1] === "/sources" }),
+    onSuccess: () => {
+      // The works with a series on it have other copies chosen now.
+      void queryClient.invalidateQueries({
+        predicate: (q) => q.queryKey[1] === "/sources" || String(q.queryKey[1]).startsWith("/works/"),
+      });
+      refreshPageLists(queryClient);
+    },
   });
   return (
     <li className="flex items-center gap-3 px-4 py-3">

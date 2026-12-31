@@ -57,7 +57,7 @@ export function unifiedChapters(
   workId: string,
   userId: string,
 ): Array<{ chapter: S["UnifiedChapter"]; variants: S["ChapterVariant"][] }> {
-  const rows = (state.matching[workId] ?? []).filter((row) => row.attached);
+  const rows = (state.matching[workId] ?? []).filter((row) => row.attached && row.source.enabled !== false);
   const numbered = new Map<number, S["ChapterVariant"][]>();
   const extras: S["ChapterVariant"][] = [];
   for (const row of rows) {
