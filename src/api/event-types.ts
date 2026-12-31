@@ -13,6 +13,7 @@ export type WorkJoinedEvent = S["WorkJoinedEvent"];
 export type LibraryViewsEvent = S["LibraryViewsEvent"];
 export type ImportProgressEvent = S["ImportProgressEvent"];
 export type ImportFinishedEvent = S["ImportFinishedEvent"];
+export type UpdateRunEvent = S["UpdateRunEvent"];
 
 export interface EventMap {
   "job.started": JobEvent;
@@ -34,6 +35,7 @@ export interface EventMap {
   "library_views.changed": LibraryViewsEvent;
   "import.progress": ImportProgressEvent;
   "import.finished": ImportFinishedEvent;
+  "updates.run": UpdateRunEvent;
 }
 
 export type EventType = keyof EventMap;

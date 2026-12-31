@@ -62,6 +62,8 @@ behave as on a real server. Pick a starting point with `?mock=<scenario>` (it la
 | `signed-out` | Set up, nobody signed in |
 | `user` | Signed in as `reader`, a user without admin rights |
 | `degraded` | Signed in, but the metadata service has no entries yet |
+| `updating` | Like `ready`, with updates going on (they stand still) and earlier ones |
+| `big-update` | Like `ready`, with a finished update of 10,000 series |
 | `sso` | Like `ready`, with single sign-on on (`docs/sso.md`): `reader` and `casey` (no password) have linked logins, admin groups decide roles, sign-out also at the provider |
 | `sso-signed-out` | Like `sso`, nobody signed in |
 | `sso-admins` | Like `sso-signed-out`, with password sign-in for admins only |

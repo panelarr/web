@@ -26,11 +26,13 @@ import { Route as AppAdminHealthRouteImport } from './routes/_app/admin/health'
 import { Route as AppAdminMetadataRouteImport } from './routes/_app/admin/metadata'
 import { Route as AppAdminNetworkRouteImport } from './routes/_app/admin/network'
 import { Route as AppAdminQueueRouteImport } from './routes/_app/admin/queue'
+import { Route as AppAdminScheduleRouteImport } from './routes/_app/admin/schedule'
 import { Route as AppAdminStorageRouteImport } from './routes/_app/admin/storage'
 import { Route as AppAdminSystemRouteImport } from './routes/_app/admin/system'
 import { Route as AppAdminUpdatesRouteImport } from './routes/_app/admin/updates'
 import { Route as AppBrowseIndexRouteImport } from './routes/_app/browse/index'
 import { Route as AppCatalogEntryIdRouteImport } from './routes/_app/catalog/$entryId'
+import { Route as AppUpdatesRunsRouteImport } from './routes/_app/updates_.runs'
 import { Route as AppWorksWorkIdRouteImport } from './routes/_app/works/$workId'
 import { Route as ReaderReadChapterIdRouteImport } from './routes/_reader/read/$chapterId'
 import { Route as AppAdminJobsIndexRouteImport } from './routes/_app/admin/jobs/index'
@@ -43,6 +45,7 @@ import { Route as AppBrowseSourcesIndexRouteImport } from './routes/_app/browse/
 import { Route as AppBrowseSourcesSplatRouteImport } from './routes/_app/browse/sources/$'
 import { Route as AppBrowseSourcesPreviewRouteImport } from './routes/_app/browse/sources/preview'
 import { Route as AppSettingsImportsImportIdRouteImport } from './routes/_app/settings_.imports.$importId'
+import { Route as AppUpdatesRunsRunIdRouteImport } from './routes/_app/updates_.runs_.$runId'
 import { Route as AppAdminJobsJobIdIndexRouteImport } from './routes/_app/admin/jobs/$jobId/index'
 import { Route as AppAdminSourcesSourceIdIndexRouteImport } from './routes/_app/admin/sources/$sourceId/index'
 import { Route as AppAdminSourcesSourceIdSeriesRouteImport } from './routes/_app/admin/sources/$sourceId/series'
@@ -131,6 +134,11 @@ const AppAdminQueueRoute = AppAdminQueueRouteImport.update({
   path: '/queue',
   getParentRoute: () => AppAdminRoute,
 } as any)
+const AppAdminScheduleRoute = AppAdminScheduleRouteImport.update({
+  id: '/schedule',
+  path: '/schedule',
+  getParentRoute: () => AppAdminRoute,
+} as any)
 const AppAdminStorageRoute = AppAdminStorageRouteImport.update({
   id: '/storage',
   path: '/storage',
@@ -154,6 +162,11 @@ const AppBrowseIndexRoute = AppBrowseIndexRouteImport.update({
 const AppCatalogEntryIdRoute = AppCatalogEntryIdRouteImport.update({
   id: '/catalog/$entryId',
   path: '/catalog/$entryId',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppUpdatesRunsRoute = AppUpdatesRunsRouteImport.update({
+  id: '/updates_/runs',
+  path: '/updates/runs',
   getParentRoute: () => AppRoute,
 } as any)
 const AppWorksWorkIdRoute = AppWorksWorkIdRouteImport.update({
@@ -217,6 +230,11 @@ const AppSettingsImportsImportIdRoute =
     path: '/settings/imports/$importId',
     getParentRoute: () => AppRoute,
   } as any)
+const AppUpdatesRunsRunIdRoute = AppUpdatesRunsRunIdRouteImport.update({
+  id: '/updates_/runs_/$runId',
+  path: '/updates/runs/$runId',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppAdminJobsJobIdIndexRoute = AppAdminJobsJobIdIndexRouteImport.update({
   id: '/jobs/$jobId/',
   path: '/jobs/$jobId/',
@@ -256,10 +274,12 @@ export interface FileRoutesByFullPath {
   '/admin/metadata': typeof AppAdminMetadataRoute
   '/admin/network': typeof AppAdminNetworkRoute
   '/admin/queue': typeof AppAdminQueueRoute
+  '/admin/schedule': typeof AppAdminScheduleRoute
   '/admin/storage': typeof AppAdminStorageRoute
   '/admin/system': typeof AppAdminSystemRoute
   '/admin/updates': typeof AppAdminUpdatesRoute
   '/catalog/$entryId': typeof AppCatalogEntryIdRoute
+  '/updates/runs': typeof AppUpdatesRunsRoute
   '/works/$workId': typeof AppWorksWorkIdRoute
   '/read/$chapterId': typeof ReaderReadChapterIdRoute
   '/admin/': typeof AppAdminIndexRoute
@@ -269,6 +289,7 @@ export interface FileRoutesByFullPath {
   '/browse/sources/$': typeof AppBrowseSourcesSplatRoute
   '/browse/sources/preview': typeof AppBrowseSourcesPreviewRoute
   '/settings/imports/$importId': typeof AppSettingsImportsImportIdRoute
+  '/updates/runs/$runId': typeof AppUpdatesRunsRunIdRoute
   '/admin/jobs/': typeof AppAdminJobsIndexRoute
   '/admin/plugins/': typeof AppAdminPluginsIndexRoute
   '/admin/sources/': typeof AppAdminSourcesIndexRoute
@@ -293,10 +314,12 @@ export interface FileRoutesByTo {
   '/admin/metadata': typeof AppAdminMetadataRoute
   '/admin/network': typeof AppAdminNetworkRoute
   '/admin/queue': typeof AppAdminQueueRoute
+  '/admin/schedule': typeof AppAdminScheduleRoute
   '/admin/storage': typeof AppAdminStorageRoute
   '/admin/system': typeof AppAdminSystemRoute
   '/admin/updates': typeof AppAdminUpdatesRoute
   '/catalog/$entryId': typeof AppCatalogEntryIdRoute
+  '/updates/runs': typeof AppUpdatesRunsRoute
   '/works/$workId': typeof AppWorksWorkIdRoute
   '/read/$chapterId': typeof ReaderReadChapterIdRoute
   '/admin': typeof AppAdminIndexRoute
@@ -306,6 +329,7 @@ export interface FileRoutesByTo {
   '/browse/sources/$': typeof AppBrowseSourcesSplatRoute
   '/browse/sources/preview': typeof AppBrowseSourcesPreviewRoute
   '/settings/imports/$importId': typeof AppSettingsImportsImportIdRoute
+  '/updates/runs/$runId': typeof AppUpdatesRunsRunIdRoute
   '/admin/jobs': typeof AppAdminJobsIndexRoute
   '/admin/plugins': typeof AppAdminPluginsIndexRoute
   '/admin/sources': typeof AppAdminSourcesIndexRoute
@@ -334,10 +358,12 @@ export interface FileRoutesById {
   '/_app/admin/metadata': typeof AppAdminMetadataRoute
   '/_app/admin/network': typeof AppAdminNetworkRoute
   '/_app/admin/queue': typeof AppAdminQueueRoute
+  '/_app/admin/schedule': typeof AppAdminScheduleRoute
   '/_app/admin/storage': typeof AppAdminStorageRoute
   '/_app/admin/system': typeof AppAdminSystemRoute
   '/_app/admin/updates': typeof AppAdminUpdatesRoute
   '/_app/catalog/$entryId': typeof AppCatalogEntryIdRoute
+  '/_app/updates_/runs': typeof AppUpdatesRunsRoute
   '/_app/works/$workId': typeof AppWorksWorkIdRoute
   '/_reader/read/$chapterId': typeof ReaderReadChapterIdRoute
   '/_app/admin/': typeof AppAdminIndexRoute
@@ -347,6 +373,7 @@ export interface FileRoutesById {
   '/_app/browse/sources/$': typeof AppBrowseSourcesSplatRoute
   '/_app/browse/sources/preview': typeof AppBrowseSourcesPreviewRoute
   '/_app/settings_/imports/$importId': typeof AppSettingsImportsImportIdRoute
+  '/_app/updates_/runs_/$runId': typeof AppUpdatesRunsRunIdRoute
   '/_app/admin/jobs/': typeof AppAdminJobsIndexRoute
   '/_app/admin/plugins/': typeof AppAdminPluginsIndexRoute
   '/_app/admin/sources/': typeof AppAdminSourcesIndexRoute
@@ -374,10 +401,12 @@ export interface FileRouteTypes {
     | '/admin/metadata'
     | '/admin/network'
     | '/admin/queue'
+    | '/admin/schedule'
     | '/admin/storage'
     | '/admin/system'
     | '/admin/updates'
     | '/catalog/$entryId'
+    | '/updates/runs'
     | '/works/$workId'
     | '/read/$chapterId'
     | '/admin/'
@@ -387,6 +416,7 @@ export interface FileRouteTypes {
     | '/browse/sources/$'
     | '/browse/sources/preview'
     | '/settings/imports/$importId'
+    | '/updates/runs/$runId'
     | '/admin/jobs/'
     | '/admin/plugins/'
     | '/admin/sources/'
@@ -411,10 +441,12 @@ export interface FileRouteTypes {
     | '/admin/metadata'
     | '/admin/network'
     | '/admin/queue'
+    | '/admin/schedule'
     | '/admin/storage'
     | '/admin/system'
     | '/admin/updates'
     | '/catalog/$entryId'
+    | '/updates/runs'
     | '/works/$workId'
     | '/read/$chapterId'
     | '/admin'
@@ -424,6 +456,7 @@ export interface FileRouteTypes {
     | '/browse/sources/$'
     | '/browse/sources/preview'
     | '/settings/imports/$importId'
+    | '/updates/runs/$runId'
     | '/admin/jobs'
     | '/admin/plugins'
     | '/admin/sources'
@@ -451,10 +484,12 @@ export interface FileRouteTypes {
     | '/_app/admin/metadata'
     | '/_app/admin/network'
     | '/_app/admin/queue'
+    | '/_app/admin/schedule'
     | '/_app/admin/storage'
     | '/_app/admin/system'
     | '/_app/admin/updates'
     | '/_app/catalog/$entryId'
+    | '/_app/updates_/runs'
     | '/_app/works/$workId'
     | '/_reader/read/$chapterId'
     | '/_app/admin/'
@@ -464,6 +499,7 @@ export interface FileRouteTypes {
     | '/_app/browse/sources/$'
     | '/_app/browse/sources/preview'
     | '/_app/settings_/imports/$importId'
+    | '/_app/updates_/runs_/$runId'
     | '/_app/admin/jobs/'
     | '/_app/admin/plugins/'
     | '/_app/admin/sources/'
@@ -604,6 +640,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAdminQueueRouteImport
       parentRoute: typeof AppAdminRoute
     }
+    '/_app/admin/schedule': {
+      id: '/_app/admin/schedule'
+      path: '/schedule'
+      fullPath: '/admin/schedule'
+      preLoaderRoute: typeof AppAdminScheduleRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
     '/_app/admin/storage': {
       id: '/_app/admin/storage'
       path: '/storage'
@@ -637,6 +680,13 @@ declare module '@tanstack/react-router' {
       path: '/catalog/$entryId'
       fullPath: '/catalog/$entryId'
       preLoaderRoute: typeof AppCatalogEntryIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/updates_/runs': {
+      id: '/_app/updates_/runs'
+      path: '/updates/runs'
+      fullPath: '/updates/runs'
+      preLoaderRoute: typeof AppUpdatesRunsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/works/$workId': {
@@ -723,6 +773,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsImportsImportIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/updates_/runs_/$runId': {
+      id: '/_app/updates_/runs_/$runId'
+      path: '/updates/runs/$runId'
+      fullPath: '/updates/runs/$runId'
+      preLoaderRoute: typeof AppUpdatesRunsRunIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/admin/jobs/$jobId/': {
       id: '/_app/admin/jobs/$jobId/'
       path: '/jobs/$jobId'
@@ -759,6 +816,7 @@ interface AppAdminRouteChildren {
   AppAdminMetadataRoute: typeof AppAdminMetadataRoute
   AppAdminNetworkRoute: typeof AppAdminNetworkRoute
   AppAdminQueueRoute: typeof AppAdminQueueRoute
+  AppAdminScheduleRoute: typeof AppAdminScheduleRoute
   AppAdminStorageRoute: typeof AppAdminStorageRoute
   AppAdminSystemRoute: typeof AppAdminSystemRoute
   AppAdminUpdatesRoute: typeof AppAdminUpdatesRoute
@@ -780,6 +838,7 @@ const AppAdminRouteChildren: AppAdminRouteChildren = {
   AppAdminMetadataRoute: AppAdminMetadataRoute,
   AppAdminNetworkRoute: AppAdminNetworkRoute,
   AppAdminQueueRoute: AppAdminQueueRoute,
+  AppAdminScheduleRoute: AppAdminScheduleRoute,
   AppAdminStorageRoute: AppAdminStorageRoute,
   AppAdminSystemRoute: AppAdminSystemRoute,
   AppAdminUpdatesRoute: AppAdminUpdatesRoute,
@@ -809,11 +868,13 @@ interface AppRouteChildren {
   AppUpdatesRoute: typeof AppUpdatesRoute
   AppIndexRoute: typeof AppIndexRoute
   AppCatalogEntryIdRoute: typeof AppCatalogEntryIdRoute
+  AppUpdatesRunsRoute: typeof AppUpdatesRunsRoute
   AppWorksWorkIdRoute: typeof AppWorksWorkIdRoute
   AppBrowseIndexRoute: typeof AppBrowseIndexRoute
   AppBrowseSourcesSplatRoute: typeof AppBrowseSourcesSplatRoute
   AppBrowseSourcesPreviewRoute: typeof AppBrowseSourcesPreviewRoute
   AppSettingsImportsImportIdRoute: typeof AppSettingsImportsImportIdRoute
+  AppUpdatesRunsRunIdRoute: typeof AppUpdatesRunsRunIdRoute
   AppBrowseSourcesIndexRoute: typeof AppBrowseSourcesIndexRoute
 }
 
@@ -826,11 +887,13 @@ const AppRouteChildren: AppRouteChildren = {
   AppUpdatesRoute: AppUpdatesRoute,
   AppIndexRoute: AppIndexRoute,
   AppCatalogEntryIdRoute: AppCatalogEntryIdRoute,
+  AppUpdatesRunsRoute: AppUpdatesRunsRoute,
   AppWorksWorkIdRoute: AppWorksWorkIdRoute,
   AppBrowseIndexRoute: AppBrowseIndexRoute,
   AppBrowseSourcesSplatRoute: AppBrowseSourcesSplatRoute,
   AppBrowseSourcesPreviewRoute: AppBrowseSourcesPreviewRoute,
   AppSettingsImportsImportIdRoute: AppSettingsImportsImportIdRoute,
+  AppUpdatesRunsRunIdRoute: AppUpdatesRunsRunIdRoute,
   AppBrowseSourcesIndexRoute: AppBrowseSourcesIndexRoute,
 }
 
