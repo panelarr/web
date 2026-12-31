@@ -14,9 +14,14 @@ import { errorMessage, isApiError, NETWORK_ERROR } from "@/api/errors";
 import { keepEnd } from "./run-events";
 import type { UpdateKind, UpdateRun } from "./runs";
 
+/** A read with no answer in this long has failed: without a limit it would wait, and spin, for ever. */
+export const ANSWER_LIMIT = { ms: 15_000 };
+
 /** Why what is shown may be out of date, when the last try to read it didn't work. */
-export function staleReason(query: { error: unknown; fetchStatus: string }): string | undefined {
-  const { error, fetchStatus } = query;
+export function staleReason(query: { error: unknown; failureReason: unknown; fetchStatus: string }) {
+  const { fetchStatus } = query;
+  // The first try that fails counts, not only the last of its retries.
+  const error = query.error ?? query.failureReason;
   // Offline, requests are held back instead of failing.
   const unreachable =
     fetchStatus === "paused" || (isApiError(error) && [NETWORK_ERROR, 502, 504].includes(error.status));
@@ -24,10 +29,26 @@ export function staleReason(query: { error: unknown; fetchStatus: string }): str
   return error ? "The server didn't say how it is going" : undefined;
 }
 
-export const statusOptions = () => $api.queryOptions("get", "/me/updates/status");
+export const statusOptions = () => ({
+  ...$api.queryOptions("get", "/me/updates/status"),
+  queryFn: async () => {
+    const { data } = await api.GET("/me/updates/status", { signal: AbortSignal.timeout(ANSWER_LIMIT.ms) });
+    if (!data) throw new Error("The server answered without data.");
+    return data;
+  },
+});
 
-export const runOptions = (id: string) =>
-  $api.queryOptions("get", "/updates/runs/{run_id}", { params: { path: { run_id: id } } });
+export const runOptions = (id: string) => ({
+  ...$api.queryOptions("get", "/updates/runs/{run_id}", { params: { path: { run_id: id } } }),
+  queryFn: async () => {
+    const { data } = await api.GET("/updates/runs/{run_id}", {
+      params: { path: { run_id: id } },
+      signal: AbortSignal.timeout(ANSWER_LIMIT.ms),
+    });
+    if (!data) throw new Error("The server answered without data.");
+    return data;
+  },
+});
 
 /**
  * One run, followed: `updates.run` events move it, and it is asked for now and then in case

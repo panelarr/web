@@ -14,6 +14,7 @@ import { server } from "@/test/server";
 import { applyRunEvent, keepEnd } from "./run-events";
 import { itemNote, LIST_REFRESH } from "./run-items";
 import { conditionsText, countsText, percent, type UpdateRun } from "./runs";
+import { ANSWER_LIMIT } from "./use-run";
 
 const runs = () => db().updates.runs ?? [];
 const run = (n: number) => {
@@ -253,6 +254,21 @@ describe("out of reach", () => {
     await waitFor(() => expect(run(0).state).toBe("cancelled"));
   });
 
+  it("says so when a read gets no answer at all", async () => {
+    resetDb("updating");
+    const { queryClient } = await renderApp(`/updates/runs/${run(0).id}`);
+    await screen.findByRole("button", { name: "Cancel update" });
+    server.use(http.get(mockUrl("/updates/runs/:id"), () => new Promise<never>(() => {})));
+    const limit = ANSWER_LIMIT.ms;
+    ANSWER_LIMIT.ms = 50;
+    try {
+      await refetch(queryClient, "/updates/runs/{run_id}");
+      expect(await screen.findByText("Can't reach the server, so this may be out of date.")).toBeInTheDocument();
+    } finally {
+      ANSWER_LIMIT.ms = limit;
+    }
+  });
+
   it("doesn't blame the connection for an error the server answered with", async () => {
     resetDb("updating");
     const { queryClient } = await renderApp("/updates");
@@ -351,7 +367,9 @@ describe("following a run by its events", () => {
       await userEvent.click(await screen.findByRole("button", { name: "Show more series" }));
       big.processed = 150;
       await act(() => applyRunEvent(queryClient, { ...event(big.id, 150), kind: big.kind }));
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      // The page shows the new counts, and has had time to read again.
+      await screen.findByText(/^158 of 10,000 series checked/);
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 100)));
       release();
       const pages = () => queryClient.getQueryData<{ pages: unknown[] }>(["update-items", big.id, "all"])?.pages.length;
       await waitFor(() => expect(pages()).toBe(2));
