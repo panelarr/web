@@ -257,6 +257,69 @@ for (const mode of MODES) {
   });
 }
 
+// The copy changed while the reader was closed: it opens at the saved place scaled to the new one.
+for (const mode of MODES) {
+  test.describe(`opening a shorter copy saves nothing by itself (${mode})`, () => {
+    for (const { from, to, at, shows } of [
+      { from: 16, to: 8, at: 14, shows: "Page 8 of 8" },
+      { from: 12, to: 1, at: 6, shows: "Page 1 of 1" },
+    ]) {
+      test(`${from} to ${to} pages, left at page ${at + 1}`, async ({ page }) => {
+        const saves = recordSaves(page);
+        const { first, pin } = await setUp(page, mode, { pages: [from, to] });
+        await call(page, `/chapters/${first.id}/progress`, "PUT", { page: at, pages: from });
+        await pin(first, first.other);
+        saves.length = 0;
+        await page.goto(`/read/${first.id}`);
+        await expect(page.getByText(shows)).toBeAttached();
+        await expect.poll(() => sourceOn(page, first.id, to - 1 === 0 ? 0 : to - 1)).toContain(first.other.source_name);
+        await settle(page);
+        // Leaving flushes whatever waits to be sent.
+        await page.keyboard.press("Escape");
+        await page.keyboard.press("Escape");
+        await expect(page).not.toHaveURL(/\/read\//);
+        await settle(page);
+        expect(saves).toEqual([]);
+      });
+    }
+
+    // A person who does read to the end has read it.
+    test("reading on to the end marks it read", async ({ page }) => {
+      const saves = recordSaves(page);
+      const { first, pin } = await setUp(page, mode, { pages: [16, 8] });
+      await call(page, `/chapters/${first.id}/progress`, "PUT", { page: 10, pages: 16 });
+      await pin(first, first.other);
+      saves.length = 0;
+      await page.goto(`/read/${first.id}`);
+      await expect.poll(() => sourceOn(page, first.id, 5)).toContain(first.other.source_name);
+      await settle(page);
+      expect(saves).toEqual([]);
+      await expect(async () => {
+        await page.keyboard.press("PageDown");
+        await expect.poll(() => saves.at(-1), { timeout: 3_000 }).toMatchObject({ page: 7, pages: 8 });
+      }).toPass({ timeout: 30_000 });
+    });
+  });
+}
+
+// The strip is built again for the new copy: what had the keyboard keeps it.
+for (const mode of ["vertical", "webtoon"] as const) {
+  test(`arrow keys still scroll after a change of copy (${mode})`, async ({ page }) => {
+    const { first, pin } = await setUp(page, mode);
+    await page.goto(`/read/${first.id}?page=2`);
+    await expect.poll(() => sourceOn(page, first.id, 2)).toContain(first.chosen.source_name);
+    const strip = page.getByTestId("strip-viewer");
+    await strip.focus();
+    await pin(first, first.other);
+    await expect(page.getByText("Page 5 of 16")).toBeAttached();
+    await expect.poll(() => sourceOn(page, first.id, 4)).toContain(first.other.source_name);
+    await expect(strip).toBeFocused();
+    const before = await strip.evaluate((e) => e.scrollTop);
+    await page.keyboard.press("ArrowDown");
+    await expect.poll(() => strip.evaluate((e) => e.scrollTop)).toBeGreaterThan(before);
+  });
+}
+
 test("a copy opened by name stays when the strip reads on", async ({ page }) => {
   const { first, second } = await setUp(page, "webtoon");
   await page.goto(`/read/${first.id}?variant=${first.other.id}`);

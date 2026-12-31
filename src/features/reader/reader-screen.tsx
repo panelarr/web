@@ -72,6 +72,19 @@ export function startPage(data: ChapterPages, asked: number | "last" | undefined
   return Math.min(page, Math.max(0, last));
 }
 
+/** The saved place is another copy's (cut otherwise, or past this one's end): it opens scaled. */
+function opensScaled(data: ChapterPages, asked: number | "last" | undefined): boolean {
+  const saved = data.progress;
+  if (asked !== undefined || !saved || saved.completed) return false;
+  const total = data.pages.length;
+  return (!!saved.pages && saved.pages !== total) || saved.page >= total;
+}
+
+/** The long strip, or something on it, has the keyboard. */
+function stripHasFocus(): boolean {
+  return !!document.querySelector('[data-testid="strip-viewer"]')?.contains(document.activeElement);
+}
+
 /**
  * The sideways strip is scrolled to its end. The page last reported there is the last one, or one
  * before it: in a copy cut otherwise that would no longer be the end.
@@ -143,6 +156,14 @@ export function ReaderScreen({
   );
 
   const [index, setIndex] = useState(() => startPage(data, asked));
+  const [scaled] = useState(() => opensScaled(data, asked));
+  // A strip built again takes the keyboard over from the one before it, or Down would do nothing.
+  const refocus = useRef(false);
+  const takeFocus = useCallback(() => {
+    const wanted = refocus.current;
+    refocus.current = false;
+    return wanted;
+  }, []);
   const [overlay, setOverlay] = useState(true);
   const [sheet, setSheet] = useState(false);
   const [jumping, setJumping] = useState(false);
@@ -172,6 +193,7 @@ export function ReaderScreen({
       offset: swapped && reading.total === total ? intoPage(copy.chapter, index) : undefined,
     });
     if (swapped) {
+      refocus.current = stripHasFocus();
       setIndex(atSidewaysEnd() ? total : samePlace(index, reading.total, total));
       setSizes({});
       setTurn(undefined);
@@ -183,6 +205,7 @@ export function ReaderScreen({
   const restart = useCallback(() => {
     // Not asked of the strip built next: it would read as the reader's own move.
     setScroll(undefined);
+    refocus.current = stripHasFocus();
     setReading((now) => ({ ...now, swaps: now.swaps + 1, offset: intoPage(now.chapter, indexRef.current) }));
   }, []);
   const save = useProgressSaver(data.chapter.id, total);
@@ -460,7 +483,8 @@ export function ReaderScreen({
           startOffset={reading.swaps ? reading.offset : offset}
           onStale={restart}
           named={!!named}
-          quiet={reading.swaps > 0}
+          quiet={reading.swaps > 0 || scaled}
+          takeFocus={takeFocus}
           onPosition={onStripPosition}
           settings={settings}
           onMenu={() => setOverlay((v) => !v)}

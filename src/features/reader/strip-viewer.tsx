@@ -64,6 +64,7 @@ export function StripViewer({
   onStale,
   named,
   quiet = false,
+  takeFocus,
 }: {
   first: ChapterPages;
   startIndex: number;
@@ -82,12 +83,17 @@ export function StripViewer({
   onStale: () => void;
   /** The first chapter's copy was asked for by name: it stays, whatever is chosen. */
   named?: boolean;
-  /** Built again for another copy: where it is isn't reported until the reader moves it. */
+  /** Opened at a place taken from another copy: it isn't reported until the reader moves the strip. */
   quiet?: boolean;
+  /** Asked once, as the strip appears: whether it gets the keyboard. */
+  takeFocus?: () => boolean;
 }) {
   const queryClient = useQueryClient();
   const container = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    if (takeFocus?.()) container.current?.focus({ preventScroll: true });
+  }, [takeFocus]);
   const gap = settings.mode === "webtoon" ? 0 : settings.pageGap;
   const [segments, setSegments] = useState<ChapterPages[]>([first]);
   // Its work was joined with another while open: the chapter has a new work and neighbours.
@@ -419,7 +425,7 @@ export function StripViewer({
         if (!segment) return;
         const page = item.kind === "page" ? item.page : item.kind === "start" ? -1 : segment.pages.length;
         if (item.kind === "page") setCurrent(item.key);
-        // Built for another copy, it scrolls to its place by itself: that is no reading.
+        // Quiet, it scrolls to its place by itself: that is no reading.
         if (quiet && !byHand.current) return;
         const at = `${segment.chapter.id}:${page}`;
         if (at !== reported.current) {
