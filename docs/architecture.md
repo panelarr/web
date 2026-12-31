@@ -76,6 +76,10 @@ replaces both bars. No page may scroll sideways at 360 px; a Playwright test che
   value comes from.
 - **Progress** (`use-progress.ts`): saved at most every 2 seconds while reading, and at once
   (keepalive) when leaving.
+- **A change of copy** (another source chosen for the chapter) starts the viewer over on the
+  new pages, as far through the chapter as before; saved progress from a copy with another
+  number of pages is scaled the same way. Page image addresses name their copy, so the
+  browser's cache can't show one copy's images for another.
 
 ## Downloads and live updates
 

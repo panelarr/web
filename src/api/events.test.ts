@@ -141,6 +141,18 @@ describe("EventStream", () => {
     expect(listener).toHaveBeenCalledTimes(1);
   });
 
+  it("asks again for page lists after a reconnect, for a change of source it missed", async () => {
+    const { queryClient, stream } = setup();
+    const list = ["get", "/chapters/{chapter_id}/pages", { params: { path: { chapter_id: "c" } } }];
+    queryClient.setQueryData(list, { work_id: "w" });
+    stream.start();
+    await Promise.resolve(); // the first "ready"
+    expect(queryClient.getQueryData(list)).toBeDefined();
+    (stream as unknown as { source: EventTarget }).source.dispatchEvent(new MessageEvent("ready"));
+    expect(queryClient.getQueryData(list)).toBeUndefined();
+    stream.stop();
+  });
+
   it("leaves unrelated queries alone", () => {
     const { stream, stale } = setup();
     stream.dispatch("something.else", "{}");

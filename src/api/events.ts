@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { Query, QueryClient } from "@tanstack/react-query";
-import type { EventMap, EventType, ImportProgressEvent, PluginEvent, TaskEvent, WorkJoinedEvent } from "./event-types";
+import type {
+  EventMap,
+  EventType,
+  ImportProgressEvent,
+  PluginEvent,
+  TaskEvent,
+  WorkEvent,
+  WorkJoinedEvent,
+} from "./event-types";
+import { refreshPageLists } from "./page-lists";
 
 /**
  * Which cached queries each server event makes stale: API path prefixes (the second part of
@@ -84,6 +93,8 @@ export const PATCHES: Partial<Record<EventType, (client: QueryClient, data: neve
         ),
     );
   },
+  // The server says this after it chose a work's copies again, whoever changed what and where.
+  "work.updated": (client, event: WorkEvent) => refreshPageLists(client, event.work_id),
   // Page lists are kept (see MANUAL) and name their work. Those nothing shows are moved to the
   // work that stayed here; the open reader moves its own once it has what that work needs
   // (features/reader/follow-join.ts).
@@ -288,6 +299,8 @@ export class EventStream {
     this.retryMs = MIN_RETRY_MS;
     if (this.connectedBefore) {
       void this.queryClient.invalidateQueries({ type: "active", predicate: (query) => !isManual(query) });
+      // A change of source may be among what was missed.
+      refreshPageLists(this.queryClient);
     }
     this.connectedBefore = true;
   }

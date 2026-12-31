@@ -21,6 +21,7 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { $api, api } from "@/api/client";
 import { errorMessage } from "@/api/errors";
+import { refreshPageLists } from "@/api/page-lists";
 import type { components } from "@/api/schema.gen";
 import { useMe } from "@/auth/session";
 import { EmptyState, ErrorAlert, Loading } from "@/components/states";
@@ -57,6 +58,7 @@ function useInvalidateWork(workId: string) {
       predicate: (q) => typeof q.queryKey[1] === "string" && q.queryKey[1].startsWith("/works/{work_id}"),
     });
     void queryClient.invalidateQueries({ queryKey: ["library-index"] });
+    refreshPageLists(queryClient, workId);
     return workId;
   };
 }

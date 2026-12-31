@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { $api } from "@/api/client";
 import { MANUAL } from "@/api/events";
+import { pageUrls } from "@/api/page-lists";
 import type { components } from "@/api/schema.gen";
 import { serverUrl } from "@/lib/server-url";
 import { PageImage } from "./page-image";
@@ -60,6 +61,7 @@ export function StripViewer({
   renderEdge,
   onPageSize,
   scroll,
+  onStale,
 }: {
   first: ChapterPages;
   startIndex: number;
@@ -74,6 +76,8 @@ export function StripViewer({
   onPageSize?: (chapterId: string, page: number, size: Size) => void;
   /** A scroll asked for from outside: a page of the current chapter, or a screen forward or back. */
   scroll?: { to: number | "forward" | "back"; id: number } | undefined;
+  /** Another chapter in the strip is read from another copy now: it has to be built again. */
+  onStale: () => void;
 }) {
   const queryClient = useQueryClient();
   const container = useRef<HTMLDivElement>(null);
@@ -88,6 +92,25 @@ export function StripViewer({
         : prev,
     );
   }, [first]);
+  // The other chapters' lists stay watched, as the route watches the one being read: a changed
+  // source reaches them too. A copy opened by name stays, whatever is chosen.
+  const [named] = useState(() =>
+    first.origin === "source" && first.chapter.chosen && first.chapter.chosen.id !== first.variant.id
+      ? first.chapter.id
+      : undefined,
+  );
+  const others = segments.filter((s) => s.chapter.id !== first.chapter.id && s.chapter.id !== named);
+  const lists = useQueries({
+    queries: others.map((s) => ({ ...chapterPagesOptions(s.chapter.id), refetchOnMount: false })),
+  });
+  const stale = lists.some(({ data }, i) => {
+    const shown = others[i];
+    return !!data && !!shown && (data.variant.id !== shown.variant.id || data.pages.length !== shown.pages.length);
+  });
+  useEffect(() => {
+    if (stale) onStale();
+  }, [stale, onStale]);
+  const urls = useMemo(() => new Map(segments.map((s) => [s.chapter.id, pageUrls(s)])), [segments]);
   const sizes = useRef(new Map<string, Size>());
   /** Pages loaded ahead: true once loaded, false if they failed. */
   const [loaded, setLoaded] = useState<ReadonlyMap<string, boolean>>(() => new Map());
@@ -480,10 +503,10 @@ export function StripViewer({
     if (preload > 0) for (let o = firstShown - 1; o >= Math.max(0, firstShown - BEHIND); o--) order.push(o);
     return order.flatMap((o): WantedPage[] => {
       const item = pageItems[o];
-      const url = item && segments[item.seg]?.pages[item.page]?.url;
+      const url = item && urls.get(segments[item.seg]?.chapter.id ?? "")?.[item.page];
       return item && url ? [{ key: item.key, url: serverUrl(url) ?? url }] : [];
     });
-  }, [firstShown, aheadTo, preload, pageItems, segments]);
+  }, [firstShown, aheadTo, preload, pageItems, segments, urls]);
   useEffect(() => loaderRef.current?.want(wanted), [wanted]);
 
   /** Most of a screen on or back, smoothly. */
@@ -559,7 +582,7 @@ export function StripViewer({
             >
               {item.kind === "page" ? (
                 <PageImage
-                  url={segment.pages[item.page]?.url as string}
+                  url={urls.get(segment.chapter.id)?.[item.page] as string}
                   index={item.page}
                   fit="width"
                   stretch

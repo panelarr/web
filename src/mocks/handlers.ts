@@ -1846,6 +1846,13 @@ export const operations: MockOperation[] = [
     const source = db().sources.find((s) => s.id === params.source_id);
     if (!source) return problem(404, "not_found", "Not found");
     source.enabled = ((await request.json()) as S["UpdateSourceRequest"]).enabled;
+    // As the server does: the copies on a source turned off give way, and come back with it.
+    for (const [workId, rows] of Object.entries(db().matching)) {
+      const row = rows.find((r) => r.source.id === source.id);
+      if (!row) continue;
+      row.source = { ...row.source, enabled: source.enabled };
+      emit("work.updated", { work_id: workId });
+    }
     commit();
     return json(source);
   }),
@@ -2236,6 +2243,7 @@ export const operations: MockOperation[] = [
     const series = findSeries(String(params.work_id), String(params.series_id));
     if (!series) return problem(404, "not_found", "Not found");
     series.priority = ((await request.json()) as S["UpdateWorkSeriesRequest"]).priority;
+    emit("work.updated", { work_id: String(params.work_id) });
     commit();
     return json(series);
   }),
@@ -2458,7 +2466,7 @@ export const operations: MockOperation[] = [
       chapter,
       variant,
       origin: chapter.downloaded ? "file" : "source",
-      pages: Array.from({ length: pageCount(chapter) }, (_, i) => ({
+      pages: Array.from({ length: pageCount(chapter, variant.source_id) }, (_, i) => ({
         index: i,
         url: `/api/v1/chapters/${chapter.id}/pages/${i}`,
       })),
@@ -2468,7 +2476,7 @@ export const operations: MockOperation[] = [
     });
   }),
 
-  op("get", "/chapters/{chapter_id}/pages/{index}", async ({ params }) => {
+  op("get", "/chapters/{chapter_id}/pages/{index}", async ({ params, request }) => {
     const user = requireUser();
     if (user instanceof Response) return user;
     const found = findChapter(user, String(params.chapter_id));
@@ -2490,7 +2498,10 @@ export const operations: MockOperation[] = [
     }
     const slow = db().slowPages === true;
     if (slow) await delay(100 + Math.floor(Math.random() * 1400));
-    return new HttpResponse(pageSvg(chapter, Number(params.index), strip, slow), {
+    const asked = new URL(request.url).searchParams.get("variant_id");
+    const source =
+      found.list[found.index]?.variants.find((v) => v.id === asked)?.source_name ?? chapter.chosen?.source_name;
+    return new HttpResponse(pageSvg(chapter, Number(params.index), strip, slow, source), {
       headers: { "Content-Type": "image/svg+xml", "Cache-Control": "private, max-age=3600" },
     });
   }),
