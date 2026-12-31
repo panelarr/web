@@ -4,6 +4,8 @@ import { useThrottledCallback } from "@tanstack/react-pacer";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { api } from "@/api/client";
+import { notePlace, storedPlace } from "@/api/places";
+import type { components } from "@/api/schema.gen";
 
 interface Spot {
   chapterId: string;
@@ -17,7 +19,9 @@ interface Spot {
  * The chapter can change while the reader stays open (a long strip reads on into the next
  * one): each save carries its own chapter, and the one left behind is saved before switching.
  */
-export function useProgressSaver(chapterId: string, pages: number) {
+export function useProgressSaver(list: components["schemas"]["ChapterPages"]) {
+  const chapterId = list.chapter.id;
+  const pages = list.pages.length;
   const queryClient = useQueryClient();
   const pending = useRef<Spot | undefined>(undefined);
   const saved = useRef<string | undefined>(undefined);
@@ -34,11 +38,12 @@ export function useProgressSaver(chapterId: string, pages: number) {
         body: { page: spot.page, pages: spot.pages },
         keepalive,
       })
-      .then(() =>
-        queryClient.invalidateQueries({
+      .then(({ data }) => {
+        if (data) storedPlace(queryClient, data);
+        return queryClient.invalidateQueries({
           predicate: (q) => q.queryKey[1] === "/works/{work_id}/progress" || q.queryKey[1] === "/me/history",
-        }),
-      )
+        });
+      })
       .catch(() => {
         // Not saved (offline?): try again with the next page turn.
         saved.current = undefined;
@@ -72,6 +77,7 @@ export function useProgressSaver(chapterId: string, pages: number) {
   return (page: number, now = false) => {
     const spot: Spot = { chapterId, pages, page };
     pending.current = spot;
+    if (pages > 0) notePlace(queryClient, list, spot);
     if (now) send(spot);
     else throttled(spot);
   };

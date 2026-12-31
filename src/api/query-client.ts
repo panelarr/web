@@ -2,6 +2,7 @@
 
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 import { ApiError, NETWORK_ERROR } from "./errors";
+import { forgetPlaces } from "./places";
 
 /**
  * Server errors that won't fix themselves in the next few seconds: retrying only keeps people
@@ -37,9 +38,16 @@ export interface QueryClientOptions {
 }
 
 export function createQueryClient({ onError }: QueryClientOptions = {}): QueryClient {
-  return new QueryClient({
+  const client: QueryClient = new QueryClient({
     queryCache: new QueryCache({ onError: (error, query) => onError?.(error, query.queryKey) }),
-    mutationCache: new MutationCache({ onError: (error) => onError?.(error) }),
+    mutationCache: new MutationCache({
+      onError: (error) => onError?.(error),
+      // Marking chapters read or unread, from whichever page: not left to the event stream alone.
+      onSuccess: (_data, variables, _context, mutation) => {
+        if (mutation.options.mutationKey?.[1] !== "/works/{work_id}/progress") return;
+        forgetPlaces(client, { chapterIds: (variables as { body: { chapter_ids: string[] } }).body.chapter_ids });
+      },
+    }),
     defaultOptions: {
       queries: {
         staleTime: 15_000,
@@ -49,4 +57,5 @@ export function createQueryClient({ onError }: QueryClientOptions = {}): QueryCl
       mutations: { retry: false },
     },
   });
+  return client;
 }

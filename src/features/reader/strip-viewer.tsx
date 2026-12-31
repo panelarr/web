@@ -83,7 +83,7 @@ export function StripViewer({
   onStale: () => void;
   /** The first chapter's copy was asked for by name: it stays, whatever is chosen. */
   named?: boolean;
-  /** Opened at a place taken from another copy: it isn't reported until the reader moves the strip. */
+  /** Opened where the reader left off: nothing is reported until the reader moves the strip. */
   quiet?: boolean;
   /** Asked once, as the strip appears: whether it gets the keyboard. */
   takeFocus?: () => boolean;
@@ -392,6 +392,8 @@ export function StripViewer({
   const reported = useRef("");
   const loadRef = useRef(load);
   loadRef.current = load;
+  /** For a strip already at its end (all of it on screen, say), where a move on scrolls nothing. */
+  const reportUnscrolled = useRef(() => {});
   useEffect(() => {
     const element = container.current;
     if (!element) return;
@@ -434,6 +436,12 @@ export function StripViewer({
         }
       });
     };
+    reportUnscrolled.current = () => {
+      if (element.scrollTop + element.clientHeight < element.scrollHeight - 4) return;
+      // Only once the last chapter's pages have their real height: until then it may just look that short.
+      const last = segments.at(-1);
+      if (last?.pages.every((_, page) => sizes.current.has(`${last.chapter.id}:${page}`))) onScroll();
+    };
     element.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       element.removeEventListener("scroll", onScroll);
@@ -447,6 +455,7 @@ export function StripViewer({
     if (!element) return;
     const move = () => {
       byHand.current = true;
+      reportUnscrolled.current();
     };
     const onWheel = (event: WheelEvent) => {
       // With Ctrl it zooms.
@@ -590,6 +599,7 @@ export function StripViewer({
     const element = container.current;
     if (!element) return;
     byHand.current = true;
+    reportUnscrolled.current();
     // Moving from now on: pages arriving meanwhile must not set the position, which would end it.
     deferred.current.last = performance.now();
     // Through the virtualizer, so that it stops heading for the page the strip opened at.

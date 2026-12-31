@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { $api, api } from "@/api/client";
 import { useEvent } from "@/api/events-context";
 import { pageUrls, samePlace } from "@/api/page-lists";
+import { lastPlace } from "@/api/places";
 import type { components } from "@/api/schema.gen";
 import { useBookmarks } from "@/features/works/use-bookmarks";
 import { serverUrl } from "@/lib/server-url";
@@ -70,14 +71,6 @@ export function startPage(data: ChapterPages, asked: number | "last" | undefined
       ? samePlace(saved.page, saved.pages, data.pages.length)
       : saved.page;
   return Math.min(page, Math.max(0, last));
-}
-
-/** The saved place is another copy's (cut otherwise, or past this one's end): it opens scaled. */
-function opensScaled(data: ChapterPages, asked: number | "last" | undefined): boolean {
-  const saved = data.progress;
-  if (asked !== undefined || !saved || saved.completed) return false;
-  const total = data.pages.length;
-  return (!!saved.pages && saved.pages !== total) || saved.page >= total;
 }
 
 /** The long strip, or something on it, has the keyboard. */
@@ -155,8 +148,11 @@ export function ReaderScreen({
     [settings.mode, settings.offsetSpreads, total, sizes],
   );
 
-  const [index, setIndex] = useState(() => startPage(data, asked));
-  const [scaled] = useState(() => opensScaled(data, asked));
+  const [index, setIndex] = useState(() =>
+    startPage({ ...data, progress: lastPlace(queryClient, data.chapter.id, data.progress) }, asked),
+  );
+  // No page was asked for: it opens where the reader left off, which is nothing new to save.
+  const [resumed] = useState(asked === undefined);
   // A strip built again takes the keyboard over from the one before it, or Down would do nothing.
   const refocus = useRef(false);
   const takeFocus = useCallback(() => {
@@ -208,7 +204,7 @@ export function ReaderScreen({
     refocus.current = stripHasFocus();
     setReading((now) => ({ ...now, swaps: now.swaps + 1, offset: intoPage(now.chapter, indexRef.current) }));
   }, []);
-  const save = useProgressSaver(data.chapter.id, total);
+  const save = useProgressSaver(data);
   useFollowJoin(data, index);
   // The chapter's bookmark, shown at once and saved in the background.
   const bookmarks = useBookmarks(data.work_id);
@@ -483,7 +479,7 @@ export function ReaderScreen({
           startOffset={reading.swaps ? reading.offset : offset}
           onStale={restart}
           named={!!named}
-          quiet={reading.swaps > 0 || scaled}
+          quiet={reading.swaps > 0 || resumed}
           takeFocus={takeFocus}
           onPosition={onStripPosition}
           settings={settings}
