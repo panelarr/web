@@ -294,6 +294,121 @@ describe("out of reach", () => {
   });
 });
 
+describe("small follow-ups", () => {
+  const RUN = "/updates/runs/{run_id}";
+  const reads = { predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[1] === RUN };
+
+  /** The run's page of a running update, without anything asking for it again by itself. */
+  async function runPage() {
+    resetDb("updating");
+    const id = run(0).id;
+    const page = await renderApp(`/updates/runs/${id}`);
+    await screen.findByRole("button", { name: "Cancel update" });
+    return { ...page, id };
+  }
+
+  it("stops warning once an event says how it goes, after a read had failed", async () => {
+    const { queryClient, id } = await runPage();
+    server.use(http.get(mockUrl("/updates/runs/:id"), () => Response.error()));
+    await act(() => queryClient.refetchQueries(reads));
+    expect(await screen.findByText("Can't reach the server, so this may be out of date.")).toBeInTheDocument();
+    await act(async () =>
+      applyRunEvent(queryClient, {
+        run_id: id,
+        kind: run(0).kind,
+        everyone: false,
+        state: "running",
+        counts: { ...runCounts(run(0)), done: 7 },
+      }),
+    );
+    await waitFor(() => expect(screen.queryByText(/may be out of date/)).not.toBeInTheDocument());
+  });
+
+  it("says the server is out of reach when an answer stops halfway", async () => {
+    const { queryClient } = await runPage();
+    server.use(
+      http.get(mockUrl("/updates/runs/:id"), ({ request }) => {
+        const body = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("{"));
+            request.signal.addEventListener("abort", () => controller.error(request.signal.reason));
+          },
+        });
+        return new Response(body, { headers: { "Content-Type": "text/plain" } });
+      }),
+    );
+    const limit = ANSWER_LIMIT.ms;
+    ANSWER_LIMIT.ms = 100;
+    try {
+      await act(() => queryClient.refetchQueries(reads));
+      expect(await screen.findByText("Can't reach the server, so this may be out of date.")).toBeInTheDocument();
+    } finally {
+      ANSWER_LIMIT.ms = limit;
+    }
+  });
+
+  it.each([
+    ["the run", "/updates/runs/:id", RUN],
+    ["the status", "/me/updates/status", "/me/updates/status"],
+  ])("ends the request for %s when nothing wants its answer any more", async (_, url, path) => {
+    resetDb("updating");
+    const { queryClient } = await renderApp("/updates");
+    await screen.findByRole("region", { name: "Your reading update" });
+    let asked: AbortSignal | undefined;
+    server.use(
+      http.get(mockUrl(url), ({ request }) => {
+        asked = request.signal;
+        return new Promise<never>(() => {});
+      }),
+    );
+    const filter = { predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[1] === path };
+    act(() => void queryClient.refetchQueries(filter));
+    await waitFor(() => expect(asked).toBeDefined());
+    await act(() => queryClient.cancelQueries(filter));
+    await waitFor(() => expect(asked?.aborted).toBe(true));
+  });
+
+  it("moves the keyboard from Cancel to the link of the card", async () => {
+    resetDb("updating");
+    await renderApp("/updates");
+    const card = await screen.findByRole("region", { name: "Your reading update" });
+    within(card).getByRole("button", { name: "Cancel update" }).focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(within(card).getByRole("link", { name: /See every series/ })).toHaveFocus());
+  });
+
+  it("keeps the keyboard at the progress on the run's page", async () => {
+    await runPage();
+    screen.getByRole("button", { name: "Cancel update" }).focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getByRole("region", { name: "Progress" })).toHaveFocus());
+  });
+
+  it("reads only the first page of a filter that is opened again", async () => {
+    resetDb("big-update");
+    const asked: string[] = [];
+    server.events.on("request:start", ({ request }) => {
+      if (request.url.includes("/items")) asked.push(new URL(request.url).search);
+    });
+    const { router } = await renderApp(`/updates/runs/${run(0).id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Show more series" }));
+    await waitFor(() => expect(asked).toHaveLength(2));
+    const show = async (name: RegExp, search: object) => {
+      await userEvent.click(screen.getByRole("button", { name }));
+      await waitFor(() => expect(router.state.location.search).toEqual(search));
+    };
+    await show(/^Done/, { state: "done" });
+    await waitFor(() => expect(asked).toHaveLength(3));
+    asked.length = 0;
+    await show(/^All/, {});
+    await waitFor(() => expect(asked.length).toBeGreaterThan(0));
+    // Time for a second page, were one read.
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 200)));
+    expect(asked).toEqual(["?page_size=200"]);
+    server.events.removeAllListeners("request:start");
+  });
+});
+
 describe("the Updates page while your update runs", () => {
   it("shows a short card and leaves the count of all checks out", async () => {
     resetDb("updating");
