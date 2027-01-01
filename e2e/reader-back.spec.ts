@@ -116,6 +116,24 @@ test("holding goes back to where the library was after a reload in the reader", 
   await backInTheLibrary(page, at);
 });
 
+test("a reload's scroll place isn't used again after a search", async ({ page }) => {
+  await expect(page.getByRole("link").filter({ hasText: TITLE })).toHaveCount(1);
+  await page.evaluate(() => window.scrollTo(0, 400));
+  await expect.poll(() => scrollY(page)).toBe(400);
+  await page.reload();
+  await expect.poll(() => scrollY(page)).toBe(400);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  // A phone has the search behind an icon.
+  const search = page.getByRole("searchbox", { name: "Search your library" });
+  if (!(await search.isVisible())) await page.getByRole("button", { name: "Search your library" }).click();
+  await search.fill("no such work");
+  await expect(page.getByRole("link").filter({ hasText: TITLE })).toHaveCount(0);
+  await page.getByRole("button", { name: "Clear the search" }).click();
+  await expect(page.getByRole("link").filter({ hasText: TITLE })).toHaveCount(1);
+  await page.waitForTimeout(500);
+  expect(await scrollY(page)).toBe(0);
+});
+
 test("the reader's menu goes there too, by keyboard", async ({ page }) => {
   const at = await read(page);
   await showBars(page);
