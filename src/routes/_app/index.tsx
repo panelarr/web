@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { VirtualGrid } from "@/components/virtual-grid";
 import { VirtualList } from "@/components/virtual-list";
 import { useLibrary } from "@/features/catalog/library-index";
-import { expressionProblem, heldBack, isUnsupported, useMatches } from "@/features/library/expressions";
+import { expressionProblem, isUnsupported, useMatches } from "@/features/library/expressions";
 import { LibraryCard, LibraryRow } from "@/features/library/library-card";
 import { LibrarySheet } from "@/features/library/library-sheet";
 import {
@@ -179,15 +179,17 @@ function LibraryPage() {
   // The view's condition is worked out by the server. Without its answer the view shows the
   // rest of its filters and says so, never an empty list.
   const expression = view.expression || undefined;
-  const { matches, retry: retryMatches } = useMatches(expression);
-  const broken = expression ? expressionProblem(matches.error) : undefined;
+  const { matches, unanswered, retry: retryMatches } = useMatches(expression);
+  const error = matches.error ?? unanswered?.error;
+  const broken = expression ? expressionProblem(error) : undefined;
   const ids = useMemo(() => (matches.data ? new Set(matches.data) : undefined), [matches.data]);
-  const unsupported = isUnsupported(matches.error);
+  const unsupported = isUnsupported(error);
   const applied = expression && !broken && !unsupported ? ids : undefined;
-  // Offline or with a busy server the answer may be long in coming: the rest of the view shows.
-  const held = expression && matches.isPending ? heldBack(matches) : undefined;
-  const waiting = Boolean(expression) && matches.isPending && !held;
-  const failed = matches.error && !matches.isFetching ? matches.error : undefined;
+  // Offline or with a busy server the answer may be long in coming: the rest of the view shows,
+  // and goes on showing while the condition is asked again.
+  const held = unanswered && !unanswered.failed ? unanswered.error : undefined;
+  const failed = unanswered?.failed ? unanswered.error : (matches.error ?? undefined);
+  const waiting = Boolean(expression) && matches.isPending && !unanswered;
   const removeCondition = () => {
     if (!active || !saved.expression) return;
     setDraft(active.id, saved.expression);

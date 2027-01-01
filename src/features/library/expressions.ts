@@ -48,13 +48,13 @@ async function matching(expression: string, signal: AbortSignal): Promise<string
   }
 }
 
-const offline = () =>
-  new ApiError({
-    status: NETWORK_ERROR,
-    code: "network",
-    title: "Can't reach the Panelarr server",
-    detail: "Check your connection, or whether the server is running.",
-  });
+// One object, so that the reason kept by useMatches doesn't change at every render.
+const OFFLINE = new ApiError({
+  status: NETWORK_ERROR,
+  code: "network",
+  title: "Can't reach the Panelarr server",
+  detail: "Check your connection, or whether the server is running.",
+});
 
 /**
  * Why a first answer isn't coming for now, if it isn't: offline, requests are held back instead
@@ -62,7 +62,35 @@ const offline = () =>
  */
 export function heldBack(query: { data: unknown; failureReason: unknown; fetchStatus: string }): unknown {
   if (query.data !== undefined) return undefined;
-  return query.failureReason ?? (query.fetchStatus === "paused" ? offline() : undefined);
+  return query.failureReason ?? (query.fetchStatus === "paused" ? OFFLINE : undefined);
+}
+
+/** Why there is no answer for an expression: it `failed`, or is held back for now. */
+export interface Unanswered {
+  expression: string;
+  error: unknown;
+  failed: boolean;
+}
+
+/**
+ * Why a first answer is missing, kept while it is asked again: a new request starts without a
+ * reason, and what is shown without the answer would otherwise give way to "waiting" each time.
+ */
+function useUnanswered(
+  expression: string | undefined,
+  query: { data: unknown; error: unknown; failureReason: unknown; fetchStatus: string },
+): Unanswered | undefined {
+  const [kept, setKept] = useState<Unanswered>();
+  const previous = kept?.expression === expression ? kept : undefined;
+  const error = query.error ?? heldBack(query);
+  let now: Unanswered | undefined;
+  if (expression && query.data === undefined) {
+    now = error ? { expression, error, failed: Boolean(query.error) } : previous;
+  }
+  if (kept?.error !== now?.error || kept?.failed !== now?.failed || kept?.expression !== now?.expression) {
+    setKept(now);
+  }
+  return now;
 }
 
 /**
@@ -86,8 +114,9 @@ export function useMatches(expression: string | undefined) {
         ? error.retryAfter * 1000
         : Math.min(1000 * 2 ** count, 30_000),
   });
+  const unanswered = useUnanswered(expression, matches);
   const retry = () => void client.cancelQueries({ queryKey, exact: true }).then(() => matches.refetch());
-  return { matches, retry };
+  return { matches, unanswered, retry };
 }
 
 /**
@@ -131,7 +160,7 @@ export function useExpressionCheck(text: string, enabled = true): ExpressionChec
   }, [text, settled]);
   const length = [...text].length;
   const askable = (value: string) => value.trim() !== "" && [...value].length <= MAX_EXPRESSION;
-  const { matches: query, retry } = useMatches(enabled && askable(settled) ? settled : undefined);
+  const { matches: query, unanswered, retry } = useMatches(enabled && askable(settled) ? settled : undefined);
   if (text.trim() === "") return { state: "empty" };
   // Said after the pause too: a length read out at every letter helps nobody.
   if (text !== settled) return { state: "checking" };
@@ -139,11 +168,10 @@ export function useExpressionCheck(text: string, enabled = true): ExpressionChec
     const message = `A condition can be ${MAX_EXPRESSION} characters long; this one is ${length}.`;
     return { state: "invalid", problem: { message, position: MAX_EXPRESSION + 1 } };
   }
-  const problem = expressionProblem(query.error);
+  const problem = expressionProblem(query.error ?? unanswered?.error);
   if (problem) return { state: "invalid", problem };
   if (query.data) return { state: "ok", count: query.data.length };
-  const error = query.error && !query.isFetching ? query.error : heldBack(query);
-  if (error) return { state: "failed", error, retry };
+  if (unanswered) return { state: "failed", error: unanswered.error, retry };
   return { state: "checking" };
 }
 

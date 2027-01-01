@@ -456,6 +456,93 @@ describe("a count that can't be had", () => {
     await showsTheRest(/Check your connection/);
   });
 
+  /** From now on the server answers only when told to. */
+  function holdAnswers() {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let asked = 0;
+    server.use(
+      http.post(mockUrl("/library/matches"), async () => {
+        asked++;
+        await released;
+        return HttpResponse.json({ work_ids: [workId("The Lantern Keeper")] });
+      }),
+    );
+    return { release: () => release(), asked: () => asked };
+  }
+  const staysThroughTheAnswer = async (notice: RegExp, held: ReturnType<typeof holdAnswers>) => {
+    await waitFor(() => expect(held.asked()).toBe(1));
+    await pause(50);
+    expect(screen.getByText(notice)).toHaveTextContent("isn't applied");
+    expect(titles()).toHaveLength(3);
+    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+    held.release();
+    await waitFor(() => expect(titles()).toEqual(["The Lantern Keeper"]));
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+  };
+
+  it("keeps the works and the notice while it asks again once back online", async () => {
+    await switchToReading();
+    await act(async () => onlineManager.setOnline(false));
+    await choose();
+    await showsTheRest(/Check your connection/);
+    const held = holdAnswers();
+    await act(async () => onlineManager.setOnline(true));
+    await staysThroughTheAnswer(/Check your connection/, held);
+  });
+
+  it("keeps the works, the notice and the button after Try again", async () => {
+    server.use(http.post(mockUrl("/library/matches"), busy));
+    await switchToReading();
+    await choose();
+    await showsTheRest(/Busy/);
+    const held = holdAnswers();
+    const again = screen.getByRole("button", { name: "Try again" });
+    await userEvent.click(again);
+    await waitFor(() => expect(held.asked()).toBe(1));
+    expect(again).toBeInTheDocument();
+    expect(again).toHaveFocus();
+    await staysThroughTheAnswer(/Busy/, held);
+  });
+
+  it("keeps the works and the notice when a failed condition is asked again after reading", async () => {
+    server.use(
+      http.post(mockUrl("/library/matches"), () =>
+        HttpResponse.json(
+          { type: "about:blank", title: "Refused", status: 403, code: "forbidden" },
+          { status: 403, headers: { "Content-Type": "application/problem+json" } },
+        ),
+      ),
+    );
+    await switchToReading();
+    await choose();
+    expect(await screen.findByText(/Refused/)).toHaveTextContent("The condition isn't applied");
+    const held = holdAnswers();
+    const chapter = read("Iron Garden");
+    emit("progress.synced", { work_id: workId("Iron Garden"), chapter_id: chapter.id, page: 0, completed: true });
+    await staysThroughTheAnswer(/Refused/, held);
+  });
+
+  it("keeps saying in the settings that it couldn't be checked while it tries again", async () => {
+    server.use(http.post(mockUrl("/library/matches"), busy));
+    await renderApp("/admin/schedule");
+    // The field is only there on a server that has expressions: a busy one has.
+    await userEvent.click(await screen.findByText("Advanced: a condition"));
+    await type(await screen.findByRole("textbox", { name: "Must be true as well" }), "unread < 50");
+    expect(await screen.findByText(/It couldn't be checked/)).toBeInTheDocument();
+    const held = holdAnswers();
+    const again = screen.getByRole("button", { name: "Try again" });
+    await userEvent.click(again);
+    await waitFor(() => expect(held.asked()).toBe(1));
+    await pause(50);
+    expect(screen.getByText(/It couldn't be checked/)).toBeInTheDocument();
+    expect(again).toHaveFocus();
+    held.release();
+    expect(await screen.findByText(/in your own library match/)).toBeInTheDocument();
+  });
+
   it.each([
     ["offline", () => act(async () => onlineManager.setOnline(false))],
     ["with a busy server", async () => void server.use(http.post(mockUrl("/library/matches"), busy))],

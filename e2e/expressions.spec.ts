@@ -116,6 +116,58 @@ test("a view with a condition: written, corrected, used, followed by reading, re
   await expect(page.getByRole("button", { name: /^Filter, sort and display/ })).toBeFocused();
 });
 
+test("a view shown without its condition stays where it is while it is asked again", async ({ page, context }) => {
+  await fillLibrary(page);
+  // Enough works to scroll, and two views of them: one with a condition that is true for all.
+  await page.evaluate(async () => {
+    const send = async (path: string, body: unknown) => {
+      const response = await fetch(`/api/v1${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": "mock-csrf-token" },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error(`${path}: ${response.status}`);
+    };
+    for (let i = 6; i < 24; i++) await send("/library", { entry_id: `ent_${1000 + i}` });
+    await send("/me/library-views", {
+      name: "All of them",
+      definition: { expression: "unread < 999", display: { layout: "list" } },
+    });
+  });
+  await page.goto("/");
+  await expect(page.getByText("24 works")).toBeVisible();
+
+  await context.setOffline(true);
+  await page.getByRole("heading", { level: 1 }).getByRole("button").click();
+  await page.getByRole(page.viewportSize()?.width === 1280 ? "menuitem" : "button", { name: /^All of them/ }).click();
+  const notice = page.getByText(/The condition isn't applied yet/);
+  await expect(notice).toBeVisible();
+  await expect(works(page).first()).toBeVisible();
+  // The menu or sheet holds the page still until it has closed.
+  await expect(page.getByRole(page.viewportSize()?.width === 1280 ? "menu" : "dialog")).toHaveCount(0);
+  await page.evaluate(() => window.scrollTo(0, 600));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(600);
+
+  // The lowest position the page had at any moment.
+  await page.evaluate(() => {
+    const seen = window as unknown as { lowest: number };
+    seen.lowest = window.scrollY;
+    const look = () => {
+      seen.lowest = Math.min(seen.lowest, window.scrollY);
+      requestAnimationFrame(look);
+    };
+    window.addEventListener("scroll", look);
+    new MutationObserver(look).observe(document.body, { childList: true, subtree: true });
+  });
+  await context.setOffline(false);
+  await expect(notice).toHaveCount(0);
+  await page.waitForTimeout(500);
+  const [lowest, now] = await page.evaluate(() => [(window as unknown as { lowest: number }).lowest, window.scrollY]);
+  // The offline banner and the notice's line go, and nothing else.
+  expect(lowest).toBeGreaterThan(500);
+  expect(now).toBeGreaterThan(500);
+});
+
 test("the update settings take a condition", async ({ page }, info) => {
   await fillLibrary(page);
   await page.goto("/admin/schedule");
