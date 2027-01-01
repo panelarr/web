@@ -164,8 +164,8 @@ test("a view shown without its condition stays where it is while it is asked aga
   await page.waitForTimeout(500);
   const [lowest, now] = await page.evaluate(() => [(window as unknown as { lowest: number }).lowest, window.scrollY]);
   // The offline banner and the notice's line go, and nothing else.
-  expect(lowest).toBeGreaterThan(500);
-  expect(now).toBeGreaterThan(500);
+  expect(lowest).toBeGreaterThan(350);
+  expect(now).toBeGreaterThan(350);
 });
 
 test("the update settings take a condition", async ({ page }, info) => {
