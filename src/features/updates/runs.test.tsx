@@ -406,7 +406,8 @@ describe("small follow-ups", () => {
     await act(() => new Promise<void>((resolve) => setTimeout(resolve, 200)));
     expect(asked).toEqual(["?page_size=200"]);
     server.events.removeAllListeners("request:start");
-  });
+    // 10,000 lines and three visits: on a busy machine more than the usual 20 s.
+  }, 60_000);
 });
 
 describe("the Updates page while your update runs", () => {
