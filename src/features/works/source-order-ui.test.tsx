@@ -95,6 +95,20 @@ describe("the source order", () => {
     expect(priority(ctx.top.id)).toBe(10);
   });
 
+  it("says which sources further down are equal", async () => {
+    const rows = db().matching[ctx.work.id] ?? [];
+    const row = rows.find((r) => r.attached?.id === ctx.bottom.id);
+    if (!row?.attached) throw new Error("no series");
+    const id = "0c9e1b52-7a41-4d0e-9f6a-000000000077";
+    rows.push({ ...row, source: { ...row.source, id: "zz", name: "Third" }, attached: { ...row.attached, id } });
+    await sourcesTab();
+    await list();
+    expect(screen.getByText(/The first source with a chapter is used/)).toHaveTextContent(
+      "Sources 2 and 3 are equal now, so among them the newest upload is used: move one to decide.",
+    );
+    expect(screen.queryByText(/The first ones are equal/)).not.toBeInTheDocument();
+  });
+
   it("applies a move to the order as it is by then, and won't undo over a later change", async () => {
     await sourcesTab();
     await list();

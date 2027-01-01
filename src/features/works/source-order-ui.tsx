@@ -162,6 +162,29 @@ interface Drag {
   to: number;
 }
 
+/** Which places of the list, counted from 1, hold sources that are equal: each first and last. */
+function equalPlaces(list: readonly Ranked[]): [number, number][] {
+  const runs: [number, number][] = [];
+  list.forEach((source, i) => {
+    if (i === 0 || source.priority !== list[i - 1]?.priority) return;
+    const last = runs.at(-1);
+    if (last?.[1] === i) last[1] = i + 1;
+    else runs.push([i, i + 1]);
+  });
+  return runs;
+}
+
+/** What to say about equal sources: among them the server takes the newest upload. */
+function equalText(runs: readonly [number, number][]): string {
+  return runs
+    .map(([from, to]) =>
+      from === 1
+        ? " The first ones are equal now, so the newest upload is used: move one to decide."
+        : ` Sources ${from} ${to === from + 1 ? "and" : "to"} ${to} are equal now, so among them the newest upload is used: move one to decide.`,
+    )
+    .join("");
+}
+
 /** The order of a work's sources: drag by the handle, or the buttons. */
 export function SourceOrder({ work, canFix }: { work: Work; canFix: boolean }) {
   const order = useSaveOrder(work.id);
@@ -249,7 +272,7 @@ export function SourceOrder({ work, canFix }: { work: Work; canFix: boolean }) {
       </h3>
       <p className="text-sm text-muted-foreground">
         The first source with a chapter is used, after preferred language and source health.
-        {tied ? " The first ones are equal now, so the newest upload is used: move one to decide." : ""}
+        {order.pending ? "" : equalText(equalPlaces(shown))}
       </p>
       <ol ref={listRef} className="grid gap-2" aria-label="Source order">
         {shown.map((s, i) => {

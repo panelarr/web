@@ -104,6 +104,18 @@ test("holding goes back to the library where it was", async ({ page, browserName
   await expect(page).toHaveURL(/\/$/);
 });
 
+test("holding goes back to where the library was after a reload in the reader", async ({
+  page,
+  browserName,
+  hasTouch,
+}) => {
+  const at = await read(page);
+  await page.reload();
+  await expect(page.getByTestId("strip-viewer")).toBeVisible();
+  await hold(page, browserName, hasTouch);
+  await backInTheLibrary(page, at);
+});
+
 test("the reader's menu goes there too, by keyboard", async ({ page }) => {
   const at = await read(page);
   await showBars(page);

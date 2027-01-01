@@ -29,6 +29,7 @@ import {
 import { ManageViewsSheet } from "@/features/library/manage-views-sheet";
 import { NewViewDialog } from "@/features/library/new-view-dialog";
 import { useLibraryViews } from "@/features/library/use-library-views";
+import { useScrollPlace } from "@/features/library/use-scroll-place";
 import { ViewSwitcher } from "@/features/library/view-switcher";
 import { usePreference } from "@/lib/preferences";
 import { cn } from "@/lib/utils";
@@ -204,6 +205,8 @@ function LibraryPage() {
   const unsearched = search.q ? viewLibrary(all, { ...view, q: undefined }, undefined, applied).length : shown.length;
   const label = filtered > 0 ? `Filter, sort and display (${filtered} filters on)` : "Filter, sort and display";
   const name = active?.name ?? FIRST_VIEW;
+  const loading = library.isPending || views.query.isPending || waiting;
+  useScrollPlace(loading, !loading && shown.length > 0);
 
   return (
     <>

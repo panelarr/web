@@ -12,10 +12,31 @@ interface Places {
   search?: Record<string, unknown>;
 }
 
+/** Kept as long as the tab's history is: a reload, which phones do by themselves, loses neither. */
+const KEY = "panelarr-library-place";
+
+function remembered(): Places {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(KEY) ?? "null") as Places | null;
+    if (kept && Array.isArray(kept.paths)) return kept;
+  } catch {
+    // Storage turned off, or not what was written: start over.
+  }
+  return { paths: [] };
+}
+
+function remember(seen: Places): void {
+  try {
+    sessionStorage.setItem(KEY, JSON.stringify(seen));
+  } catch {
+    // Storage turned off or full: kept in memory only.
+  }
+}
+
 const places = new WeakMap<AnyRouter, Places>();
 
 export function watchLibraryPlace(router: AnyRouter): void {
-  const seen: Places = { paths: [] };
+  const seen = remembered();
   places.set(router, seen);
   router.subscribe("onResolved", ({ toLocation }) => {
     const index = toLocation.state.__TSR_index;
@@ -23,6 +44,7 @@ export function watchLibraryPlace(router: AnyRouter): void {
     seen.paths.length = Math.min(seen.paths.length, index + 1);
     seen.paths[index] = toLocation.pathname;
     if (toLocation.pathname === "/") seen.search = toLocation.search;
+    remember(seen);
   });
 }
 
