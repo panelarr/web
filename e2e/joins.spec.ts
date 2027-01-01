@@ -170,6 +170,8 @@ test("an open reader follows a join to the chapter that stayed, on the same page
   // Another admin's browser asks for the join while this one reads.
   await joinElsewhere(page);
   await expect(page).not.toHaveURL(new RegExp(before));
-  await expect(page).toHaveURL(/\/read\/.*page=2/);
+  await expect(pageNumber).toHaveText(/^Page 3 of/);
+  // The page was for that opening: the address doesn't ask for it again.
+  await expect.poll(() => new URL(page.url()).search).toBe("");
   await expect(pageNumber).toHaveText(/^Page 3 of/);
 });
