@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { BookOpen, Columns3, File, GalleryVertical, Rows3 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { $api, api } from "@/api/client";
 import { useEvent } from "@/api/events-context";
 import { pageUrls, samePlace } from "@/api/page-lists";
+import { askPlaces, lastPlace } from "@/api/places";
 import type { components } from "@/api/schema.gen";
 import { useBookmarks } from "@/features/works/use-bookmarks";
 import { serverUrl } from "@/lib/server-url";
@@ -57,27 +58,21 @@ const NEXT_MODE: Record<Mode, Mode> = {
 /** A page this much taller than wide is part of a long strip. */
 const STRIP_RATIO = 2.5;
 
-/** Where to open: the page asked for, else where the user left off (unless finished). */
+/** Where to open: the page asked for, else where the user left off (the start, if that was its end). */
 export function startPage(data: ChapterPages, asked: number | "last" | undefined): number {
   const last = data.pages.length - 1;
   if (asked === "last") return Math.max(0, last);
   if (typeof asked === "number") return Math.min(Math.max(0, asked), Math.max(0, last));
   const saved = data.progress;
-  if (!saved || saved.completed) return 0;
+  if (!saved) return 0;
+  // Finished, or marked read. One being read again goes on where it was left.
+  if (saved.completed && saved.page >= (saved.pages ?? 0) - 1) return 0;
   // Saved in a copy with another number of pages: as far through this one.
   const page =
     saved.pages && saved.pages !== data.pages.length
       ? samePlace(saved.page, saved.pages, data.pages.length)
       : saved.page;
   return Math.min(page, Math.max(0, last));
-}
-
-/** The saved place is another copy's (cut otherwise, or past this one's end): it opens scaled. */
-function opensScaled(data: ChapterPages, asked: number | "last" | undefined): boolean {
-  const saved = data.progress;
-  if (asked !== undefined || !saved || saved.completed) return false;
-  const total = data.pages.length;
-  return (!!saved.pages && saved.pages !== total) || saved.page >= total;
 }
 
 /** The long strip, or something on it, has the keyboard. */
@@ -118,7 +113,6 @@ export function ReaderScreen({
   // Where the reader was opened from, carried over as it replaces its entry chapter by chapter.
   const fromWork = useRouterState({ select: (state) => readerState(state.location.state).fromWork });
   const carried: ReaderState = fromWork ? { fromWork } : {};
-  const offset = useRouterState({ select: (state) => readerState(state.location.state).offset });
   const carriedRef = useRef(carried);
   carriedRef.current = carried;
   const queryClient = useQueryClient();
@@ -155,8 +149,26 @@ export function ReaderScreen({
     [settings.mode, settings.offsetSpreads, total, sizes],
   );
 
-  const [index, setIndex] = useState(() => startPage(data, asked));
-  const [scaled] = useState(() => opensScaled(data, asked));
+  const resumeAt = (list: ChapterPages) =>
+    startPage({ ...list, progress: lastPlace(queryClient, list.chapter.id) }, undefined);
+  const [index, setIndex] = useState(() => (asked === undefined ? resumeAt(data) : startPage(data, asked)));
+  const router = useRouter();
+  const [offset] = useState(() => readerState(router.state.location.state).offset);
+  // The page asked for is for this opening only. Left in the address, Back and Forward would open
+  // there again, whatever was read since.
+  useEffect(() => {
+    const { pathname, search, state } = router.latestLocation;
+    if (!pathname.endsWith(`/read/${data.chapter.id}`)) return;
+    if (!("page" in search) && readerState(state).offset === undefined) return;
+    const { offset: _, ...kept } = readerState(state);
+    void router.navigate({
+      to: "/read/$chapterId",
+      params: { chapterId: data.chapter.id },
+      search: ({ page: _, ...rest }: { page?: unknown; variant?: string }) => rest,
+      replace: true,
+      state: kept,
+    });
+  }, [router, data.chapter.id]);
   // A strip built again takes the keyboard over from the one before it, or Down would do nothing.
   const refocus = useRef(false);
   const takeFocus = useCallback(() => {
@@ -202,13 +214,36 @@ export function ReaderScreen({
   }
   const indexRef = useRef(index);
   indexRef.current = index;
-  const restart = useCallback(() => {
-    // Not asked of the strip built next: it would read as the reader's own move.
+  /** Builds the viewer again, at another page when one is given. */
+  const restart = useCallback((to?: number) => {
+    // Not asked of the viewer built next: it would read as the reader's own move.
     setScroll(undefined);
+    setTurn(undefined);
     refocus.current = stripHasFocus();
-    setReading((now) => ({ ...now, swaps: now.swaps + 1, offset: intoPage(now.chapter, indexRef.current) }));
+    if (to !== undefined) setIndex(to);
+    setReading((now) => ({
+      ...now,
+      swaps: now.swaps + 1,
+      offset: to === undefined ? intoPage(now.chapter, indexRef.current) : undefined,
+    }));
   }, []);
-  const save = useProgressSaver(data.chapter.id, total);
+  // It opens at the newest place known here. The server is asked for its own as well: a save or a mark
+  // elsewhere may have gone unheard. A reader who hasn't moved by then is taken there.
+  const opening = useRef({ data, index, resumed: asked === undefined, resumeAt, restart });
+  /** Set as the reader moves: the page on screen (`index`) follows a moment later. */
+  const moved = useRef(false);
+  const latest = useRef(data);
+  latest.current = data;
+  useEffect(() => {
+    const { data, index, resumed, resumeAt, restart } = opening.current;
+    void askPlaces(queryClient, data.work_id).then(() => {
+      if (!resumed || moved.current || latest.current.chapter.id !== data.chapter.id) return;
+      if (indexRef.current !== index) return;
+      const to = resumeAt(latest.current);
+      if (to !== index) restart(to);
+    });
+  }, [queryClient]);
+  const save = useProgressSaver(data);
   useFollowJoin(data, index);
   // The chapter's bookmark, shown at once and saved in the background.
   const bookmarks = useBookmarks(data.work_id);
@@ -248,6 +283,7 @@ export function ReaderScreen({
 
   const onIndexChange = useCallback(
     (i: number) => {
+      moved.current = true;
       setIndex(i);
       if (i >= 0 && i < total) save(i);
       // Reaching the end marks the chapter read.
@@ -267,6 +303,7 @@ export function ReaderScreen({
   const arriving = useRef<number | undefined>(undefined);
   const onStripPosition = useCallback(
     (chapterId: string, page: number) => {
+      moved.current = true;
       if (chapterId === data.chapter.id) return onIndexChange(page);
       if (chapterId === data.next_chapter_id) save(total - 1, true);
       arriving.current = page;
@@ -481,9 +518,8 @@ export function ReaderScreen({
           first={data}
           startIndex={index}
           startOffset={reading.swaps ? reading.offset : offset}
-          onStale={restart}
+          onStale={() => restart()}
           named={!!named}
-          quiet={reading.swaps > 0 || scaled}
           takeFocus={takeFocus}
           onPosition={onStripPosition}
           settings={settings}

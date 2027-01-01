@@ -10,7 +10,9 @@ export function apiBaseUrl(): string {
   return new URL("api/v1", document.baseURI).href;
 }
 
-const CSRF_COOKIE = "panelarr_csrf";
+/** Readable, and new with every session: who signs in next, in any tab, has another token. */
+export const CSRF_COOKIE = "panelarr_csrf";
+export const CSRF_HEADER = "X-CSRF-Token";
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 export function readCookie(name: string): string | undefined {
@@ -23,13 +25,14 @@ export function readCookie(name: string): string | undefined {
 
 /**
  * Sends the CSRF token with every request that changes something: the session cookie
- * alone isn't enough for those.
+ * alone isn't enough for those. A request that names a token itself is meant for that session
+ * only: the server refuses it in any other.
  */
 export const csrfMiddleware: Middleware = {
   onRequest({ request }) {
     if (SAFE_METHODS.has(request.method)) return undefined;
     const token = readCookie(CSRF_COOKIE);
-    if (token) request.headers.set("X-CSRF-Token", token);
+    if (token && !request.headers.has(CSRF_HEADER)) request.headers.set(CSRF_HEADER, token);
     return request;
   },
 };

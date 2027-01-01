@@ -76,12 +76,37 @@ replaces both bars. No page may scroll sideways at 360 px; a Playwright test che
   value comes from.
 - **Progress** (`use-progress.ts`): saved at most every 2 seconds while reading, and at once
   (keepalive) when leaving.
+- **Where a chapter opens** (`src/api/places.ts`): at the newest place the user reached. The
+  reading here, the answers to saves, events, marks and page lists all tell of places, and that
+  file is the one where they are weighed. Events can be missed (and none tells of a chapter marked
+  unread), so the server is also asked as a chapter opens; a reader who hasn't moved yet is taken
+  to a newer place. A page named in the address (`?page=`) counts for that one opening and then
+  leaves the address, and the router's scroll restoration is off in the reader, so Back and
+  Forward can't bring an old place back.
+- **Saves that don't get through** wait in the open tab, and have one way out (`askPlaces`),
+  whoever asks for it: a chapter opening, the reader closing, an event, the connection coming back.
+  - *Only to their own account.* Another tab may have signed in as someone else. The server is asked
+    who this session belongs to, and the save names that session's CSRF token, which the server
+    accepts in no other.
+  - *Never over something newer.* The server's place in the chapter is asked for first. Without an
+    answer, or with a late one, the save goes on waiting. The server keeps nothing of a chapter
+    marked unread, not even when that was, so a waiting save remembers whether the server had a
+    place when last heard of: if it did and now has none, the mark wins.
+  - *In the work it now belongs to.* After a join the chapter may have a new ID; its old one finds it.
+  - *Not for good.* It is dropped when the work or chapter is gone, when the server refuses it, after
+    a week, and when fifty newer ones wait.
+
+  The page being read right now is saved directly, without asking. Nothing that waits is written to
+  the browser's storage: a reload or a closed tab forgets it, and the chapter then opens at the last
+  place the server has.
+- **Opening saves nothing.** A long strip knows where it last put itself (`own` in
+  `strip-viewer.tsx`); found anywhere else, it was moved by the reader, with or without a wheel,
+  touch or key (screen readers, switch and voice control), and only then does it report.
 - **A change of copy** (another source chosen for the chapter) starts the viewer over on the
   new pages, as far through the chapter as before; saved progress from a copy with another
   number of pages is scaled the same way. Page image addresses name their copy, so the
   browser's cache can't show one copy's images for another. The change itself saves no
-  progress, and neither does opening a chapter at a place saved in a copy with another number
-  of pages: only the reader's own scrolling or page turning afterwards does, so a shorter copy
+  progress: only the reader's own scrolling or page turning afterwards does, so a shorter copy
   never marks a chapter read by itself.
 
 ## Downloads and live updates
