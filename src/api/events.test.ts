@@ -47,6 +47,26 @@ describe("EventStream", () => {
     expect(stale()).toEqual(["/library", "library-index"]);
   });
 
+  it("reads the library again as chapters are opened and finished, not at each page", () => {
+    const { queryClient, stream } = setup();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const index = () => queryClient.getQueryCache().find({ queryKey: ["library-index"] });
+    const read = (chapter_id: string | undefined, completed: boolean) => {
+      queryClient.setQueryData(["library-index"], new Map());
+      stream.dispatch("progress.synced", JSON.stringify({ work_id: "w", chapter_id, page: 1, completed }));
+      stream.flush();
+      return index()?.state.isInvalidated;
+    };
+    expect(read("a", false)).toBe(true);
+    expect(read("a", false)).toBe(false);
+    expect(read("a", true)).toBe(true);
+    expect(read("b", false)).toBe(true);
+    // Marked read or unread: no chapter is named.
+    expect(read(undefined, false)).toBe(true);
+    expect(read(undefined, false)).toBe(true);
+    expect(invalidate).toHaveBeenCalled();
+  });
+
   it("refreshes one plugin on its health event, but leaves its settings alone", () => {
     const { queryClient, stream } = setup();
     const plugin = (id: string) => ["get", "/plugins/{plugin_id}", { params: { path: { plugin_id: id } } }];

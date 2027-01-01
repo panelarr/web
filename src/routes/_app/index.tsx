@@ -2,7 +2,7 @@
 
 import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Info, LibraryBig, ListFilter, Search, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { errorMessage, isApiError } from "@/api/errors";
 import { useMe } from "@/auth/session";
@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { VirtualGrid } from "@/components/virtual-grid";
 import { VirtualList } from "@/components/virtual-list";
 import { useLibrary } from "@/features/catalog/library-index";
+import { expressionProblem, isUnsupported, useMatches } from "@/features/library/expressions";
 import { LibraryCard, LibraryRow } from "@/features/library/library-card";
 import { LibrarySheet } from "@/features/library/library-sheet";
 import {
@@ -98,6 +99,11 @@ function LibraryPage() {
   // "Show everything" in an empty view: the whole library for now, the view left as it is.
   // It holds the view's ID, so it ends when another view is shown (and on a reload).
   const [everything, setEverything] = useState<string>();
+  // Conditions typed and not in use, by view: closing the sheet doesn't lose them.
+  const [drafts, setDrafts] = useState<Readonly<Record<string, string | undefined>>>({});
+  // Whether the sheet's condition part is open, as last set for a view.
+  const [advanced, setAdvanced] = useState<{ view: string; open: boolean }>();
+  const filterButton = useRef<HTMLButtonElement>(null);
 
   const list = views.views;
   const requested = search.view;
@@ -168,10 +174,29 @@ function LibraryPage() {
     setSheet(true);
   };
 
+  const setDraft = (id: string, text: string | undefined) => setDrafts((all) => ({ ...all, [id]: text }));
+
+  // The view's condition is worked out by the server. Without its answer the view shows the
+  // rest of its filters and says so, never an empty list.
+  const expression = view.expression || undefined;
+  const matches = useMatches(expression);
+  const broken = expression ? expressionProblem(matches.error) : undefined;
+  const ids = useMemo(() => (matches.data ? new Set(matches.data) : undefined), [matches.data]);
+  const unsupported = isUnsupported(matches.error);
+  const applied = expression && !broken && !unsupported ? ids : undefined;
+  const waiting = Boolean(expression) && matches.isPending;
+  const removeCondition = () => {
+    if (!active || !saved.expression) return;
+    setDraft(active.id, saved.expression);
+    change({ expression: "" });
+    // The button that was pressed goes away.
+    filterButton.current?.focus();
+  };
+
   const all = library.data ?? [];
-  const shown = viewLibrary(all, view);
+  const shown = viewLibrary(all, view, undefined, applied);
   const filtered = activeFilters(view);
-  const unsearched = search.q ? viewLibrary(all, { ...view, q: undefined }).length : shown.length;
+  const unsearched = search.q ? viewLibrary(all, { ...view, q: undefined }, undefined, applied).length : shown.length;
   const label = filtered > 0 ? `Filter, sort and display (${filtered} filters on)` : "Filter, sort and display";
   const name = active?.name ?? FIRST_VIEW;
 
@@ -192,7 +217,7 @@ function LibraryPage() {
           ) : (
             <h1 className="truncate text-2xl font-semibold tracking-tight">{name}</h1>
           )}
-          {library.data ? (
+          {library.data && !waiting ? (
             <span className="shrink-0 text-sm whitespace-nowrap text-muted-foreground tabular-nums">
               {shown.length === all.length
                 ? `${all.length} ${all.length === 1 ? "work" : "works"}`
@@ -209,6 +234,7 @@ function LibraryPage() {
               onOpenChange={setSearching}
             />
             <Button
+              ref={filterButton}
               variant="ghost"
               size="icon"
               aria-label={label}
@@ -252,6 +278,46 @@ function LibraryPage() {
           </Button>
         </div>
       ) : null}
+      {expression && !unsupported && active ? (
+        <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border bg-card px-4 py-2 text-sm text-card-foreground">
+          <div className="min-w-0 flex-1 basis-48">
+            <p>
+              Only works for which{" "}
+              <code className="rounded bg-muted px-1 font-mono text-xs break-all">{expression}</code> is true.
+            </p>
+            {broken ? (
+              <p role="alert" className="text-destructive">
+                This condition can't be used, so it isn't applied: {broken.message}
+              </p>
+            ) : matches.error && !matches.isFetching ? (
+              <p role="alert" className="text-destructive">
+                {ids ? "This may be out of date" : "The condition isn't applied"}: {errorMessage(matches.error)}
+              </p>
+            ) : null}
+          </div>
+          {matches.error && !broken && !matches.isFetching ? (
+            <Button variant="outline" size="sm" onClick={() => void matches.refetch()}>
+              Try again
+            </Button>
+          ) : null}
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setAdvanced({ view: active.id, open: true });
+                editView();
+              }}
+              aria-label="Edit condition"
+            >
+              Edit
+            </Button>
+            <Button variant="ghost" size="sm" aria-label="Remove condition" onClick={removeCondition}>
+              Remove
+            </Button>
+          </div>
+        </div>
+      ) : null}
       {views.query.error ? (
         <ErrorAlert
           error={views.query.error}
@@ -260,7 +326,7 @@ function LibraryPage() {
         />
       ) : null}
       {library.error ? <ErrorAlert error={library.error} onRetry={() => void library.refetch()} /> : null}
-      {library.isPending || views.query.isPending ? <Loading /> : null}
+      {library.isPending || views.query.isPending || waiting ? <Loading /> : null}
       {library.data?.length === 0 ? (
         <EmptyState icon={<LibraryBig />} title="Your library is empty">
           <p>Find works in the catalogue and add them here.</p>
@@ -269,7 +335,7 @@ function LibraryPage() {
           </Button>
         </EmptyState>
       ) : null}
-      {!views.query.isPending && all.length > 0 && shown.length === 0 ? (
+      {!views.query.isPending && !waiting && all.length > 0 && shown.length === 0 ? (
         search.q && unsearched > 0 ? (
           <EmptyState icon={<Search />} title="Nothing matches">
             <Button variant="link" onClick={() => change({ q: "" })}>
@@ -289,7 +355,7 @@ function LibraryPage() {
           </EmptyState>
         )
       ) : null}
-      {views.query.isPending ? null : shown.length > 0 && view.layout === "list" ? (
+      {views.query.isPending || waiting ? null : shown.length > 0 && view.layout === "list" ? (
         <VirtualList
           label="Library"
           className="overflow-hidden rounded-xl border bg-card"
@@ -298,7 +364,7 @@ function LibraryPage() {
           estimateSize={72}
           renderItem={(entry) => <LibraryRow entry={entry} view={view} />}
         />
-      ) : shown.length > 0 ? (
+      ) : !waiting && shown.length > 0 ? (
         <VirtualGrid
           items={shown}
           getKey={(entry) => entry.work.id}
@@ -316,7 +382,19 @@ function LibraryPage() {
           ceiling={ceiling}
           isDefault={active.default}
           onChange={change}
-          onReset={() => views.edit(active.id, toDefinition(DEFAULT_VIEW))}
+          onReset={() => {
+            setDraft(active.id, undefined);
+            // Removing a condition takes saying so.
+            const expression = saved.expression === undefined ? {} : { expression: "" };
+            views.edit(active.id, toDefinition({ ...DEFAULT_VIEW, ...expression }));
+          }}
+          condition={{
+            saved: saved.expression ?? "",
+            draft: drafts[active.id],
+            open: advanced?.view === active.id ? advanced.open : Boolean(saved.expression || drafts[active.id]),
+            onOpenChange: (open) => setAdvanced({ view: active.id, open }),
+            onDraft: (text) => setDraft(active.id, text),
+          }}
         />
       ) : null}
       <NewViewDialog

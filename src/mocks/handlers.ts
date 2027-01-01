@@ -21,6 +21,7 @@ import {
   waitingMatches,
 } from "./entry-matches";
 import { emit, onMockEvent } from "./events";
+import { compile, ExpressionError, expressionFault, expressionRefused } from "./expressions";
 import { packageKey, packageRetries, sourceKey, sourceRetries, validDelays } from "./image-retries";
 import { importOperations } from "./imports";
 import { finishRun, type JobStore, queueState, startRun, taskEvent } from "./jobs";
@@ -77,6 +78,29 @@ function requireAdmin(): S["User"] | Response {
   if (user instanceof Response) return user;
   if (user.role !== "admin") return problem(403, "forbidden", "Forbidden", "Only admins may do this.");
   return user;
+}
+
+/** A user's library as `GET /library` lists it, by title. */
+function libraryOf(user: S["User"]): S["LibraryEntry"][] {
+  const d = db();
+  return d.library
+    .filter((e) => e.user_id === user.id)
+    .flatMap((e) => {
+      const work = d.works.find((w) => w.id === e.work_id);
+      // As the server: never a work above the user's ceiling, whatever is in the library.
+      if (!work || !withinCeiling(work.content_rating, user.grants.content_rating_ceiling)) return [];
+      return [
+        {
+          work,
+          added_at: e.added_at,
+          new_chapters: e.new_chapters,
+          auto_download: e.auto_download,
+          bookmarks: bookmarksOf(user.id, work.id).length,
+          ...readingStats(user.id, work.id),
+        },
+      ];
+    })
+    .sort((a, b) => a.work.title.localeCompare(b.work.title));
 }
 
 /** A user as the users endpoints and `/me` show them: whether they have a password, and a linked login. */
@@ -2045,29 +2069,21 @@ export const operations: MockOperation[] = [
   op("get", "/library", ({ request }) => {
     const user = requireUser();
     if (user instanceof Response) return user;
-    const d = db();
     const q = (new URL(request.url).searchParams.get("q") ?? "").toLowerCase();
-    const entries: S["LibraryEntry"][] = d.library
-      .filter((e) => e.user_id === user.id)
-      .flatMap((e) => {
-        const work = d.works.find((w) => w.id === e.work_id);
-        if (!work || (q && !work.title.toLowerCase().includes(q))) return [];
-        // As the server: never a work above the user's ceiling, whatever is in the library.
-        if (!withinCeiling(work.content_rating, user.grants.content_rating_ceiling)) return [];
-        return [
-          {
-            work,
-            added_at: e.added_at,
-            new_chapters: e.new_chapters,
-            auto_download: e.auto_download,
-            bookmarks: bookmarksOf(user.id, work.id).length,
-            ...readingStats(user.id, work.id),
-          },
-        ];
-      })
-      .sort((a, b) => a.work.title.localeCompare(b.work.title));
+    const entries = libraryOf(user).filter((e) => !q || e.work.title.toLowerCase().includes(q));
     const { items, next } = paginate(entries, new URL(request.url));
     return json<S["LibraryPage"]>({ entries: items, next_page_token: next });
+  }),
+
+  op("post", "/library/matches", async ({ request }) => {
+    const user = requireUser();
+    if (user instanceof Response) return user;
+    const { expression } = (await request.json()) as S["LibraryMatchRequest"];
+    const fault = expression ? expressionFault(expression) : new ExpressionError("is required");
+    if (fault) return expressionRefused("expression", fault);
+    const test = compile(expression);
+    const ids = libraryOf(user).flatMap((e) => (test(e) ? [e.work.id] : []));
+    return json<S["LibraryMatches"]>({ work_ids: ids });
   }),
 
   op("post", "/library", async ({ request }) => {

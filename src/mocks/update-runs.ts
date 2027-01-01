@@ -5,6 +5,7 @@
 import type { components } from "@/api/schema.gen";
 import type { MockDb } from "./db";
 import { emit } from "./events";
+import { expressionFault, expressionRefused } from "./expressions";
 import { type MockOperation, op, problem } from "./op";
 
 type S = components["schemas"];
@@ -377,12 +378,24 @@ export function updateRunOperations(
       if (user instanceof Response) return user;
       const body = (await request.json()) as S["UpdateSettings"];
       const { started, not_completed, auto_download } = body.conditions;
-      if (!started && !not_completed && !auto_download) {
+      const kept = settingsOf(db()).conditions.expression;
+      const { expression = kept, ...booleans } = body.conditions;
+      if (!started && !not_completed && !auto_download && !expression) {
         return problem(400, "invalid_request", "Invalid request", "turn at least one condition on");
       }
-      db().updates.settings = body;
+      const fault = body.conditions.expression ? expressionFault(expression) : undefined;
+      if (fault) return expressionRefused("conditions.expression", fault);
+      const { expression_error, ...settings } = body;
+      // What is wrong with the stored one stays until another is saved.
+      const error = body.conditions.expression === undefined ? settingsOf(db()).expression_error : undefined;
+      const saved: S["UpdateSettings"] = {
+        ...settings,
+        conditions: expression ? { ...booleans, expression } : booleans,
+        ...(error ? { expression_error: error } : {}),
+      };
+      db().updates.settings = saved;
       commit();
-      return Response.json(body);
+      return Response.json(saved);
     }),
   ];
 }

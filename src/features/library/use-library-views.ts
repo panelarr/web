@@ -218,10 +218,15 @@ async function sendDefinition(queryClient: QueryClient, id: string, definition: 
     return now;
   };
   const { queryKey } = listOptions();
+  // A condition that hasn't changed is left out, which keeps it: sent along, one that no
+  // longer works would have the server refuse every other change to the view.
+  const stored = queryClient.getQueryData<ViewList>(queryKey)?.views.find((v) => v.id === id)?.definition;
+  const { expression, ...rest } = definition;
+  const body = (expression ?? "") === (stored?.expression ?? "") ? rest : definition;
   try {
     const { data } = await api.PATCH("/me/library-views/{id}", {
       params: { path: { id } },
-      body: { definition },
+      body: { definition: body },
       // Without a limit, a request that is never answered would hold back every later one.
       signal: AbortSignal.timeout(SAVE_TIMEOUT_MS),
     });
@@ -250,7 +255,12 @@ async function sendDefinition(queryClient: QueryClient, id: string, definition: 
 function restoreNewest(queryClient: QueryClient, view: SavedView) {
   const { definition, unanswered, saved } = unsavedOf(queryClient, view.id) ?? {};
   if (definition || !saved || !unanswered) return;
-  const same = (a: ViewDefinition) => replaceEqualDeep(a, view.definition) === a;
+  const same = (a: ViewDefinition) => {
+    // A removed condition is "" here and absent at the server.
+    const { expression, ...rest } = a;
+    const kept = expression ? a : rest;
+    return replaceEqualDeep(kept, view.definition) === kept;
+  };
   if (same(saved) || !unanswered.some(same)) return;
   // A request arrives once: the same definition again is someone's own doing.
   const left = unanswered.filter((a) => !same(a));

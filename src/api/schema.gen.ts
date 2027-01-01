@@ -2855,6 +2855,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/library/matches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Which works of your library an expression matches
+         * @description Returns the IDs of the works in your library for which `expression`
+         *     is true, by title. It is how a client applies the `expression` of a
+         *     saved view, and tries one before saving it. The fields have the
+         *     values of `GET /library`; docs/expressions.md describes the
+         *     language. Works you may no longer see are left out before the
+         *     expression is looked at. A POST because of the expression's length;
+         *     it only reads, so an API key needs `read`.
+         *
+         *     An expression that can't be used answers `400`, code
+         *     `invalid_request`: `errors` has a readable `message` for the field
+         *     `expression` and, where it has one, the `position`.
+         *
+         *     One request of a person is worked on at a time and a few wait. More
+         *     than that answer `429`, code `busy`, with `Retry-After`; so does one
+         *     that waited for long. Cancel a request whose answer isn't needed any
+         *     more, such as while the expression is typed.
+         */
+        post: operations["matchLibrary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/library/from-source": {
         parameters: {
             query?: never;
@@ -3539,8 +3574,10 @@ export interface paths {
          *     queued already isn't checked twice. `queued` counts series, and
          *     `run_id` is the run: see `GET /updates/runs/{run_id}`. One update of
          *     your library runs at a time: another answers `409`, code
-         *     `already_running`, with `current_run_id`. Admins update everyone's
-         *     library with `POST /updates/runs`.
+         *     `already_running`, with `current_run_id`. A `reading` update whose
+         *     conditions have an expression that can't be used starts nothing and
+         *     answers `409`, code `conditions_invalid`: an admin has to correct it.
+         *     Admins update everyone's library with `POST /updates/runs`.
          */
         post: operations["refreshMyUpdates"];
         delete?: never;
@@ -3560,7 +3597,8 @@ export interface paths {
          * Updates of your library, newest first
          * @description Your own runs and, for admins, those for everyone. Runs are kept for
          *     30 days. A run with state `skipped` is a scheduled reading update
-         *     that was due while another one for everyone was going on. Admins
+         *     that was due while another one for everyone was going on, or whose
+         *     conditions couldn't be used (`expression_error`). Admins
          *     don't see other users' own runs: what those check tells what a
          *     person reads.
          */
@@ -3573,8 +3611,11 @@ export interface paths {
          *     the work; `full` every followed work. The checks are ordinary
          *     background work, spread over a second each and half an hour at most.
          *     One run for everyone runs at a time: another answers `409`, code
-         *     `already_running`, with `current_run_id`. The scheduled updates count
-         *     from it. The `updates.check` job starts a full one.
+         *     `already_running`, with `current_run_id`. When the conditions of a
+         *     `reading` one have an expression that can't be used, nothing starts:
+         *     `409`, code `conditions_invalid`, with what is wrong in `errors`.
+         *     The scheduled updates count from it. The `updates.check` job starts a
+         *     full one.
          */
         post: operations["startUpdateRun"];
         delete?: never;
@@ -3674,8 +3715,10 @@ export interface paths {
          * @description Applies at once, without a restart. The next time of each update is
          *     its last run's start plus the interval, so a shorter interval can
          *     make it due now. Runs going on keep the conditions they started
-         *     with. Turning everything in `conditions` off is refused: no work
-         *     would ever be checked.
+         *     with. Turning everything in `conditions` off is refused without an
+         *     `expression`: no work would ever be checked. A `conditions` without
+         *     the key `expression` keeps the stored one, so that an app that doesn't
+         *     know it can't remove it; an empty one removes it.
          */
         put: operations["setUpdateSettings"];
         post?: never;
@@ -3762,7 +3805,8 @@ export interface paths {
          * @description Named views of your library, each with filters, a sort and display
          *     settings (a `LibraryViewDefinition`), in your order. Exactly one is
          *     your default once you have any. The server only stores views;
-         *     clients apply them to the library. Other devices hear
+         *     clients apply them to the library, an `expression` with
+         *     `POST /library/matches`. Other devices hear
          *     `library_views.changed` when they change.
          */
         get: operations["listMyLibraryViews"];
@@ -3827,7 +3871,8 @@ export interface paths {
         head?: never;
         /**
          * Change a library view
-         * @description Only the fields sent change; `definition` is replaced as a whole.
+         * @description Only the fields sent change; `definition` is replaced as a whole,
+         *     but for its `expression`, which stays when the key is missing.
          *     `default: true` makes the view your default (the old default stops
          *     being one). `default: false` on your default view answers `409`,
          *     code `default_required`: make another view the default instead.
@@ -4759,6 +4804,7 @@ export interface components {
              * @enum {string}
              */
             state: "running" | "finished" | "cancelled" | "skipped";
+            expression_error?: components["schemas"]["ExpressionError"];
             /** @description Chapter checks are paused, so this running update stands still. */
             paused?: boolean;
             /** Format: date-time */
@@ -4824,13 +4870,31 @@ export interface components {
             started: boolean;
             /** @description The publication isn't completed or cancelled. An unknown status counts as not completed. */
             not_completed: boolean;
-            /** @description Also the works whose new chapters are downloaded automatically, whatever the other two say. */
+            /** @description Also the works whose new chapters are downloaded automatically, whatever the other two say. An `expression` must be true for these too. */
             auto_download: boolean;
+            /** @description Must be true as well, for the same person (docs/expressions.md). With it the other three may all be off, and it alone chooses. Works that a person may no longer see don't count for them. Only admins see it: for others it is left out, though their own reading updates follow it too. */
+            expression?: string;
         };
         UpdateSettings: {
             reading: components["schemas"]["UpdateSchedule"];
             full: components["schemas"]["UpdateSchedule"];
             conditions: components["schemas"]["UpdateConditions"];
+            /** @description Why the stored expression can't be used (any more). Until it is corrected, no reading update starts; full ones do. Ignored in a request. */
+            expression_error?: components["schemas"]["ExpressionError"];
+        };
+        /** @description What is wrong with an expression. Absent when nothing is. */
+        ExpressionError: {
+            /** @description For people (English). */
+            message: string;
+            /** @description The character it is about, from 1; absent when it is about the whole expression. */
+            position?: number;
+        };
+        LibraryMatchRequest: {
+            /** @example !(unread == 0 && started) */
+            expression: string;
+        };
+        LibraryMatches: {
+            work_ids: string[];
         };
         ReaderSettings: {
             global?: {
@@ -5033,9 +5097,20 @@ export interface components {
          * @description What a view shows and how. Every field is optional: an absent filter
          *     lets everything through, and clients fill in their own defaults for
          *     the sort and display. Unknown keys and values are refused, so a new
-         *     filter or sort needs a server that knows it. At most 4 KiB.
+         *     filter or sort needs a server that knows it. At most 4 KiB, not
+         *     counting the expression.
          */
         LibraryViewDefinition: {
+            /**
+             * @description One more filter: only works for which it is true, together with
+             *     the others, e.g. `!(unread == 0 && started)`
+             *     (docs/expressions.md). `POST /library/matches` says which works
+             *     those are. One that can't be used is refused, with its
+             *     `position`. Changing a view with a `definition` without this key
+             *     keeps the stored expression, so that an app that doesn't know it
+             *     can't remove it; an empty one removes it.
+             */
+            expression?: string;
             filters?: components["schemas"]["LibraryViewFilters"];
             /** @description Only works of these types (`work.type`); empty or absent means any. */
             types?: string[];
@@ -7287,6 +7362,8 @@ export interface components {
             /** @description The field, e.g. "grants.allowed_sources". */
             field: string;
             message: string;
+            /** @description The character of the field's text it is about, from 1; only for expressions, where it is known. */
+            position?: number;
         };
         SystemInfo: {
             /**
@@ -11652,6 +11729,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LibraryEntry"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    matchLibrary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LibraryMatchRequest"];
+            };
+        };
+        responses: {
+            /** @description The matching works. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryMatches"];
                 };
             };
             default: components["responses"]["Problem"];
