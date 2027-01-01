@@ -135,7 +135,8 @@ for (const [mode, direction] of CASES) {
     const size = page.viewportSize() ?? { width: 0, height: 0 };
     const side = direction === "rtl" ? 0.1 : 0.9;
     const strip = mode === "vertical" || mode === "webtoon";
-    await page.mouse.click(size.width * (strip ? 0.5 : side), size.height * (strip ? 0.9 : 0.5));
+    // In the strip's lower third, above the bar: the bars show until the reader moves.
+    await page.mouse.click(size.width * (strip ? 0.5 : side), size.height * (strip ? 0.75 : 0.5));
     await goneOn(page, mode, saved);
   });
 }

@@ -58,8 +58,7 @@ test("loads the pages ahead the reader asks for, in order, a few at a time", asy
   await page.getByRole("tab", { name: "Chapters" }).click();
   await page.getByRole("link", { name: /Start reading/ }).click({ timeout: 15_000 });
   await expect(page.getByTestId("strip-viewer")).toBeVisible();
-  // A tap in the middle shows the reader's menu.
-  await page.getByTestId("strip-viewer").click();
+  // The reader's bars show until the reader moves.
   await page.getByRole("button", { name: "Reader settings" }).click();
   await page.getByRole("tab", { name: "General" }).click();
   await page.getByLabel("Pages to load ahead").fill(String(AHEAD));

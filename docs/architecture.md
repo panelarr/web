@@ -76,11 +76,19 @@ replaces both bars. No page may scroll sideways at 360 px; a Playwright test che
   value comes from.
 - **Progress** (`use-progress.ts`): saved at most every 2 seconds while reading, and at once
   (keepalive) when leaving.
-- **Where a chapter opens** (`src/api/places.ts`): page lists are kept, so the progress in one
-  can be older than the reading done since. The place read in this tab is noted as the reader
-  moves, saved or not, and wins while it is the newer one. Marking read or unread and saves
-  from other devices drop what is out of date. Opening saves nothing: a long strip reports
-  only once the reader has moved it.
+- **Where a chapter opens** (`src/api/places.ts`): at the newest place the user reached. The
+  reading here, the answers to saves, events, marks and page lists all tell of places, and that
+  file is the one where they are weighed. Events can be missed (and none tells of a chapter marked
+  unread), so the server is also asked as a chapter opens; a reader who hasn't moved yet is taken
+  to a newer place. A page named in the address (`?page=`) counts for that one opening and then
+  leaves the address, and the router's scroll restoration is off in the reader, so Back and
+  Forward can't bring an old place back.
+- **Saves that don't get through** stay in the browser (local storage, per user: the chapter, the
+  page and when) and are sent when the chapter is next opened or left, the connection returns or
+  the app opens, unless the server has a later place by then.
+- **Opening saves nothing.** A long strip knows where it last put itself (`own` in
+  `strip-viewer.tsx`); found anywhere else, it was moved by the reader, with or without a wheel,
+  touch or key (screen readers, switch and voice control), and only then does it report.
 - **A change of copy** (another source chosen for the chapter) starts the viewer over on the
   new pages, as far through the chapter as before; saved progress from a copy with another
   number of pages is scaled the same way. Page image addresses name their copy, so the

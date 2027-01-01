@@ -24,8 +24,8 @@ async function call(page: Page, path: string, method: string, body: unknown) {
 }
 
 /** A series in the library, its page open, and every page saved from then on. */
-async function setUp(page: Page, mode: Mode) {
-  await page.goto("/catalog/ent_1001");
+async function setUp(page: Page, mode: Mode, mock = "") {
+  await page.goto(`/catalog/ent_1001${mock}`);
   await page.getByRole("button", { name: "Add to library" }).filter({ visible: true }).click();
   await expect(page).toHaveURL(/\/works\/[^/?]+\?tab=sources$/);
   await call(page, "/me/reader-settings/global", "PUT", { mode, transition: "none" });
@@ -79,6 +79,8 @@ async function opensThere(page: Page, mode: Mode, reached: number, saved: number
   expect(await at(page)).toBe(reached);
   // A strip scrolls to its place by itself, which is no reading.
   expect(saved, `saved on opening in ${mode}`).toEqual([]);
+  // Nor does it count as the reader's move, which hides the bars.
+  await expect(page.locator("[data-bars]")).toHaveAttribute("data-bars", "shown");
 }
 
 for (const mode of MODES) {
@@ -119,8 +121,8 @@ test("webtoon: read on into the next chapter, that one opens where it was left",
   await opensThere(page, "webtoon", reached, saved);
 });
 
-test("webtoon: a save still waiting is where it opens again", async ({ page }) => {
-  await setUp(page, "webtoon");
+test("webtoon: a save still waiting is where it opens again, and is sent later", async ({ page }) => {
+  const saved = await setUp(page, "webtoon");
   // As offline: no save gets through.
   await page.evaluate(() => {
     const send = window.fetch;
@@ -139,7 +141,101 @@ test("webtoon: a save still waiting is where it opens again", async ({ page }) =
   await page.goBack();
   await page.getByRole("link", { name: /Start reading|^Continue/ }).click();
   await opensThere(page, "webtoon", reached, []);
+  // Opened afresh, and the connection back: it's sent now, and it's still the place.
+  saved.length = 0;
+  await page.reload();
+  await expect.poll(() => saved).toEqual([reached - 1]);
+  await expect.poll(() => at(page)).toBe(reached);
 });
+
+for (const mode of ["vertical", "webtoon"] as const) {
+  // As a screen reader, a switch or an extension scrolls: no wheel, touch, pointer or key event.
+  const scrollSilently = (page: Page, by: number) =>
+    page.getByTestId("strip-viewer").evaluate((strip, dy) => strip.scrollBy(0, dy), by);
+
+  test(`${mode}: opened again and scrolled without any input, it's saved, into the next chapter too`, async ({
+    page,
+  }) => {
+    test.slow();
+    const saved = await setUp(page, mode);
+    await page.evaluate(() => sessionStorage.setItem("panelarr-mock-pages", "10"));
+    await page.reload();
+    const reached = await read(page, mode, saved);
+    await page.goBack();
+    saved.length = 0;
+    await page.getByRole("link", { name: /^Continue/ }).click();
+    await opensThere(page, mode, reached, saved);
+    // One jump and then rest: nothing later would make up for missing it.
+    await scrollSilently(page, 3000);
+    await expect.poll(() => saved.at(-1) ?? 0).toBeGreaterThan(reached - 1);
+    const first = new URL(page.url()).pathname;
+    await expect(async () => {
+      await scrollSilently(page, 3000);
+      expect(new URL(page.url()).pathname).not.toBe(first);
+      expect(await at(page)).toBeGreaterThan(2);
+    }).toPass();
+    await page.waitForTimeout(2500);
+    expect(saved).toContain(9);
+    expect(saved.at(-1)).toBe((await at(page)) - 1);
+  });
+
+  for (const near of ["middle", "end"]) {
+    test(`${mode}: pages arriving late move nothing and save nothing, near the ${near}`, async ({ page }) => {
+      const saved = await setUp(page, mode, "?mock=slow-pages");
+      const chapter = new URL(page.url()).pathname.split("/").pop();
+      await page.goBack();
+      await expect(page.getByRole("link", { name: /Start reading/ })).toBeVisible();
+      // The series page hears of it once its event stream is open.
+      await page.waitForTimeout(1000);
+      const there = near === "end" ? 39 : 21;
+      await call(page, `/chapters/${chapter}/progress`, "PUT", { page: there - 1, pages: 40 });
+      saved.length = 0;
+      await page.getByRole("link", { name: /^Continue/ }).click();
+      await opensThere(page, mode, there, saved);
+      await page.waitForTimeout(3000);
+      await opensThere(page, mode, there, saved);
+    });
+  }
+}
+
+for (const mode of ["single", "webtoon"] as const) {
+  test(`${mode}: read further on another device while open here, it opens there`, async ({ page }) => {
+    const saved = await setUp(page, mode);
+    const chapter = new URL(page.url()).pathname.split("/").pop();
+    await read(page, mode, saved);
+    await call(page, `/chapters/${chapter}/progress`, "PUT", { page: 29, pages: 40 });
+    saved.length = 0;
+    await page.goBack();
+    await page.getByRole("link", { name: /^Continue/ }).click();
+    await opensThere(page, mode, 30, saved);
+    await read(page, mode, saved);
+    expect(saved.filter((at) => at < 29)).toEqual([]);
+  });
+
+  test(`${mode}: the last page asked for isn't asked for again by Back and Forward`, async ({ page }) => {
+    const saved = await setUp(page, mode);
+    await expect(page.locator("[data-testid$=-viewer] img").first()).toBeVisible();
+    await page.keyboard.press("]");
+    await expect.poll(() => at(page)).toBe(1);
+    await page.waitForTimeout(700);
+    await page.keyboard.press("[");
+    await expect.poll(() => at(page)).toBe(40);
+    await expect.poll(() => new URL(page.url()).search).toBe("");
+    await page.waitForTimeout(1500);
+    await expect(async () => {
+      await page.keyboard.press("PageUp");
+      await page.waitForTimeout(700);
+      expect(await at(page)).toBeLessThan(38);
+    }).toPass();
+    await page.waitForTimeout(2500);
+    const reached = await at(page);
+    await page.goBack();
+    await expect(page.getByRole("application")).toBeHidden();
+    saved.length = 0;
+    await page.goForward();
+    await opensThere(page, mode, reached, saved);
+  });
+}
 
 test("webtoon: marked unread since, it opens at the start", async ({ page }) => {
   const saved = await setUp(page, "webtoon");

@@ -2,7 +2,7 @@
 
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 import { ApiError, NETWORK_ERROR } from "./errors";
-import { forgetPlaces } from "./places";
+import { markPlaces } from "./places";
 
 /**
  * Server errors that won't fix themselves in the next few seconds: retrying only keeps people
@@ -45,7 +45,11 @@ export function createQueryClient({ onError }: QueryClientOptions = {}): QueryCl
       // Marking chapters read or unread, from whichever page: not left to the event stream alone.
       onSuccess: (_data, variables, _context, mutation) => {
         if (mutation.options.mutationKey?.[1] !== "/works/{work_id}/progress") return;
-        forgetPlaces(client, { chapterIds: (variables as { body: { chapter_ids: string[] } }).body.chapter_ids });
+        const { params, body } = variables as {
+          params: { path: { work_id: string } };
+          body: { chapter_ids: string[]; read: boolean };
+        };
+        markPlaces(client, params.path.work_id, body.chapter_ids, body.read);
       },
     }),
     defaultOptions: {

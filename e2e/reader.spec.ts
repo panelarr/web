@@ -359,13 +359,18 @@ for (const mode of ["single", "vertical", "webtoon"]) {
     const status = page.getByRole("application").locator("[aria-live=polite]");
     await expect(status).toHaveText(/^Page 1 of \d+$/);
     const again = page.getByRole("button", { name: "Try again" }).first();
+    const bars = page.locator("[data-bars]");
     if (mode === "single") {
       await pause(page);
       await page.keyboard.press("ArrowLeft");
       await expect(status).toHaveText(/^Page 2 of \d+$/);
-    } else await again.scrollIntoViewIfNeeded();
+    } else {
+      // By hand, which hides the bars: they would cover the button on a phone.
+      await scrollStrip(page, 200);
+      await again.evaluate((button) => button.scrollIntoView({ block: "center" }));
+      await expect(bars).toHaveAttribute("data-bars", "hidden");
+    }
     await pause(page);
-    const bars = page.locator("[data-bars]");
     const shown = (await bars.getAttribute("data-bars")) ?? "";
     const before = (await status.textContent()) ?? "";
     await page.evaluate(() => sessionStorage.removeItem("panelarr-mock-broken-page"));

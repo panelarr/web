@@ -11,7 +11,7 @@ import type {
   WorkJoinedEvent,
 } from "./event-types";
 import { refreshPageLists } from "./page-lists";
-import { syncedPlace } from "./places";
+import { sendWaiting, syncedPlace } from "./places";
 
 /**
  * Which cached queries each server event makes stale: API path prefixes (the second part of
@@ -307,6 +307,8 @@ export class EventStream {
       refreshPageLists(this.queryClient);
     }
     this.connectedBefore = true;
+    // Reading that couldn't be saved, before the connection was lost or the app closed.
+    sendWaiting(this.queryClient);
   }
 
   private register(type: string): void {

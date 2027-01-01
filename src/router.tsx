@@ -19,7 +19,9 @@ export function createAppRouter(queryClient: QueryClient, history?: RouterHistor
     // Loaders prefetch into TanStack Query, which owns caching.
     defaultPreloadStaleTime: 0,
     defaultPendingComponent: () => <Loading />,
-    scrollRestoration: true,
+    // Not in the reader, which opens at the newest place read: Back and Forward would put its strips
+    // back to where they were in that history entry.
+    scrollRestoration: ({ location }) => !location.pathname.includes("/read/"),
     ...(history ? { history } : {}),
   });
 }

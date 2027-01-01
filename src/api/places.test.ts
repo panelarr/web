@@ -1,93 +1,218 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { QueryClient } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
+import { waitFor } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
+import { beforeEach, describe, expect, it } from "vitest";
+import { mockUrl } from "@/mocks/op";
+import { server } from "@/test/server";
+import { $api } from "./client";
 import { PAGE_LIST } from "./page-lists";
-import { forgetPlaces, lastPlace, notePlace, storedPlace, syncedPlace } from "./places";
+import { askPlaces, lastPlace, markPlaces, notePlace, sendPlace, sendWaiting, syncedPlace } from "./places";
+import { createQueryClient } from "./query-client";
 import type { components } from "./schema.gen";
 
 type ChapterPages = components["schemas"]["ChapterPages"];
 type Progress = components["schemas"]["ChapterProgress"];
 
-const list = { work_id: "w", chapter: { id: "c" } } as ChapterPages;
-const progress = (page: number, at: string, completed = false): Progress => ({
-  chapter_id: "c",
+const W = "0d5f6a7e-0000-4000-8000-000000000001";
+const C = "0d5f6a7e-0000-4000-8000-000000000002";
+const HOUR = 3_600_000;
+
+/** The server's word: its place in the chapter, by its own clock, and the pages saved there. */
+let theirs: Progress | undefined;
+let puts: number[];
+let online: boolean;
+let skew: number;
+
+const place = (page: number, at: number, completed = false): Progress => ({
+  chapter_id: C,
   page,
   pages: 16,
   completed,
-  updated_at: at,
+  updated_at: new Date(at).toISOString(),
 });
-const listed = progress(2, "2026-01-01T10:00:00Z");
-const key = ["get", PAGE_LIST, { params: { path: { chapter_id: "c" } } }];
+const list = (progress?: Progress) =>
+  ({ work_id: W, chapter: { id: C }, pages: Array(16).fill({}), ...(progress ? { progress } : {}) }) as ChapterPages;
 
-function setUp() {
-  const client = new QueryClient();
-  client.setQueryData(key, list);
+beforeEach(() => {
+  theirs = undefined;
+  puts = [];
+  online = true;
+  skew = 0;
+  server.use(
+    http.get(mockUrl("/works/{work_id}/progress"), () =>
+      online ? HttpResponse.json({ chapters: theirs ? [theirs] : [] }) : HttpResponse.error(),
+    ),
+    http.put(mockUrl("/chapters/{chapter_id}/progress"), async ({ request }) => {
+      if (!online) return HttpResponse.error();
+      const { page } = (await request.json()) as { page: number };
+      puts.push(page);
+      theirs = place(page, Date.now() + skew);
+      return HttpResponse.json(theirs);
+    }),
+  );
+});
+
+/** The app as opened by a user, with the chapter's page list kept from earlier. */
+function open(progress?: Progress, user = "u1") {
+  const client = createQueryClient();
+  client.setQueryData($api.queryOptions("get", "/me").queryKey, { user: { id: user } } as never);
+  if (progress !== undefined || user === "u1")
+    client.setQueryData(["get", PAGE_LIST, { params: { path: { chapter_id: C } } }], list(progress));
   return client;
 }
-const at = (client: QueryClient, said = listed) => lastPlace(client, "c", said)?.page;
-const unlisted = (client: QueryClient) => lastPlace(client, "c", undefined)?.page;
+type Client = ReturnType<typeof open>;
+const at = (client: Client) => lastPlace(client, C)?.page;
+const read = async (client: Client, page: number) => {
+  notePlace(client, list(), page);
+  await sendPlace(client, C);
+};
+const elsewhere = (page: number) => ({ work_id: W, chapter_id: C, page, completed: false });
 
-describe("the last place read", () => {
-  it("is the one read here, over a page list asked for before it", () => {
-    const client = setUp();
+describe("the newest place wins", () => {
+  it("the one read here, over a page list asked for before, also turning back", async () => {
+    const client = open(place(2, Date.now() - HOUR));
     expect(at(client)).toBe(2);
-    notePlace(client, list, { page: 10, pages: 16 });
+    await read(client, 10);
     expect(at(client)).toBe(10);
-    // Turning back is a place too.
-    notePlace(client, list, { page: 4, pages: 16 });
+    await read(client, 4);
     expect(at(client)).toBe(4);
+    expect(puts).toEqual([10, 4]);
   });
 
-  it("is the server's when that was read later", () => {
-    const client = setUp();
-    notePlace(client, list, { page: 10, pages: 16 });
-    storedPlace(client, progress(10, "2026-01-01T11:00:00Z"));
-    expect(at(client)).toBe(10);
-    expect(at(client, progress(13, "2026-01-01T12:00:00Z"))).toBe(13);
-  });
-
-  it("keeps a read chapter read, and marks it read at the last page", () => {
-    const client = setUp();
-    notePlace(client, list, { page: 15, pages: 16 });
-    notePlace(client, list, { page: 3, pages: 16 });
-    expect(lastPlace(client, "c", listed)?.completed).toBe(true);
-  });
-
-  it("isn't replaced by the answer to an earlier save", () => {
-    const client = setUp();
-    notePlace(client, list, { page: 10, pages: 16 });
-    storedPlace(client, progress(6, "2030-01-01T00:00:00Z"));
-    expect(at(client)).toBe(10);
-  });
-
-  it("is over once the chapter is marked, and the list is asked for again", () => {
-    for (const marked of [{ chapterIds: ["c"] }, { workId: "w" }]) {
-      const client = setUp();
-      notePlace(client, list, { page: 10, pages: 16 });
-      forgetPlaces(client, marked);
-      expect(unlisted(client)).toBeUndefined();
-      expect(client.getQueryData(key)).toBeUndefined();
+  it("whichever way this device's clock is off", async () => {
+    for (skew of [HOUR, -HOUR]) {
+      const client = open(place(2, Date.now() + skew - 1000));
+      await read(client, 10);
+      notePlace(client, list(), 11);
+      await askPlaces(client, W);
+      expect(at(client)).toBe(11);
+      await waitFor(() => expect(puts.at(-1)).toBe(11));
     }
   });
 
-  it("stays through the event of its own save", () => {
-    const client = setUp();
-    notePlace(client, list, { page: 10, pages: 16 });
-    syncedPlace(client, { work_id: "w", chapter_id: "c", page: 10, completed: false });
-    expect(at(client)).toBe(10);
-    expect(client.getQueryData(key)).toBeDefined();
+  it("read on while a save is on its way, that save's answer changes nothing", async () => {
+    skew = HOUR;
+    const client = open();
+    notePlace(client, list(), 10);
+    const sending = sendPlace(client, C);
+    notePlace(client, list(), 11);
+    await sending;
+    // A page list asked for again brings what was just saved.
+    client.setQueryData(["get", PAGE_LIST, { params: { path: { chapter_id: C } } }], list(theirs));
+    expect(at(client)).toBe(11);
   });
 
-  it("gives way to a save from elsewhere once the server has it, but not before", () => {
-    const client = setUp();
-    const elsewhere = { work_id: "w", chapter_id: "c", page: 13, completed: false };
-    notePlace(client, list, { page: 10, pages: 16 });
-    syncedPlace(client, elsewhere);
-    expect(at(client)).toBe(10);
-    storedPlace(client, progress(10, "2026-01-01T11:00:00Z"));
-    syncedPlace(client, elsewhere);
-    expect(at(client)).toBe(2);
-    expect(client.getQueryData(key)).toBeUndefined();
+  it("marks a chapter read at its last page, and keeps it read", () => {
+    const client = open();
+    notePlace(client, list(), 15);
+    notePlace(client, list(), 3);
+    expect(lastPlace(client, C)?.completed).toBe(true);
+  });
+
+  it("saves the same place once", async () => {
+    const client = open();
+    await read(client, 5);
+    await read(client, 5);
+    expect(puts).toEqual([5]);
+  });
+});
+
+describe("news from elsewhere", () => {
+  it("a later save there is taken at once, and nothing older is sent over it", async () => {
+    const client = open(place(2, Date.now() - HOUR));
+    await read(client, 5);
+    syncedPlace(client, elsewhere(5)); // its own, coming back
+    theirs = place(12, Date.now() + 10);
+    syncedPlace(client, elsewhere(12));
+    expect(at(client)).toBe(12);
+    await sendPlace(client, C, true); // the reader closes
+    await askPlaces(client, W);
+    expect(lastPlace(client, C)).toMatchObject({ page: 12, pages: 16 });
+    expect(puts).toEqual([5]);
+  });
+
+  it("the events of its own saves take nothing back, however late", async () => {
+    const client = open();
+    await read(client, 5);
+    await read(client, 6);
+    syncedPlace(client, elsewhere(5));
+    expect(at(client)).toBe(6);
+    syncedPlace(client, elsewhere(6));
+    expect(at(client)).toBe(6);
+  });
+
+  it("a chapter marked unread there is at its start, though no event says so", async () => {
+    const client = open(place(6, Date.now() - HOUR));
+    await read(client, 9);
+    theirs = undefined;
+    await askPlaces(client, W);
+    expect(lastPlace(client, C)).toMatchObject({ page: 0, completed: false });
+    expect(puts).toEqual([9]);
+  });
+
+  it("a mark made here counts at once", async () => {
+    const client = open(place(6, Date.now() - HOUR));
+    await read(client, 9);
+    markPlaces(client, W, [C], false);
+    expect(lastPlace(client, C)).toMatchObject({ page: 0, completed: false });
+    markPlaces(client, W, [C], true);
+    expect(lastPlace(client, C)?.completed).toBe(true);
+  });
+
+  it("an answer that was on its way while the user read on is out of date", async () => {
+    const client = open(place(2, Date.now() - HOUR));
+    theirs = place(2, Date.now() - HOUR);
+    const answer = askPlaces(client, W);
+    await read(client, 8);
+    await answer;
+    expect(at(client)).toBe(8);
+  });
+});
+
+describe("a place that couldn't be saved", () => {
+  it("is where the chapter opens, and is saved once the connection is back", async () => {
+    const client = open(place(2, Date.now() - HOUR));
+    online = false;
+    await read(client, 9);
+    expect(at(client)).toBe(9);
+    online = true;
+    sendWaiting(client);
+    await waitFor(() => expect(puts).toEqual([9]));
+    await waitFor(() => expect(Object.keys(localStorage)).toEqual([]));
+  });
+
+  it("outlives the app, for the same user only", async () => {
+    online = false;
+    await read(open(), 9);
+    online = true;
+    const other = open(undefined, "u2");
+    sendWaiting(other);
+    expect(at(other)).toBeUndefined();
+    const again = open();
+    expect(at(again)).toBe(9);
+    sendWaiting(again);
+    await waitFor(() => expect(puts).toEqual([9]));
+  });
+
+  it("gives way to a later one from another device", async () => {
+    const client = open();
+    online = false;
+    await read(client, 9);
+    online = true;
+    theirs = place(13, Date.now() + 10);
+    await askPlaces(client, W);
+    expect(at(client)).toBe(13);
+    expect(puts).toEqual([]);
+    expect(Object.keys(localStorage)).toEqual([]);
+  });
+
+  it("is sent by leaving, too", async () => {
+    const client = open();
+    online = false;
+    await read(client, 9);
+    online = true;
+    await sendPlace(client, C, true);
+    expect(puts).toEqual([9]);
   });
 });
