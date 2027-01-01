@@ -5,6 +5,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { QUIET_MS } from "@/api/library-refresh";
 import type { components } from "@/api/schema.gen";
 import { countsText, type UpdateRun } from "@/features/updates/runs";
 import { unifiedChapters } from "@/mocks/chapters";
@@ -110,7 +111,8 @@ describe("a view with a condition", () => {
     await waitFor(() => expect(titles()).toEqual(["The Lantern Keeper"]));
     const chapter = read("Iron Garden");
     emit("progress.synced", { work_id: workId("Iron Garden"), chapter_id: chapter.id, page: 0, completed: true });
-    await waitFor(() => expect(titles()).toEqual(["Iron Garden", "The Lantern Keeper"]));
+    // Read once events pause; what is new comes after the cards already there.
+    await waitFor(() => expect(titles()).toEqual(["The Lantern Keeper", "Iron Garden"]), { timeout: QUIET_MS + 3000 });
   });
 
   it("keeps it when another filter changes, without sending it again", async () => {

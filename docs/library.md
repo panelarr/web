@@ -5,6 +5,31 @@ The library page shows every work in the user's library, loaded whole (every pag
 A library of a few thousand works stays quick this way; filtering on the server would need the
 same rules written twice, so it waits until it's needed.
 
+## Keeping it up to date
+
+Reading on another device or in another tab, new chapters, downloads and bookmarks change the
+numbers on the cards (`src/api/library-refresh.ts`). The list is several large requests, so
+events don't ask for it one by one:
+
+| Event | The library |
+|---|---|
+| `progress.synced` | when another chapter is opened, or one is finished or marked; not at each page |
+| `chapters.new`, `chapter.downloaded`, `bookmarks.changed`, `work.updated` | gathered |
+| `import.finished` | gathered |
+| `library.changed`, `work.joined` | at once: which works are there changed |
+
+- **Gathered** means one read, 2 s after the events pause and 15 s after the first at the latest.
+- Events about a work that isn't in the library are left out.
+- While the library page isn't shown, or its tab is hidden, nothing is read: the list is marked
+  out of date and read when the page is next shown.
+- After the event connection was lost, everything is read again (events aren't replayed).
+- A page that is open keeps its cards in their order: new numbers show in place, works that
+  are gone or no longer pass the view's filters leave, and works that are new to it come at the
+  end. It is sorted afresh for another view, sort or search, and on the next visit.
+
+A read is one `GET /library` for each 200 works, and one `POST /library/matches` for a view
+with a condition.
+
 ## Saved views
 
 What the page shows is a **saved view**: a name and a definition (`LibraryViewDefinition` in

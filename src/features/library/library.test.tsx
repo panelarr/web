@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QUIET_MS } from "@/api/library-refresh";
 import type { components } from "@/api/schema.gen";
 import { SAVE_DELAY_MS, SAVE_TIMEOUT_MS } from "@/features/library/use-library-views";
 import { unifiedChapters } from "@/mocks/chapters";
@@ -719,6 +720,79 @@ describe("a view's filters, sort and display", () => {
     await userEvent.click(within(sheet).getByRole("checkbox", { name: "Started (1)" }));
     await router.navigate({ to: "/browse" });
     await waitFor(() => expect(savedView("Library")?.definition.filters).toEqual({ started: "include" }));
+  });
+});
+
+describe("reading on another device", () => {
+  /** How often the library's list was asked for. */
+  const countReads = () => {
+    const count = { reads: 0 };
+    server.use(
+      http.get(mockUrl("/library"), () => {
+        count.reads++;
+      }),
+    );
+    return count;
+  };
+  const entry = (title: string) => db().works.find((w) => w.title === title)?.id ?? "";
+  /** Reads all but the last chapter of a work, as another device does, and hears of it. */
+  const readElsewhere = (title: string) => {
+    const chapters = unifiedChapters(db(), entry(title), ctx.user.id).map((c) => c.chapter);
+    for (const chapter of chapters.slice(0, -1)) {
+      db().progress[ctx.user.id] = {
+        ...db().progress[ctx.user.id],
+        [chapter.id]: { chapter_id: chapter.id, page: 0, completed: true, updated_at: new Date().toISOString() },
+      };
+      emit("progress.synced", { work_id: entry(title), chapter_id: chapter.id, page: 0, completed: true });
+    }
+    return chapters.length;
+  };
+  const wait = { timeout: QUIET_MS + 3_000 };
+  const sleep = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+
+  it("changes the numbers after one request, and leaves every card where it was", async () => {
+    seedViews({ name: "Library", definition: { sort: "unread" } });
+    const count = countReads();
+    const { router } = await renderApp("/");
+    await screen.findByText("3 works");
+    const order = titles();
+    const first = order[0] ?? "";
+    const chapters = readElsewhere(first);
+    expect(chapters).toBeGreaterThan(2);
+    // Turning the pages of the last one: nothing the numbers show.
+    for (let page = 1; page < 10; page++) {
+      emit("progress.synced", { work_id: entry(first), chapter_id: "c", page, completed: false });
+    }
+    expect(count.reads).toBe(1);
+    await waitFor(
+      () => expect(within(card(first)).getByText("unread").parentElement).toHaveTextContent(/^1 unread$/),
+      wait,
+    );
+    expect(count.reads).toBe(2);
+    expect(titles()).toEqual(order);
+    // The next visit sorts by what is there now.
+    await router.navigate({ to: "/browse" });
+    await router.navigate({ to: "/" });
+    await waitFor(() => expect(titles()).not.toEqual(order));
+    expect(titles().at(-1)).toBe(first);
+  });
+
+  it("asks nothing while the library isn't shown, and once when it is", async () => {
+    seedViews({ name: "Library", definition: { sort: "unread" } });
+    const count = countReads();
+    const { router } = await renderApp("/");
+    await screen.findByText("3 works");
+    const first = titles()[0] ?? "";
+    await router.navigate({ to: "/browse" });
+    readElsewhere(first);
+    await sleep(QUIET_MS + 500);
+    expect(count.reads).toBe(1);
+    await router.navigate({ to: "/" });
+    await waitFor(() => expect(within(card(first)).getByText("unread").parentElement).toHaveTextContent(/^1 unread$/));
+    // Nothing is held from before it was left.
+    expect(titles().at(-1)).toBe(first);
+    await sleep(QUIET_MS + 500);
+    expect(count.reads).toBe(2);
   });
 });
 
