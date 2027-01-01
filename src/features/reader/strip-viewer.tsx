@@ -611,8 +611,8 @@ export function StripViewer({
   }, [firstShown, aheadTo, preload, pageItems, segments, urls]);
   useEffect(() => loaderRef.current?.want(wanted), [wanted]);
 
-  /** Most of a screen on or back, smoothly. */
-  const scrollScreen = (direction: 1 | -1) => {
+  /** Most of a screen on or back. */
+  const scrollScreen = (direction: 1 | -1, behavior: "smooth" | "auto") => {
     const element = container.current;
     if (!element) return;
     byHand.current = true;
@@ -620,7 +620,7 @@ export function StripViewer({
     // Moving from now on: pages arriving meanwhile must not set the position, which would end it.
     deferred.current.last = performance.now();
     // Through the virtualizer, so that it stops heading for the page the strip opened at.
-    virtualizer.scrollToOffset(element.scrollTop + direction * element.clientHeight * 0.8, { behavior: "smooth" });
+    virtualizer.scrollToOffset(element.scrollTop + direction * element.clientHeight * 0.8, { behavior });
   };
   const scrollScreenRef = useRef(scrollScreen);
   scrollScreenRef.current = scrollScreen;
@@ -628,7 +628,10 @@ export function StripViewer({
   // A scroll asked for from outside, read against the latest strip.
   const latest = useRef({ items, segments, position });
   latest.current = { items, segments, position };
-  // One asked for while the strip is still opening waits until it has.
+  // One asked for while the strip is still opening waits until it has. One asked for before the strip
+  // was there (the reader was still opening) happens at once: a smooth scroll takes a while to start,
+  // and the first correction for a page arriving meanwhile would end it where it was.
+  const early = useRef(scroll?.id);
   const done = useRef<number | undefined>(undefined);
   useEffect(() => {
     const element = container.current;
@@ -640,7 +643,7 @@ export function StripViewer({
       const chapter = segments[position.seg]?.chapter.id;
       const index = items.findIndex((item) => item.key === `${chapter}:${scroll.to}`);
       if (index >= 0) virtualizer.scrollToIndex(index, { align: "start" });
-    } else scrollScreenRef.current(scroll.to === "forward" ? 1 : -1);
+    } else scrollScreenRef.current(scroll.to === "forward" ? 1 : -1, scroll.id === early.current ? "auto" : "smooth");
   }, [scroll, width, virtualizer]);
 
   const virtualItems = virtualizer.getVirtualItems();
@@ -665,7 +668,7 @@ export function StripViewer({
         const rect = event.currentTarget.getBoundingClientRect();
         const y = (event.clientY - rect.top) / rect.height;
         if (settings.tapZones === "off" || (y > 1 / 3 && y < 2 / 3)) onMenu();
-        else scrollScreen(y < 1 / 3 ? -1 : 1);
+        else scrollScreen(y < 1 / 3 ? -1 : 1, "smooth");
       }}
     >
       <div className="relative mx-auto" style={{ height: virtualizer.getTotalSize(), width: width || "100%" }}>
