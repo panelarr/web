@@ -11,8 +11,9 @@ import { mockUrl, problem } from "@/mocks/op";
 import { DEFAULT_UPDATE_SETTINGS, runCounts } from "@/mocks/update-runs";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
+import { itemNote, type Reader } from "./reasons";
 import { applyRunEvent, keepEnd } from "./run-events";
-import { itemNote, LIST_REFRESH } from "./run-items";
+import { LIST_REFRESH } from "./run-items";
 import { conditionsText, countsText, percent, type UpdateRun } from "./runs";
 import { ANSWER_LIMIT } from "./use-run";
 
@@ -429,6 +430,66 @@ describe("the schedule, changed by another admin", () => {
   });
 });
 
+describe("why series couldn't be checked", () => {
+  /** The user's own run, every other line failed: each code in turn. */
+  function failures() {
+    resetDb("updating");
+    const own = run(0);
+    Object.assign(own, { total: 20, processed: 20, failEvery: 2, waitEvery: 0, state: "finished" });
+    return own.id;
+  }
+
+  it("counts the reasons and gives an admin the places to go", async () => {
+    await renderApp(`/updates/runs/${failures()}?state=failed`);
+    const reasons = await screen.findByRole("list", { name: "Why they failed" });
+    // "other" and the code the app doesn't know are the same to a person.
+    expect(within(reasons).getByText("Its chapters couldn't be fetched.", { exact: false })).toHaveTextContent(
+      "3 series:",
+    );
+    const list = await screen.findByRole("list", { name: "Series in this update" });
+    expect(within(list).getAllByRole("link", { name: /^Solvers/ })[0]).toHaveAttribute(
+      "href",
+      "/admin/network?tab=solvers",
+    );
+    expect(within(list).getAllByRole("link", { name: /^Admin → Sources/ }).length).toBeGreaterThan(0);
+  });
+
+  it("sends nobody else to an admin's pages", async () => {
+    const id = failures();
+    const user = db().users[0];
+    if (!user) throw new Error("no user");
+    user.role = "user";
+    user.grants.may_manage_matches = false;
+    await renderApp(`/updates/runs/${id}?state=failed`);
+    const list = await screen.findByRole("list", { name: "Series in this update" });
+    expect(within(list).getByText(/Only an admin can bring it back/)).toBeInTheDocument();
+    expect(within(list).queryByRole("link", { name: /^(Admin|Solvers)/ })).not.toBeInTheDocument();
+  });
+
+  it("gives a skipped line the server's text too, and both places for a source that is off", async () => {
+    resetDb("updating");
+    const own = run(0);
+    Object.assign(own, { total: 20, processed: 20, failEvery: 0, waitEvery: 0, state: "finished" });
+    await renderApp(`/updates/runs/${own.id}?state=skipped`);
+    const list = await screen.findByRole("list", { name: "Series in this update" });
+    expect(within(list).getByText("source unavailable")).toBeInTheDocument();
+    expect(within(list).getByRole("link", { name: /^Admin → Sources/ })).toHaveAttribute("href", "/admin/sources");
+    expect(within(list).getByRole("link", { name: /^Admin → Plugins/ })).toHaveAttribute("href", "/admin/plugins");
+  });
+
+  it("says a condition doesn't work, with the way to the settings for an admin", async () => {
+    resetDb("updating");
+    const skipped = runs().find((r) => r.expressionError);
+    await renderApp(`/updates/runs/${skipped?.id}`);
+    expect(await screen.findByText(/This update didn't start/)).toBeInTheDocument();
+    expect(screen.getByText(/What is wrong: unread is a number.*at character 1/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Correct it in Admin → Library updates" })).toHaveAttribute(
+      "href",
+      "/admin/schedule",
+    );
+  });
+});
+
 describe("the words", () => {
   const base = { match: "all", started: true, not_completed: true, auto_download: false } as const;
   const counts = {
@@ -480,10 +541,149 @@ describe("the words", () => {
     );
   });
 
-  it("explains a line", () => {
-    expect(itemNote({ state: "waiting" })).toMatch(/nothing you need to do/);
-    expect(itemNote({ state: "skipped", error: "source unavailable" })).toMatch(/turned off/);
-    expect(itemNote({ state: "queued" })).toBeUndefined();
+  const readers = {
+    admin: { admin: true, fixer: true },
+    fixer: { admin: false, fixer: true },
+    person: { admin: false, fixer: false },
+  } satisfies Record<string, Reader>;
+  type Who = keyof typeof readers;
+  type Advice = [text: string, ...links: string[]];
+
+  const LATER = "Panelarr tries again at a later update.";
+  const STILL = "Panelarr checks it again later by itself.";
+  const NOTHING: Advice = ["There is nothing you need to do."];
+  const choose = (lead: string): Record<Who, Advice> => ({
+    admin: [`${lead} choose another source on the series' page.`, "series"],
+    fixer: [`${lead} choose another source on the series' page.`, "series"],
+    person: [`${lead} an admin can add another source for the series.`],
+  });
+  const all = (advice: Advice): Record<Who, Advice> => ({ admin: advice, fixer: advice, person: advice });
+  const adminOnly = (admin: Advice, others: Advice): Record<Who, Advice> => ({
+    admin,
+    fixer: others,
+    person: others,
+  });
+  const other = {
+    what: "Its chapters couldn't be fetched.",
+    failed: LATER,
+    waiting: STILL,
+    todo: {
+      admin: ["If it keeps failing, open the series and check its sources.", "series"],
+      fixer: ["If it keeps failing, open the series and check its sources.", "series"],
+      person: ["If it keeps failing, an admin can check the series' sources."],
+    } satisfies Record<Who, Advice>,
+  };
+
+  /** Every code: what happened, what Panelarr does by itself, and what each reader can do. */
+  const table: Record<string, { what: string; failed: string; waiting: string; todo: Record<Who, Advice> }> = {
+    rate_limited: {
+      what: "The source asked Panelarr to slow down.",
+      failed: LATER,
+      waiting: STILL,
+      todo: all(NOTHING),
+    },
+    unreachable: {
+      what: "The source is down or didn't answer in time.",
+      failed: LATER,
+      waiting: STILL,
+      todo: choose("There is nothing to do for now. If it goes on for days,"),
+    },
+    challenge: {
+      what: "The source's site asks for proof that a person is visiting.",
+      failed: "Such checks often stop after a while, and Panelarr tries again by itself.",
+      waiting: `Such checks often stop after a while. ${STILL}`,
+      todo: adminOnly(
+        ["If it goes on, set up or test a solver in Admin → Network.", "solvers"],
+        ["If it goes on, an admin can set up a service that answers such checks."],
+      ),
+    },
+    refused: {
+      what: "The source refused the request or asks for a login.",
+      failed: "This is often a short block, and Panelarr tries again by itself.",
+      waiting: `This is often a short block. ${STILL}`,
+      todo: adminOnly(
+        ["If it goes on, check the source's settings in Admin → Sources.", "sources"],
+        ["If it goes on, an admin can check the source's settings."],
+      ),
+    },
+    gone: {
+      what: "The source no longer has this series, or the source itself was removed.",
+      failed: "Panelarr looks again at a later update.",
+      waiting: STILL,
+      todo: choose("If it stays like this,"),
+    },
+    unsupported: {
+      what: "The source can't do this the way it is set up.",
+      failed: "Trying again is unlikely to help.",
+      waiting: "Panelarr still checks it again later by itself, but that is unlikely to help.",
+      todo: {
+        ...choose("To read on,"),
+        admin: ["Change its settings in Admin → Sources, or use another source.", "sources"],
+      },
+    },
+    source_off: {
+      what: "The source or its plugin is turned off, or the source is no longer installed.",
+      failed: "Updates check the series there again once the source is back.",
+      waiting: "Panelarr checks it again later by itself, which works once the source is back.",
+      todo: adminOnly(
+        [
+          "Turn the source on in Admin → Sources. If its plugin is off or the source isn't installed, see to that in Admin → Plugins.",
+          "sources",
+          "plugins",
+        ],
+        ["Only an admin can bring it back."],
+      ),
+    },
+    not_attached: {
+      what: "This source was taken off the series during the update.",
+      failed: "",
+      waiting: "",
+      todo: all(NOTHING),
+    },
+    other,
+    added_later: other,
+  };
+
+  const lines = Object.entries(table).flatMap(([code, row]) =>
+    (Object.keys(readers) as Who[]).map((who) => [code, who, row] as const),
+  );
+
+  it.each(lines)("says what to do: %s, read by %s", (code, who, row) => {
+    const [todo, ...links] = row.todo[who];
+    const note = (state: "failed" | "waiting" | "skipped" | "queued") =>
+      itemNote({ state, error: "x", error_code: code }, readers[who]);
+    const expected = (again: string) => ({
+      text: [row.what, again, todo].filter(Boolean).join(" "),
+      ...(links.length ? { links } : {}),
+    });
+    expect(note("failed")).toEqual(expected(row.failed));
+    // The same advice while it waits: only when it is tried again is said differently.
+    expect(note("waiting")).toEqual(expected(row.waiting));
+    expect(note("skipped")).toEqual(expected(row.failed));
+    expect(note("queued")).toEqual({ text: `${row.what} Panelarr tries again by itself.` });
+  });
+
+  it.each(Object.keys(readers) as Who[])("explains a line without an error, read by %s", (who) => {
+    const note = (state: "failed" | "waiting" | "skipped" | "queued" | "done") => itemNote({ state }, readers[who]);
+    expect(note("waiting")).toEqual({
+      text: "Waits for its source, which keeps failing, or for its turn. Panelarr checks it later by itself.",
+    });
+    expect(note("skipped")).toEqual({ text: "There was nothing to check." });
+    expect(note("queued")).toBeUndefined();
+    expect(note("done")).toBeUndefined();
+    // An older server sends no code with a failure.
+    expect(itemNote({ state: "failed", error: "x" }, readers[who])?.text).toContain(other.what);
+  });
+
+  it("says why a skipped run checked nothing", () => {
+    const value: UpdateRun = {
+      ...running,
+      state: "skipped",
+      started_at: "2026-12-31T10:00:00Z",
+      counts,
+      expression_error: { message: "no such value" },
+    };
+    expect(countsText(value)).toMatch(/condition .* can't be used/);
   });
 
   it("keeps a run's end", () => {

@@ -3,6 +3,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { isApiError } from "@/api/errors";
+import { useIsAdmin } from "@/auth/session";
 import { EmptyState, ErrorAlert, Loading, PageHeader } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { RunProgress } from "@/features/updates/run-card";
@@ -21,6 +22,30 @@ function started(run: UpdateRun): string {
   const by = run.trigger === "schedule" ? " on schedule" : run.started_by ? ` by ${run.started_by}` : "";
   const finished = run.finished_at ? ` Ended ${formatDateTime(run.finished_at)}.` : "";
   return `Started ${formatDateTime(run.started_at)}${by}.${finished}`;
+}
+
+/** A scheduled update that didn't start because its condition no longer works. */
+function BrokenCondition({ error }: { error: NonNullable<UpdateRun["expression_error"]> }) {
+  const admin = useIsAdmin();
+  return (
+    <div className="grid gap-1 rounded-xl border bg-card p-4 text-sm [overflow-wrap:anywhere]">
+      <p>
+        This update didn't start. Panelarr tries again at the next scheduled time, but skips it until the condition is
+        corrected or removed. Updates of everything aren't affected.
+      </p>
+      <p className="text-muted-foreground">
+        What is wrong: {error.message}
+        {error.position ? ` (at character ${formatNumber(error.position)})` : ""}
+      </p>
+      {admin ? (
+        <Link to="/admin/schedule" className="w-fit py-1 underline underline-offset-4">
+          Correct it in Admin → Library updates
+        </Link>
+      ) : (
+        <p>Only an admin can correct it.</p>
+      )}
+    </div>
+  );
 }
 
 function RunPage() {
@@ -67,6 +92,7 @@ function Run({ run, stale }: { run: UpdateRun; stale: string | undefined }) {
       <PageHeader title={runTitle(run)} description={started(run)} />
       <div className="mb-6 grid gap-3">
         <RunProgress run={run} stale={stale} heading={false} />
+        {run.expression_error ? <BrokenCondition error={run.expression_error} /> : null}
         {run.kind === "reading" && run.conditions ? (
           <p className="text-sm text-muted-foreground">
             What it checks:{" "}

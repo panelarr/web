@@ -207,6 +207,8 @@ export class EventStream {
   private source: EventSource | undefined;
   private connectedBefore = false;
   private retryMs = MIN_RETRY_MS;
+  /** The chapter last read and whether it was finished, from `progress.synced`. */
+  private lastRead: string | undefined;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private batchTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly pending = new Set<string>();
@@ -250,6 +252,18 @@ export class EventStream {
     this.source = undefined;
     this.connectedBefore = false;
     this.retryMs = MIN_RETRY_MS;
+    this.lastRead = undefined;
+  }
+
+  /**
+   * Whether progress changed what the library shows: a chapter opened, finished or marked.
+   * Reading on within one comes every few seconds, and the whole library isn't read for that.
+   */
+  private readingMoved({ chapter_id, completed }: Partial<EventMap["progress.synced"]>): boolean {
+    const read = chapter_id === undefined ? undefined : `${chapter_id}:${completed}`;
+    const moved = read === undefined || read !== this.lastRead;
+    this.lastRead = read;
+    return moved;
   }
 
   /** Calls `listener` for every event of `type`. Returns the unsubscribe function. */
@@ -274,6 +288,9 @@ export class EventStream {
     }
     PATCHES[type as EventType]?.(this.queryClient, data as never);
     for (const prefix of INVALIDATIONS[type as EventType] ?? []) this.pending.add(prefix);
+    if (type === "progress.synced" && this.readingMoved(data as EventMap["progress.synced"])) {
+      this.pending.add("library-index");
+    }
     const target = TARGETED[type as EventType]?.(data as never);
     if (target) this.pendingTargets.set(target.key, target.matches);
     if ((this.pending.size > 0 || this.pendingTargets.size > 0) && this.batchTimer === undefined) {

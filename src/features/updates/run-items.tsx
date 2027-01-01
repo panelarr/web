@@ -7,11 +7,13 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
 import { MANUAL } from "@/api/events";
 import type { components } from "@/api/schema.gen";
+import { useMe } from "@/auth/session";
 import { ErrorAlert, Loading } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { VirtualList } from "@/components/virtual-list";
 import { Cover } from "@/features/catalog/cover";
 import { cn } from "@/lib/utils";
+import { itemNote, type Place, type Reader, reasonCode, reasonTitle } from "./reasons";
 import { ITEM_STATE, type ItemState, plural, type UpdateRun } from "./runs";
 
 type Item = components["schemas"]["UpdateRunItem"];
@@ -35,26 +37,59 @@ const TONE: Record<ItemState, string> = {
   cancelled: "text-muted-foreground",
 };
 
-/** What happened and what there is to do, in words. The server's own text is under Details. */
-export function itemNote(item: Pick<Item, "state" | "error">): string | undefined {
-  switch (item.state) {
-    case "failed":
-      return "Its chapters couldn't be fetched. The next update tries again; if it keeps failing, open the series and check its sources.";
-    case "queued":
-      return item.error ? "The last try failed. It is tried again by itself." : undefined;
-    case "waiting":
-      return "Waits for its source, which keeps failing, or for its turn. It is checked later; there is nothing you need to do.";
-    case "skipped":
-      if (item.error === "not attached") return "Nothing to check: this source is no longer attached to the series.";
-      if (item.error === "source unavailable") return "Nothing to check: the source is turned off or no longer listed.";
-      return "There was nothing to check.";
-    default:
-      return undefined;
+const LINK = "w-fit py-1 text-sm underline underline-offset-4";
+
+/** Where the next step of a line is taken. */
+function PlaceLink({ place, item }: { place: Place; item: Item }) {
+  const about = <span className="sr-only">: {item.work_title}</span>;
+  if (place === "series") {
+    return (
+      <Link to="/works/$workId" params={{ workId: item.work_id }} search={{ tab: "sources" }} className={LINK}>
+        Its sources{about}
+      </Link>
+    );
   }
+  if (place === "sources") {
+    return (
+      <Link to="/admin/sources" className={LINK}>
+        Admin → Sources{about}
+      </Link>
+    );
+  }
+  return place === "plugins" ? (
+    <Link to="/admin/plugins" className={LINK}>
+      Admin → Plugins{about}
+    </Link>
+  ) : (
+    <Link to="/admin/network" search={{ tab: "solvers" }} className={LINK}>
+      Solvers{about}
+    </Link>
+  );
 }
 
-function ItemRow({ item }: { item: Item }) {
-  const note = itemNote(item);
+/** How often each reason occurs, when that says more than the lines do one by one. */
+function Reasons({ items }: { items: Item[] }) {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const title = reasonTitle(reasonCode(item.error_code));
+    counts.set(title, (counts.get(title) ?? 0) + 1);
+  }
+  if (counts.size === items.length) return null;
+  return (
+    <ul aria-label="Why they failed" className="mb-2 grid gap-1 text-sm">
+      {[...counts]
+        .sort(([, a], [, b]) => b - a)
+        .map(([title, count]) => (
+          <li key={title}>
+            <span className="font-medium tabular-nums">{plural(count, "series", "series")}:</span> {title}
+          </li>
+        ))}
+    </ul>
+  );
+}
+
+function ItemRow({ item, reader }: { item: Item; reader: Reader }) {
+  const note = itemNote(item, reader);
   return (
     <div className="flex gap-3 border-b py-3 [overflow-wrap:anywhere]">
       <Cover url={item.work_cover_url} title={item.work_title} className="w-10 shrink-0 self-start rounded" />
@@ -74,8 +109,15 @@ function ItemRow({ item }: { item: Item }) {
             .filter(Boolean)
             .join(" · ")}
         </p>
-        {note ? <p className="text-sm">{note}</p> : null}
-        {item.error && item.state !== "skipped" ? (
+        {note ? <p className="text-sm">{note.text}</p> : null}
+        {note?.links ? (
+          <div className="flex flex-wrap gap-x-4">
+            {note.links.map((place) => (
+              <PlaceLink key={place} place={place} item={item} />
+            ))}
+          </div>
+        ) : null}
+        {item.error ? (
           <details className="text-xs text-muted-foreground">
             <summary className="w-fit cursor-pointer py-1 underline underline-offset-4">
               Details<span className="sr-only"> of {item.work_title}</span>
@@ -91,6 +133,9 @@ function ItemRow({ item }: { item: Item }) {
 /** The series of a run, a page at a time, followed while it goes on. */
 export function RunItems({ run, state }: { run: UpdateRun; state: ItemState | undefined }) {
   const queryClient = useQueryClient();
+  const { user } = useMe();
+  const admin = user.role === "admin";
+  const reader: Reader = { admin, fixer: admin || user.grants.may_manage_matches };
   const queryKey = ["update-items", run.id, state ?? "all"] as const;
   const list = useInfiniteQuery({
     queryKey,
@@ -164,13 +209,15 @@ export function RunItems({ run, state }: { run: UpdateRun; state: ItemState | un
               : "No series to show."}
         </p>
       ) : null}
+      {/* Counted only when every failed line is here. */}
+      {state === "failed" && !list.hasNextPage ? <Reasons items={items} /> : null}
       {items.length > 0 ? (
         <VirtualList
           label="Series in this update"
           items={items}
           getKey={(item) => item.series_id}
           estimateSize={88}
-          renderItem={(item) => <ItemRow item={item} />}
+          renderItem={(item) => <ItemRow item={item} reader={reader} />}
         />
       ) : null}
       {list.hasNextPage ? (

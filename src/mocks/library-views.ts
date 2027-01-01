@@ -6,6 +6,7 @@ import { HttpResponse } from "msw";
 import type { components } from "@/api/schema.gen";
 import { commit, db, type MockDb, type MockLibraryView, newId } from "./db";
 import { emit } from "./events";
+import { expressionFault, expressionRefused } from "./expressions";
 import { type MockOperation, op, problem } from "./op";
 
 type S = components["schemas"];
@@ -38,6 +39,7 @@ export function definitionProblem(raw: unknown): [string, string] | undefined {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return ["definition", "required"];
   const d = raw as Record<string, unknown>;
   const allowed = [
+    "expression",
     "filters",
     "types",
     "statuses",
@@ -92,6 +94,21 @@ export function definitionProblem(raw: unknown): [string, string] | undefined {
   return undefined;
 }
 
+/** The server's answer to a definition it can't keep; undefined when it can. */
+function refusal(definition: unknown): Response | undefined {
+  const bad = definitionProblem(definition);
+  if (bad) return invalid(...bad);
+  const { expression } = definition as S["LibraryViewDefinition"];
+  const fault = expression ? expressionFault(expression) : undefined;
+  return fault && expressionRefused("definition.expression", fault);
+}
+
+/** What is stored: a missing `expression` keeps the one there, an empty one removes it. */
+function stored(definition: S["LibraryViewDefinition"], before?: S["LibraryViewDefinition"]) {
+  const { expression = before?.expression, ...rest } = definition;
+  return expression ? { ...rest, expression } : rest;
+}
+
 /** A user's views in their order (sessions saved before views existed have none). */
 export function viewsOf(d: MockDb, userId: string): MockLibraryView[] {
   d.libraryViews ??= [];
@@ -138,8 +155,8 @@ export function libraryViewOperations(requireUser: () => S["User"] | Response): 
       const body = (await request.json()) as Partial<S["CreateLibraryViewRequest"]>;
       const name = nameProblem(body.name);
       if (typeof name !== "string") return invalid(...name);
-      const bad = definitionProblem(body.definition);
-      if (bad) return invalid(...bad);
+      const refused = refusal(body.definition);
+      if (refused) return refused;
       const d = db();
       const mine = viewsOf(d, user.id);
       if (mine.length >= MAX_VIEWS) return problem(409, "view_limit", "Conflict", `at most ${MAX_VIEWS} views`);
@@ -152,7 +169,7 @@ export function libraryViewOperations(requireUser: () => S["User"] | Response): 
         name,
         position: mine.length,
         default: isDefault,
-        definition: body.definition as S["LibraryViewDefinition"],
+        definition: stored(body.definition as S["LibraryViewDefinition"]),
         created_at: now(),
         updated_at: now(),
       };
@@ -193,10 +210,8 @@ export function libraryViewOperations(requireUser: () => S["User"] | Response): 
         if (typeof checked !== "string") return invalid(...checked);
         name = checked;
       }
-      if (body.definition !== undefined) {
-        const bad = definitionProblem(body.definition);
-        if (bad) return invalid(...bad);
-      }
+      const refused = body.definition === undefined ? undefined : refusal(body.definition);
+      if (refused) return refused;
       const mine = viewsOf(db(), user.id);
       const view = mine.find((v) => v.id === params.id);
       if (!view) return notFound();
@@ -210,7 +225,7 @@ export function libraryViewOperations(requireUser: () => S["User"] | Response): 
       }
       if (name !== undefined && taken(mine, name, view.id)) return nameTaken();
       if (name !== undefined) view.name = name;
-      if (body.definition !== undefined) view.definition = body.definition;
+      if (body.definition !== undefined) view.definition = stored(body.definition, view.definition);
       if (body.default === true) for (const v of mine) v.default = v.id === view.id;
       view.updated_at = now();
       changed(view.id);
