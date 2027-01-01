@@ -54,6 +54,9 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${formatNum
 /** "12 of 80 series checked · 3 new chapters · 1 failed · 2 waiting". */
 export function countsText(run: UpdateRun): string {
   const { counts: c, state } = run;
+  if (state === "skipped" && run.expression_error) {
+    return "Nothing was checked: the condition for what's being read can't be used.";
+  }
   if (state === "skipped") return "Nothing was checked: another update for everyone was going on.";
   if (c.total === 0) return "There was nothing to check.";
   return [
@@ -92,5 +95,10 @@ export function conditionsText(c: Conditions, who: "you" | "anyone"): string {
   else if (c.not_completed) parts.push(`series ${open}`);
   if (c.auto_download) parts.push("series whose new chapters are downloaded automatically");
   const text = parts.join(", and ");
-  return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}.` : "Nothing.";
+  const sentence = text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}.` : "";
+  // Only admins are sent the expression. For others, with everything else off, it alone chooses.
+  if (!c.expression) return sentence || "Series that an admin's condition selects.";
+  return sentence
+    ? `${sentence} Of those, only series for which ${c.expression} is true.`
+    : `Series for which ${c.expression} is true.`;
 }

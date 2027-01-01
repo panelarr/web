@@ -62,6 +62,11 @@ export const UPDATED_WITHIN = [1, 3, 7, 14, 30, 90] as const;
  */
 export interface LibraryView {
   q?: string | undefined;
+  /**
+   * A condition the server works out (docs/expressions.md in the server). "" is one that was
+   * just removed: saving it removes it there, while leaving the key out keeps what is stored.
+   */
+  expression?: string | undefined;
   filters: Partial<Record<Filter, FilterMode>>;
   /** Only works of these types (empty: any). */
   types: readonly string[];
@@ -117,6 +122,7 @@ export function fromDefinition(definition: ViewDefinition | undefined): LibraryV
   }
   const days = d.updated_within_days;
   return {
+    ...(typeof d.expression === "string" ? { expression: d.expression } : {}),
     filters,
     types: strings(d.types),
     statuses: strings(d.statuses),
@@ -137,6 +143,7 @@ export function toDefinition(view: LibraryView): ViewDefinition {
     (Object.keys(FILTERS) as Filter[]).flatMap((f) => (view.filters[f] ? [[f, view.filters[f]]] : [])),
   );
   return {
+    ...(view.expression !== undefined ? { expression: view.expression } : {}),
     ...(Object.keys(filters).length > 0 ? { filters } : {}),
     ...(view.types.length > 0 ? { types: [...view.types] } : {}),
     ...(view.statuses.length > 0 ? { statuses: [...view.statuses] } : {}),
@@ -153,20 +160,21 @@ export function toDefinition(view: LibraryView): ViewDefinition {
   };
 }
 
-/** How many of the view's filters narrow the library (filters, types, statuses, ratings, updated within). */
+/** How many of the view's filters narrow the library (filters, types, statuses, ratings, updated within, condition). */
 export function activeFilters(view: LibraryView): number {
   return (
     Object.keys(view.filters).length +
     (view.types.length > 0 ? 1 : 0) +
     (view.statuses.length > 0 ? 1 : 0) +
     (view.contentRatings.length > 0 ? 1 : 0) +
-    (view.updatedWithinDays ? 1 : 0)
+    (view.updatedWithinDays ? 1 : 0) +
+    (view.expression ? 1 : 0)
   );
 }
 
 /** The view with nothing filtered out (its sort and display kept). */
 export function withoutFilters(view: LibraryView): LibraryView {
-  const { updatedWithinDays: _, ...rest } = view;
+  const { updatedWithinDays: _, expression: __, ...rest } = view;
   return { ...rest, filters: {}, types: [], statuses: [], contentRatings: [] };
 }
 
@@ -225,15 +233,22 @@ export function matchesView(entry: LibraryEntry, view: LibraryView, now: number 
   return true;
 }
 
-/** The entries to show: searched, filtered, then sorted. */
+/**
+ * The entries to show: searched, filtered, then sorted. `matches` are the works the view's
+ * condition is true for, as the server answered; without it the condition isn't applied.
+ */
 export function viewLibrary(
   entries: readonly LibraryEntry[],
   view: LibraryView,
   now: number = Date.now(),
+  matches?: ReadonlySet<string>,
 ): LibraryEntry[] {
   const q = view.q?.trim().toLowerCase();
   const shown = entries.filter(
-    (entry) => (!q || entry.work.title.toLowerCase().includes(q)) && matchesView(entry, view, now),
+    (entry) =>
+      (!q || entry.work.title.toLowerCase().includes(q)) &&
+      (!matches || matches.has(entry.work.id)) &&
+      matchesView(entry, view, now),
   );
   shown.sort(SORTERS[view.sort]);
   return view.reverse ? shown.reverse() : shown;

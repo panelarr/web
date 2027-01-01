@@ -12,6 +12,8 @@ import { label, STATUS_LABELS, TYPE_LABELS } from "@/features/catalog/labels";
 import type { LibraryEntry } from "@/features/catalog/library-index";
 import { useIsDesktop } from "@/hooks/use-media-query";
 import { cn } from "@/lib/utils";
+import { ConditionSection } from "./condition-section";
+import { useExpressionSupport } from "./expressions";
 import {
   ADULT,
   type Ceiling,
@@ -50,6 +52,7 @@ export function LibrarySheet({
   isDefault,
   onChange,
   onReset,
+  condition,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -65,8 +68,18 @@ export function LibrarySheet({
   onChange: (change: Partial<LibraryView>) => void;
   /** Puts the view back to the defaults; undefined when it can't be (nothing saved yet). */
   onReset?: (() => void) | undefined;
+  /** The view's condition: the saved one, what was typed, and whether its part is open. */
+  condition: {
+    saved: string;
+    draft: string | undefined;
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    onDraft: (text: string | undefined) => void;
+  };
 }) {
   const desktop = useIsDesktop();
+  // A server from before expressions gets no field for them.
+  const conditions = useExpressionSupport(open);
   const counts = useMemo(() => filterCounts(entries), [entries]);
   const types = useMemo(() => valuesIn(entries, "type", view.types), [entries, view.types]);
   const statuses = useMemo(() => valuesIn(entries, "status", view.statuses), [entries, view.statuses]);
@@ -183,6 +196,13 @@ export function LibrarySheet({
                 days={view.updatedWithinDays}
                 onChange={(updatedWithinDays) => onChange({ updatedWithinDays })}
               />
+              {conditions ? (
+                <ConditionSection
+                  {...condition}
+                  total={entries.length}
+                  onSave={(expression) => onChange({ expression })}
+                />
+              ) : null}
             </TabsContent>
             <TabsContent value="sort">
               <fieldset className="grid gap-1">

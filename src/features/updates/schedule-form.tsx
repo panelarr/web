@@ -14,19 +14,26 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ExpressionField } from "@/features/library/expression-field";
+import { UPDATE_EXAMPLES, useExpressionCheck, useExpressionSupport } from "@/features/library/expressions";
 import { conditionsText, plural } from "./runs";
 import { statusOptions } from "./use-run";
 
 type Settings = components["schemas"]["UpdateSettings"];
 type Kind = "reading" | "full";
 
-const settingsOptions = () => $api.queryOptions("get", "/system/updates/settings");
+const DOCS = "https://github.com/panelarr/server/blob/main/docs/expressions.md#in-the-conditions-of-an-update";
+
+// With the same `{}` as the page's query: without it the key differs, and a saved answer is lost.
+const settingsOptions = () => $api.queryOptions("get", "/system/updates/settings", {});
 
 /** The intervals as typed: a field being edited may hold anything. */
 type Hours = Record<Kind, string>;
 
 /** What the form holds. */
 interface Draft {
+  /** The condition as typed; "" for none. */
+  expression: string;
   conditions: Settings["conditions"];
   enabled: Record<Kind, boolean>;
   hours: Hours;
@@ -34,6 +41,7 @@ interface Draft {
 
 const toDraft = ({ conditions, reading, full }: Settings): Draft => ({
   conditions,
+  expression: conditions.expression ?? "",
   enabled: { reading: reading.enabled, full: full.enabled },
   hours: { reading: String(reading.interval_hours), full: String(full.interval_hours) },
 });
@@ -45,6 +53,7 @@ function rebase(draft: Draft, from: Draft, to: Draft): Draft {
   const [a, b] = [from.conditions, to.conditions];
   const both = <T,>(pick: (d: Draft) => T) => keep(pick(draft), pick(from), pick(to));
   return {
+    expression: both((d) => d.expression),
     conditions: {
       match: keep(c.match, a.match, b.match),
       started: keep(c.started, a.started, b.started),
@@ -89,10 +98,19 @@ export function ScheduleForm({ saved }: { saved: Settings }) {
   if (seen !== saved) {
     setSeen(saved);
     const [from, to] = [toDraft(seen), toDraft(saved)];
-    setDraft(rebase(draft, from, to));
-    setChanged(!same(draft, from));
+    const next = rebase(draft, from, to);
+    setDraft(next);
+    // Only when something was saved meanwhile, and what was edited here still differs from it:
+    // the answer to this form's own save is no news.
+    if (!same(from, to)) setChanged(!same(next, to));
   }
-  const { conditions: c, enabled, hours } = draft;
+  const { conditions: c, enabled, hours, expression } = draft;
+  // A server from before expressions gets no field for them.
+  const conditions = useExpressionSupport(true);
+  const check = useExpressionCheck(expression, conditions === true);
+  const stored = saved.conditions.expression ?? "";
+  const edited = conditions === true && expression !== stored;
+  const [advanced, setAdvanced] = useState(() => stored !== "");
   const setConditions = (conditions: Settings["conditions"]) => setDraft({ ...draft, conditions });
   const save = $api.useMutation("put", "/system/updates/settings", {
     onSuccess: (answer) => {
@@ -102,23 +120,41 @@ export function ScheduleForm({ saved }: { saved: Settings }) {
       toast.success("Saved.");
     },
   });
-  const none = !c.started && !c.not_completed && !c.auto_download;
+  // The condition alone can choose.
+  const which = conditions === true ? expression : stored;
+  const none = !c.started && !c.not_completed && !c.auto_download && which.trim() === "";
+  // What is wrong with the saved one, as long as it is the one shown.
+  const broken = edited ? undefined : saved.expression_error;
   // A schedule that is off keeps its saved interval, whatever its field holds.
+  // The condition is sent only when it was changed ("" removes it): left out, the server keeps it.
+  const { expression: _, ...booleans } = c;
   const next: Settings = {
-    conditions: c,
+    conditions: edited ? { ...booleans, expression: which.trim() ? which : "" } : booleans,
     reading: { enabled: enabled.reading, interval_hours: interval("reading") },
     full: { enabled: enabled.full, interval_hours: interval("full") },
   };
   function interval(kind: Kind) {
     return hoursError(hours[kind]) ? saved[kind].interval_hours : Number(hours[kind]);
   }
-  const invalid = none || (["reading", "full"] as const).some((k) => enabled[k] && hoursError(hours[k]));
+  // One the server couldn't check (a lost connection) is left to it to refuse.
+  const unchecked = edited && which.trim() !== "" && (check.state === "invalid" || check.state === "checking");
+  const invalid = none || unchecked || (["reading", "full"] as const).some((k) => enabled[k] && hoursError(hours[k]));
+  // The sentence below is read out when it changes, so it names a condition only once the server
+  // took it, or couldn't be asked: not each letter typed, nor a mistake as if it counted.
+  const taken = !edited || check.state === "ok" || check.state === "failed";
+  const [accepted, setAccepted] = useState(stored);
+  if (taken && accepted !== which) setAccepted(which);
+  const summarised = which.trim() === "" ? "" : (taken ? which : accepted).trim();
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!invalid && !save.isPending) save.mutate({ body: next });
+    if (invalid || save.isPending) return;
+    // The form shows what is sent, so that the saved answer doesn't differ from it.
+    const sent = { reading: String(next.reading.interval_hours), full: String(next.full.interval_hours) };
+    setDraft({ ...draft, expression: which.trim() ? expression : "", hours: sent });
+    save.mutate({ body: next });
   };
 
-  const check = (key: string, label: string, checked: boolean, onChange: (on: boolean) => void, help?: string) => (
+  const tick = (key: string, label: string, checked: boolean, onChange: (on: boolean) => void, help?: string) => (
     <div className="flex items-start gap-3">
       <Checkbox
         id={`${id}-${key}`}
@@ -138,10 +174,10 @@ export function ScheduleForm({ saved }: { saved: Settings }) {
     </div>
   );
   const condition = (key: "started" | "not_completed" | "auto_download", label: string, help: string) =>
-    check(key, label, c[key], (on) => setConditions({ ...c, [key]: on }), help);
+    tick(key, label, c[key], (on) => setConditions({ ...c, [key]: on }), help);
   const schedule = (kind: Kind, label: string) => (
     <div className="grid gap-2">
-      {check(kind, label, enabled[kind], (on) => setDraft({ ...draft, enabled: { ...enabled, [kind]: on } }))}
+      {tick(kind, label, enabled[kind], (on) => setDraft({ ...draft, enabled: { ...enabled, [kind]: on } }))}
       <Field
         label={`Hours between ${kind === "reading" ? "updates of what's being read" : "updates of everything"}`}
         error={enabled[kind] ? hoursError(hours[kind]) : undefined}
@@ -204,8 +240,72 @@ export function ScheduleForm({ saved }: { saved: Settings }) {
           {condition(
             "auto_download",
             "Also automatic downloads",
-            "Series whose new chapters are downloaded automatically, whatever the other two say.",
+            `Series whose new chapters are downloaded automatically, whatever the other two say.${
+              conditions === true && which.trim() ? " The condition below applies to these too." : ""
+            }`,
           )}
+          {conditions === true ? (
+            <details className="min-w-0" open={advanced} onToggle={(e) => setAdvanced(e.currentTarget.open)}>
+              <summary className="cursor-pointer rounded-md py-1 text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                Advanced: a condition{stored ? " (in use)" : ""}
+              </summary>
+              {advanced ? (
+                <div className="grid gap-2 pt-3">
+                  <ExpressionField
+                    label="Must be true as well"
+                    examples={UPDATE_EXAMPLES}
+                    hint={
+                      <>
+                        <p className="pb-1 text-sm text-foreground">
+                          {enabled.full
+                            ? "Series this leaves out aren't checked by the frequent update. Their new chapters are found only by the full update."
+                            : "Series this leaves out aren't checked by the frequent update, and the full update is off, so their new chapters won't be found."}
+                        </p>
+                        The condition looks at everybody's reading: it is asked for each person who has a series, with
+                        their own numbers, so trying one can tell you how far somebody has read.{" "}
+                        <a className="underline underline-offset-4" href={DOCS} target="_blank" rel="noreferrer">
+                          Conditions in updates<span className="sr-only"> (opens a new tab)</span>
+                        </a>
+                      </>
+                    }
+                    value={expression}
+                    onChange={(text) => setDraft({ ...draft, expression: text })}
+                    check={check}
+                    problem={broken}
+                    counted={(count) =>
+                      count === 0 ? (
+                        <span className="text-warning">
+                          No work in your own library matches. If that is so for everyone, the frequent update checks
+                          nothing.
+                        </span>
+                      ) : (
+                        `${plural(count, "work")} in your own library ${count === 1 ? "matches" : "match"}.`
+                      )
+                    }
+                  />
+                  {broken ? (
+                    <p className="text-sm text-warning">
+                      Until it is corrected or removed, no update of what's being read starts.
+                    </p>
+                  ) : null}
+                  {stored && expression ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="justify-self-start"
+                      onClick={() => setDraft({ ...draft, expression: "" })}
+                    >
+                      Remove condition
+                    </Button>
+                  ) : null}
+                  {stored && !expression ? (
+                    <p className="text-sm text-muted-foreground">Save to remove the condition.</p>
+                  ) : null}
+                </div>
+              ) : null}
+            </details>
+          ) : null}
           {none ? (
             <p role="alert" className="text-sm text-destructive">
               Turn at least one on, or nothing would be checked.
@@ -214,13 +314,16 @@ export function ScheduleForm({ saved }: { saved: Settings }) {
         </CardContent>
       </Card>
       <p className="rounded-xl border bg-card p-4 text-sm" aria-live="polite">
-        {none ? "No condition is on." : meaning(next)}
+        {none ? "No condition is on." : meaning({ ...next, conditions: { ...booleans, expression: summarised } })}
       </p>
       {changed && !same(draft, toDraft(saved)) ? (
         <p role="alert" className="text-sm text-warning">
           These settings were changed elsewhere while you were editing. Your edits are kept and the rest shows what is
           saved now; check before you save.
         </p>
+      ) : null}
+      {unchecked && !advanced ? (
+        <p className="text-sm text-destructive">The condition under Advanced isn't ready to save.</p>
       ) : null}
       {save.error ? <ErrorAlert error={save.error} title="Not saved" /> : null}
       <Button
