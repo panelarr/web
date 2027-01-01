@@ -26,6 +26,8 @@ export interface MockRun {
   /** Every n-th series processed fails, or waits for its source. */
   failEvery?: number;
   waitEvery?: number;
+  /** Why a scheduled one was skipped: its condition no longer works. */
+  expressionError?: S["ExpressionError"];
   /** Stands still until a test moves it. */
   hold?: boolean;
 }
@@ -86,6 +88,14 @@ export function seedRuns(userId: string): MockRun[] {
       finished_at: ago(29.9),
     }),
     mockRun(5, { kind: "reading", state: "skipped", total: 0, started_at: ago(31), finished_at: ago(31) }),
+    mockRun(6, {
+      kind: "reading",
+      state: "skipped",
+      total: 0,
+      started_at: ago(37),
+      finished_at: ago(37),
+      expressionError: { message: "unread is a number: compare it with one", position: 1 },
+    }),
   ];
 }
 
@@ -101,6 +111,19 @@ export function bigRun(): MockRun {
     finished_at: ago(1),
   });
 }
+
+/** What failed lines say, in turn: every code a check can fail with, and one this app doesn't know. */
+export const FAILURES: readonly (readonly [code: string, error: string])[] = [
+  ["other", "source_failed: The site's answer couldn't be read."],
+  ["rate_limited", "resource_exhausted (RATE_LIMITED): the source request failed"],
+  ["unreachable", "unavailable (SOURCE_DOWN): the source request failed"],
+  ["challenge", "unavailable (CHALLENGE): the source request failed"],
+  ["refused", "permission_denied: the source request failed"],
+  ["gone", "not_found (NOT_FOUND): the source request failed"],
+  ["unsupported", "unimplemented: the source request failed"],
+  ["source_off", "plugins: the plugin is disabled"],
+  ["added_later", "failed_precondition: the source request failed"],
+];
 
 function lineState(run: MockRun, i: number): S["UpdateRunItemState"] {
   if (i < run.processed) {
@@ -143,6 +166,7 @@ function runView(run: MockRun, settings: S["UpdateSettings"]): S["UpdateRun"] {
     ...(run.started_by ? { started_by: run.started_by } : {}),
     ...(run.kind === "reading" ? { conditions: settings.conditions } : {}),
     state: run.state,
+    ...(run.expressionError ? { expression_error: run.expressionError } : {}),
     started_at: run.started_at,
     ...(run.finished_at ? { finished_at: run.finished_at } : {}),
     counts: runCounts(run),
@@ -154,12 +178,12 @@ function line(db: MockDb, run: MockRun, i: number): S["UpdateRunItem"] {
   const state = lineState(run, i);
   const source = db.sources[0];
   const title = work && run.total <= db.works.length ? work.title : `Sample Work ${String(i + 1).padStart(5, "0")}`;
-  const error =
+  const [code, error] =
     state === "failed"
-      ? "source_failed: The site's answer couldn't be read."
+      ? (FAILURES[Math.floor(i / (run.failEvery ?? 1)) % FAILURES.length] ?? [])
       : state === "skipped"
-        ? "source unavailable"
-        : undefined;
+        ? ["source_off", "source unavailable"]
+        : [];
   return {
     series_id: `5e41e5a0-0000-4000-8000-${i.toString(16).padStart(12, "0")}`,
     work_id: work?.id ?? "3d1f0a52-3c4d-4e5f-8a9b-0c1d2e3f4a5b",
@@ -168,7 +192,7 @@ function line(db: MockDb, run: MockRun, i: number): S["UpdateRunItem"] {
     ...(source ? { source_id: source.id, source_name: source.name } : {}),
     state,
     new_chapters: newIn(state, i),
-    ...(error ? { error } : {}),
+    ...(error ? { error, error_code: code } : {}),
   };
 }
 

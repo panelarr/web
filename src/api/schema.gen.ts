@@ -4836,11 +4836,14 @@ export interface components {
             new_chapters: number;
             /** @description Why the check failed or was skipped, or how its last try failed. */
             error?: string;
+            error_code?: components["schemas"]["UpdateRunItemErrorCode"];
             /** Format: date-time */
             started_at?: string;
             /** Format: date-time */
             finished_at?: string;
         };
+        /** @description What kind of failure `error` is, so that a client can say what to do about it. Present whenever `error` is. More codes may be added: treat one you don't know as `other`. `rate_limited` (the source asks for fewer requests) and `unreachable` (it is down, failing or didn't answer in time): wait. `challenge` (an anti-bot check wants a person) and `refused` (the source refused the request or wants a login): open the site, or see to the source's settings. `gone` (the source no longer has the series) and `unsupported` (the source can't do this as it is set up): choose another source. `source_off` (the source, or its plugin, is turned off, not installed or no longer listed): turn it on. `not_attached` (the series was taken off the work meanwhile): nothing to do. `other`: none of these. */
+        UpdateRunItemErrorCode: string;
         UpdateRunItemList: {
             items: components["schemas"]["UpdateRunItem"][];
             next_page_token: string;
