@@ -145,12 +145,13 @@ async function send(client: QueryClient, mine: Account, place: Place, keepalive 
     if (data && now === sent)
       mine.places.set(chapterId, { ...data, chapter_id: chapterId, workId: sent.workId, onServer: true });
     // Read on meanwhile, which is later than this save by the server's clock too.
-    else if (data && now?.unsaved)
-      mine.places.set(chapterId, {
-        ...now,
-        updated_at: time(now) > time(data) ? now.updated_at : justAfter(data),
-        onServer: true,
-      });
+    else if (data && now?.unsaved) {
+      const later = { updated_at: time(now) > time(data) ? now.updated_at : justAfter(data), onServer: true };
+      // A page on its way already is changed in place, so its own save still knows it. Any other is
+      // replaced: a question asked before this answer must see that the place changed.
+      if (now.unsaved === "sending") Object.assign(now, later);
+      else mine.places.set(chapterId, { ...now, ...later });
+    }
     await client.invalidateQueries({
       predicate: (q) => q.queryKey[1] === "/works/{work_id}/progress" || q.queryKey[1] === "/me/history",
     });

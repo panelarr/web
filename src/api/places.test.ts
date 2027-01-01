@@ -407,6 +407,73 @@ describe("a save that failed", () => {
     });
   });
 
+  describe("two saves of one chapter on their way at once", () => {
+    for (const secondFails of [false, true]) {
+      it(`leave nothing stuck when the second ${secondFails ? "fails" : "gets through"}`, async () => {
+        const answers: ((response: Response) => void)[] = [];
+        const held = () => new Promise<Response>((answer) => answers.push(answer));
+        server.use(http.put(mockUrl("/chapters/{chapter_id}/progress"), held, { once: true }));
+        const client = open();
+        notePlace(client, list(), 4);
+        const first = savePlace(client, C);
+        await waitFor(() => expect(answers).toHaveLength(1));
+        server.use(http.put(mockUrl("/chapters/{chapter_id}/progress"), held, { once: true }));
+        notePlace(client, list(), 5);
+        const second = savePlace(client, C);
+        await waitFor(() => expect(answers).toHaveLength(2));
+        theirs = place(4, Date.now());
+        answers[0]?.(HttpResponse.json(theirs));
+        await first;
+        if (!secondFails) theirs = place(5, Date.now());
+        answers[1]?.(secondFails ? HttpResponse.error() : HttpResponse.json(theirs));
+        await second;
+        // The one that failed goes out once the server has been asked.
+        if (secondFails) {
+          await askPlaces(client, W);
+          await waitFor(() => expect(puts).toEqual([5]));
+          await waitFor(() => expect(theirs?.page).toBe(5));
+          await settled();
+        }
+        // Another device reads on, and this tab follows.
+        theirs = place(14, Date.now() + HOUR);
+        await askPlaces(client, W);
+        expect(at(client)).toBe(14);
+      });
+    }
+  });
+
+  it("nor is a newer page taken for unread when the first save is answered after the question was asked", async () => {
+    const answers: ((response: Response) => void)[] = [];
+    const held = () => new Promise<Response>((answer) => answers.push(answer));
+    server.use(http.put(mockUrl("/chapters/{chapter_id}/progress"), held, { once: true }));
+    const client = open();
+    notePlace(client, list(), 4);
+    const first = savePlace(client, C);
+    await waitFor(() => expect(answers).toHaveLength(1));
+    notePlace(client, list(), 5);
+    let release: () => void = () => {};
+    server.use(
+      http.get(
+        mockUrl("/me"),
+        async () => {
+          await new Promise<void>((r) => {
+            release = r;
+          });
+          return HttpResponse.json({ ...me, user: session.user });
+        },
+        { once: true },
+      ),
+    );
+    const question = askPlaces(client, W); // the server has nothing yet
+    await settled();
+    answers[0]?.(HttpResponse.json(place(4, Date.now())));
+    await first;
+    release();
+    await question;
+    await settled();
+    expect(lastPlace(client, C)).toMatchObject({ page: 5 });
+  });
+
   describe("never goes over something newer", () => {
     it.each(ways)("by %s: the later place of another device stays", async (_, way) => {
       const client = open();
