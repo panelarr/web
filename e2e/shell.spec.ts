@@ -39,6 +39,7 @@ test("never scrolls sideways", async ({ page }) => {
     "/settings?tab=import",
     "/history",
     "/updates",
+    "/updates/runs?mock=updating",
     "/more",
   ];
   const admin = [
@@ -50,6 +51,7 @@ test("never scrolls sideways", async ({ page }) => {
     "/admin/storage",
     "/admin/health",
     "/admin/updates",
+    "/admin/schedule",
     "/admin/jobs",
     "/admin/jobs/update-check",
     "/admin/queue",

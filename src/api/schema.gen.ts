@@ -2804,6 +2804,7 @@ export interface paths {
          *     | `work.updated` | admins, the work's followers, and who changed its match to the catalogue | `WorkEvent` |
          *     | `chapters.new` | admins, the work's followers | `WorkEvent` (`new`) |
          *     | `chapter.downloaded` | admins, the work's followers | `WorkEvent` (`chapter_id`) |
+         *     | `updates.run` | the user whose library the run updates; admins, when it is for everyone | `UpdateRunEvent` (at most once a second for each run) |
          *     | `library.changed` | the user | `WorkEvent` |
          *     | `work.joined` | admins, the followers of either work, and who asked for it | `WorkJoinedEvent` (`work_id` is now `into`) |
          *     | `progress.synced` | the user (all devices) | `WorkEvent` (`chapter_id`, `page`, `completed` when one chapter changed) |
@@ -3503,9 +3504,11 @@ export interface paths {
         };
         /**
          * How the chapter checks of your library stand
-         * @description Poll it after `POST /me/updates/refresh`: `checking` drops to 0 once
-         *     every queued check has run, or waits for a source that keeps failing
-         *     (`waiting`).
+         * @description `checking` drops to 0 once every check of your library's series that
+         *     is due has run, or waits for a source that keeps failing
+         *     (`waiting`), whoever asked for it. `active_run` is your own update
+         *     while one is going on, and `everyone_run` says that one for
+         *     everyone is.
          */
         get: operations["getMyUpdatesStatus"];
         put?: never;
@@ -3527,13 +3530,155 @@ export interface paths {
         put?: never;
         /**
          * Check your library for new chapters now
-         * @description Queues a chapter check of every attached series of the works in your
-         *     library you may see, ahead of scheduled ones. Checks already queued
-         *     are brought forward, not doubled. `queued` counts series. Follow it
-         *     with `GET /me/updates/status`. Admins check everyone's library by
-         *     running the `updates.check` job.
+         * @description Starts an update run of the works in your library you may see:
+         *     a chapter check of every attached series (`full`, also without a
+         *     body), or of the works you are reading (`reading`: those the
+         *     conditions in `GET /me/updates/status` select, by your own reading
+         *     only). The checks go ahead of scheduled ones and of downloads, and
+         *     behind what is asked for one work. A series that is being checked or
+         *     queued already isn't checked twice. `queued` counts series, and
+         *     `run_id` is the run: see `GET /updates/runs/{run_id}`. One update of
+         *     your library runs at a time: another answers `409`, code
+         *     `already_running`, with `current_run_id`. Admins update everyone's
+         *     library with `POST /updates/runs`.
          */
         post: operations["refreshMyUpdates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/updates/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Updates of your library, newest first
+         * @description Your own runs and, for admins, those for everyone. Runs are kept for
+         *     30 days. A run with state `skipped` is a scheduled reading update
+         *     that was due while another one for everyone was going on. Admins
+         *     don't see other users' own runs: what those check tells what a
+         *     person reads.
+         */
+        get: operations["listUpdateRuns"];
+        put?: never;
+        /**
+         * Update everyone's library now
+         * @description Starts a run for everyone. `reading` checks the works the
+         *     conditions in the settings select for at least one person who has
+         *     the work; `full` every followed work. The checks are ordinary
+         *     background work, spread over a second each and half an hour at most.
+         *     One run for everyone runs at a time: another answers `409`, code
+         *     `already_running`, with `current_run_id`. The scheduled updates count
+         *     from it. The `updates.check` job starts a full one.
+         */
+        post: operations["startUpdateRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/updates/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: components["parameters"]["UpdateRunID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * One update of your library
+         * @description Your own run or, for admins, one for everyone; any other is `404`.
+         *     `updates.run` events say when it changes, at most once a second.
+         */
+        get: operations["getUpdateRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/updates/runs/{run_id}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: components["parameters"]["UpdateRunID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The series of an update, by title
+         * @description One line per series, for whoever may see the run (else `404`). They
+         *     are kept for 7 days after the run ended; its counts stay. The list
+         *     never says whose reading put a work there. Works you may no longer
+         *     see, or no longer have, are left out of your own run's list, but not
+         *     of its counts.
+         */
+        get: operations["listUpdateRunItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/updates/runs/{run_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: components["parameters"]["UpdateRunID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel an update
+         * @description Ends your own run or, for admins, one for everyone (any other is
+         *     `404`). Queued checks are dropped. Those running now finish and keep
+         *     their result, but aren't tried again when they fail; `checking`
+         *     counts them until then. A check that a person asked for, the first
+         *     check of a series and a check another run counts on go on without
+         *     this run. A run that has ended answers `409`, code `not_running`. The
+         *     schedule goes on at its normal time.
+         */
+        post: operations["cancelUpdateRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/updates/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The scheduled updates, and what a reading update checks */
+        get: operations["getUpdateSettings"];
+        /**
+         * Change the scheduled updates
+         * @description Applies at once, without a restart. The next time of each update is
+         *     its last run's start plus the interval, so a shorter interval can
+         *     make it due now. Runs going on keep the conditions they started
+         *     with. Turning everything in `conditions` off is refused: no work
+         *     would ever be checked.
+         */
+        put: operations["setUpdateSettings"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3945,7 +4090,8 @@ export interface paths {
          *     nothing twice (result `already_imported`). Chapters Panelarr doesn't
          *     know yet (a newly attached series is checked first) are placed
          *     when they appear (`pending`): a backup's for up to 24 hours after
-         *     the work's matching and first check are done, a list's without a
+         *     the work's matching and first check are done, or after they are
+         *     found waiting for a source that keeps failing, a list's without a
          *     limit, as long as the import isn't deleted.
          *
          *     `read_through` of a list's item marks every numbered chapter up to
@@ -4544,9 +4690,147 @@ export interface components {
             failing: number;
             /**
              * Format: date-time
-             * @description When the scheduled check of everyone's library runs next; absent when it isn't scheduled.
+             * @description When the next scheduled update of everyone's library is due, of either kind; absent when both are turned off.
              */
             next_check_at?: string;
+            /**
+             * Format: date-time
+             * @description When the scheduled update of what people are reading is due next; absent when it is turned off.
+             */
+            next_reading_at?: string;
+            /**
+             * Format: date-time
+             * @description When the scheduled update of everything is due next; absent when it is turned off.
+             */
+            next_full_at?: string;
+            conditions?: components["schemas"]["UpdateConditions"];
+            /** @description An admin paused chapter checks, so updates stand still. */
+            paused?: boolean;
+            active_run?: components["schemas"]["UpdateRun"];
+            everyone_run?: components["schemas"]["EveryoneUpdate"];
+        };
+        /** @description An update for everyone that is going on. What it checks is for admins; `checking` counts the checks of your own series. */
+        EveryoneUpdate: {
+            /**
+             * Format: uuid
+             * @description The run, for admins only, who can follow and cancel it.
+             */
+            id?: string;
+            kind: components["schemas"]["UpdateKind"];
+            /** Format: date-time */
+            started_at: string;
+        };
+        /**
+         * @description `reading` checks the works the conditions select, `full` every work.
+         * @enum {string}
+         */
+        UpdateKind: "reading" | "full";
+        UpdateRunStart: {
+            /** @description `full` without it. */
+            kind?: components["schemas"]["UpdateKind"];
+        };
+        /** @description Series by state (see UpdateRunItemState); `total` is all of them. */
+        UpdateRunCounts: {
+            total: number;
+            queued: number;
+            checking: number;
+            waiting: number;
+            done: number;
+            failed: number;
+            skipped: number;
+            cancelled: number;
+            /** @description Chapters the run's checks found. */
+            new_chapters: number;
+        };
+        /** @description One update of a library. */
+        UpdateRun: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["UpdateKind"];
+            /** @description For everyone's library; else your own. */
+            everyone: boolean;
+            /** @enum {string} */
+            trigger: "schedule" | "manual";
+            /** @description Who started a run for everyone by hand, when that is known. */
+            started_by?: string;
+            conditions?: components["schemas"]["UpdateConditions"];
+            /**
+             * @description `finished` when nothing is queued or being checked; what waits for a source that keeps failing may still be checked later, which changes the counts. `skipped` runs checked nothing.
+             * @enum {string}
+             */
+            state: "running" | "finished" | "cancelled" | "skipped";
+            /** @description Chapter checks are paused, so this running update stands still. */
+            paused?: boolean;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at?: string;
+            counts: components["schemas"]["UpdateRunCounts"];
+        };
+        UpdateRunList: {
+            runs: components["schemas"]["UpdateRun"][];
+            next_page_token: string;
+        };
+        /**
+         * @description `queued` (also between two tries, then with the last try's `error`), `checking`, `waiting` (the source keeps failing, or the run ended before the check could run; it is checked later), `done`, `failed`, `skipped` (there was nothing to ask, such as a source that is turned off) or `cancelled`.
+         * @enum {string}
+         */
+        UpdateRunItemState: "queued" | "checking" | "waiting" | "done" | "failed" | "skipped" | "cancelled";
+        UpdateRunItem: {
+            /** Format: uuid */
+            series_id: string;
+            /** Format: uuid */
+            work_id: string;
+            work_title: string;
+            work_cover_url?: string;
+            /** @description Absent when the source isn't one you may use. */
+            source_id?: string;
+            source_name?: string;
+            state: components["schemas"]["UpdateRunItemState"];
+            new_chapters: number;
+            /** @description Why the check failed or was skipped, or how its last try failed. */
+            error?: string;
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            finished_at?: string;
+        };
+        UpdateRunItemList: {
+            items: components["schemas"]["UpdateRunItem"][];
+            next_page_token: string;
+        };
+        /** @description The data of `updates.run` events. */
+        UpdateRunEvent: {
+            /** Format: uuid */
+            run_id: string;
+            kind: components["schemas"]["UpdateKind"];
+            everyone: boolean;
+            /** @enum {string} */
+            state: "running" | "finished" | "cancelled" | "skipped";
+            counts: components["schemas"]["UpdateRunCounts"];
+        };
+        UpdateSchedule: {
+            enabled: boolean;
+            interval_hours: number;
+        };
+        /** @description Which works a reading update checks. For a run for everyone they are looked at for each person who has the work, and one is enough. */
+        UpdateConditions: {
+            /**
+             * @description Whether `started` and `not_completed` must both hold, or one of them, when both are on.
+             * @enum {string}
+             */
+            match: "all" | "any";
+            /** @description The person opened a chapter or marked one read. */
+            started: boolean;
+            /** @description The publication isn't completed or cancelled. An unknown status counts as not completed. */
+            not_completed: boolean;
+            /** @description Also the works whose new chapters are downloaded automatically, whatever the other two say. */
+            auto_download: boolean;
+        };
+        UpdateSettings: {
+            reading: components["schemas"]["UpdateSchedule"];
+            full: components["schemas"]["UpdateSchedule"];
+            conditions: components["schemas"]["UpdateConditions"];
         };
         ReaderSettings: {
             global?: {
@@ -4652,8 +4936,13 @@ export interface components {
             chapters: components["schemas"]["SeriesChapter"][];
         };
         RefreshQueued: {
-            /** @description Chapter checks queued, one per attached series. A series being checked at that moment is checked once more afterwards. */
+            /** @description Chapter checks queued, one per attached series. Asked for one work, a series being checked at that moment is checked once more afterwards; an update of your library counts that check. */
             queued: number;
+            /**
+             * Format: uuid
+             * @description Only for an update of your library, the run it started.
+             */
+            run_id?: string;
             /** @description Only for one work: it is still being matched with sources, and what that attaches is checked next. */
             matching?: boolean;
         };
@@ -5166,9 +5455,9 @@ export interface components {
             applied_at?: string;
             /** @description Chapters whose reading was placed on a Panelarr chapter, by the source's chapter key, else by number; with `read_through`, also those marked by it. */
             placed: number;
-            /** @description Chapters that couldn't be placed (no number, or, for a backup, no such chapter in Panelarr after 24 hours). */
+            /** @description Chapters that couldn't be placed (no number, or, for a backup, no such chapter in Panelarr after 24 hours). Those given up after that time are kept, and a later chapter check that brings them places them, so that they are no longer counted here. */
             unplaced: number;
-            /** @description Listed chapters waiting for the work's chapters to be known; placed when they appear, a backup's for up to 24 hours after its matching and first check. */
+            /** @description Listed chapters waiting for the work's chapters to be known; placed when they appear, a backup's for up to 24 hours after its matching and first check, or after those are found waiting for a source that keeps failing. */
             pending: number;
             /** @description Set when the series was applied without its source because it didn't answer (see the import's `without_source`). */
             without_source?: boolean;
@@ -7336,6 +7625,7 @@ export interface components {
         };
     };
     parameters: {
+        UpdateRunID: string;
         ProfileId: string;
         SolverId: string;
         ProxyId: string;
@@ -12248,15 +12538,194 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UpdateRunStart"];
+            };
+        };
         responses: {
-            /** @description Checks queued. */
+            /** @description The run started. */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["RefreshQueued"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listUpdateRuns: {
+        parameters: {
+            query?: {
+                /** @description Only your own runs, or only those for everyone (admins; others get `403`). Both without it. */
+                scope?: "mine" | "everyone";
+                /** @description Items per page, 1 to 200. Default 50. */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description The `next_page_token` of the previous page. */
+                page_token?: components["parameters"]["PageToken"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of runs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateRunList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    startUpdateRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UpdateRunStart"];
+            };
+        };
+        responses: {
+            /** @description The run started. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateRun"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getUpdateRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: components["parameters"]["UpdateRunID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateRun"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listUpdateRunItems: {
+        parameters: {
+            query?: {
+                /** @description Only series in this state. */
+                state?: components["schemas"]["UpdateRunItemState"];
+                /** @description Items per page, 1 to 200. Default 50. */
+                page_size?: components["parameters"]["PageSize"];
+                /** @description The `next_page_token` of the previous page. */
+                page_token?: components["parameters"]["PageToken"];
+            };
+            header?: never;
+            path: {
+                run_id: components["parameters"]["UpdateRunID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of series. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateRunItemList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    cancelUpdateRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: components["parameters"]["UpdateRunID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateRun"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getUpdateSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateSettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setUpdateSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSettings"];
+            };
+        };
+        responses: {
+            /** @description Saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateSettings"];
                 };
             };
             default: components["responses"]["Problem"];

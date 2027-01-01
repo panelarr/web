@@ -40,6 +40,7 @@ import { type MockOperation, mockUrl, op, problem } from "./op";
 import { type MockPackage, packageIconSvg, packageView, queuePackageTask, syncPackageSources } from "./packages";
 import { pageCount, pageSvg } from "./reader";
 import { FILTERS, listSeries, searchSeries, seriesIndex, sourceChapters, sourceSeries } from "./sources";
+import { updateRunOperations } from "./update-runs";
 import { entryCandidates, matchSeries, resolveUrl, stableUuid, startMatching } from "./works";
 
 type S = components["schemas"];
@@ -2635,35 +2636,6 @@ export const operations: MockOperation[] = [
     return json<S["UpdatesPage"]>({ items: page, next_page_token: next });
   }),
 
-  op("get", "/me/updates/status", () => {
-    const user = requireUser();
-    if (user instanceof Response) return user;
-    const d = db();
-    // Each look moves the check on by a series.
-    if (d.updates.checking > 0) {
-      d.updates.checking -= 1;
-      if (d.updates.checking === 0) d.updates.last_checked_at = now();
-      commit();
-    }
-    return json<S["UpdatesStatus"]>({
-      last_checked_at: d.updates.last_checked_at,
-      checking: d.updates.checking,
-      waiting: d.updates.waiting ?? 0,
-      failing: 0,
-      next_check_at: new Date(Date.now() + 4 * 3_600_000).toISOString(),
-    });
-  }),
-
-  op("post", "/me/updates/refresh", () => {
-    const user = requireUser();
-    if (user instanceof Response) return user;
-    const d = db();
-    const queued = d.library.filter((entry) => entry.user_id === user.id).length;
-    d.updates.checking = Math.max(d.updates.checking, queued);
-    commit();
-    return json<S["RefreshQueued"]>({ queued }, 202);
-  }),
-
   op("delete", "/me/history", () => {
     const user = requireUser();
     if (user instanceof Response) return user;
@@ -3218,6 +3190,7 @@ export const operations: MockOperation[] = [
   }),
 
   ...libraryViewOperations(requireUser),
+  ...updateRunOperations(requireUser, requireAdmin, db, commit),
   ...oidcOperations(requireUser, requireAdmin, db, commit),
   ...importOperations(requireUser, {
     addToLibrary: (user, entryId) => {

@@ -35,7 +35,7 @@ export function AllUpdates() {
   return (
     <>
       <PageHeader
-        title="Updates"
+        title="Extension updates"
         description={
           sections.length > 0
             ? `${total} ${total === 1 ? "extension has" : "extensions have"} an update${loading ? " so far" : ""}.`
