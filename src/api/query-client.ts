@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
+import { CSRF_COOKIE, readCookie } from "./client";
 import { ApiError, NETWORK_ERROR } from "./errors";
-import { markPlaces } from "./places";
+import { markPlaces, signedIn } from "./places";
 
 /**
  * Server errors that won't fix themselves in the next few seconds: retrying only keeps people
@@ -60,6 +61,13 @@ export function createQueryClient({ onError }: QueryClientOptions = {}): QueryCl
       },
       mutations: { retry: false },
     },
+  });
+  // The session the user was asked for in: it may be another by the time of the answer.
+  let askedIn: string | undefined;
+  client.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.query.queryKey[1] !== "/me") return;
+    if (event.action.type === "fetch") askedIn = readCookie(CSRF_COOKIE);
+    else if (event.action.type === "success" && !event.action.manual) signedIn(client, askedIn);
   });
   return client;
 }

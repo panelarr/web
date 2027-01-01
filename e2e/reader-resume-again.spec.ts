@@ -54,7 +54,7 @@ async function read(page: Page, mode: Mode, saved: number[]): Promise<number> {
   const from = await at(page);
   if (mode === "vertical" || mode === "webtoon") {
     await expect(async () => {
-      await scrollStrip(page, 500);
+      await scrollStrip(page, 1500);
       expect(await at(page)).toBeGreaterThan(from + 2);
     }).toPass();
   } else {

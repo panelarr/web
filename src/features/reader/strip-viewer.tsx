@@ -30,6 +30,8 @@ const NEXT_AT = 3;
 /** Load the previous chapter this many pages after the first one's start: flings up cover pages fast. */
 const PREV_AT = 5;
 const BAND = 112;
+/** How long a smooth scroll of the strip's own is waited for: on a busy device it starts late, or pauses. */
+const HEADING_MS = 1000;
 /** How long the strip must be still before a deferred correction becomes a scroll position. */
 const SETTLE_MS = 150;
 
@@ -282,10 +284,19 @@ export function StripViewer({
   // scroll position from script stops the fling on iOS. Corrections are made with a transform
   // of the content meanwhile, and folded into the scroll position once the strip has settled,
   // in one step that moves nothing on screen.
-  const deferred = useRef({ shift: 0, touching: false, last: 0, timer: undefined as number | undefined });
+  const deferred = useRef({
+    shift: 0,
+    touching: false,
+    last: 0,
+    timer: undefined as number | undefined,
+    /** Where a smooth scroll of the strip's own is going, until it's there. */
+    heading: undefined as number | undefined,
+  });
   const busy = useCallback(() => {
     const d = deferred.current;
-    return d.touching || performance.now() - d.last < SETTLE_MS;
+    const moving = performance.now() - d.last < (d.heading === undefined ? SETTLE_MS : HEADING_MS);
+    if (!moving) d.heading = undefined;
+    return d.touching || moving;
   }, []);
   const settleLater = useCallback(() => {
     const d = deferred.current;
@@ -417,6 +428,8 @@ export function StripViewer({
     let lastTop = element.scrollTop;
     const onScroll = () => {
       deferred.current.last = performance.now();
+      const { heading } = deferred.current;
+      if (heading !== undefined && Math.abs(element.scrollTop - heading) < 2) deferred.current.heading = undefined;
       if (deferred.current.shift !== 0) settleLater();
       // The reader's scrolling, not the strip's own corrections (already taken into account).
       const byReader = element.scrollTop !== seen.current;
@@ -611,16 +624,22 @@ export function StripViewer({
   }, [firstShown, aheadTo, preload, pageItems, segments, urls]);
   useEffect(() => loaderRef.current?.want(wanted), [wanted]);
 
-  /** Most of a screen on or back, smoothly. */
-  const scrollScreen = (direction: 1 | -1) => {
+  /** Most of a screen on or back. */
+  const scrollScreen = (direction: 1 | -1, behavior: "smooth" | "auto") => {
     const element = container.current;
     if (!element) return;
     byHand.current = true;
     reportUnscrolled.current();
     // Moving from now on: pages arriving meanwhile must not set the position, which would end it.
     deferred.current.last = performance.now();
+    const to = element.scrollTop + direction * element.clientHeight * 0.8;
+    const end = Math.max(0, roomOf(element));
+    const target = Math.min(Math.max(0, to), end);
+    // Until it's there it counts as moving, also before it has started: a correction set meanwhile
+    // would end it where it was, and the key or tap would do nothing.
+    deferred.current.heading = behavior === "smooth" && target !== element.scrollTop ? target : undefined;
     // Through the virtualizer, so that it stops heading for the page the strip opened at.
-    virtualizer.scrollToOffset(element.scrollTop + direction * element.clientHeight * 0.8, { behavior: "smooth" });
+    virtualizer.scrollToOffset(to, { behavior });
   };
   const scrollScreenRef = useRef(scrollScreen);
   scrollScreenRef.current = scrollScreen;
@@ -628,7 +647,10 @@ export function StripViewer({
   // A scroll asked for from outside, read against the latest strip.
   const latest = useRef({ items, segments, position });
   latest.current = { items, segments, position };
-  // One asked for while the strip is still opening waits until it has.
+  // One asked for while the strip is still opening waits until it has. One asked for before the strip
+  // was there (the reader was still opening) happens at once: a smooth scroll takes a while to start,
+  // and the first correction for a page arriving meanwhile would end it where it was.
+  const early = useRef(scroll?.id);
   const done = useRef<number | undefined>(undefined);
   useEffect(() => {
     const element = container.current;
@@ -640,7 +662,7 @@ export function StripViewer({
       const chapter = segments[position.seg]?.chapter.id;
       const index = items.findIndex((item) => item.key === `${chapter}:${scroll.to}`);
       if (index >= 0) virtualizer.scrollToIndex(index, { align: "start" });
-    } else scrollScreenRef.current(scroll.to === "forward" ? 1 : -1);
+    } else scrollScreenRef.current(scroll.to === "forward" ? 1 : -1, scroll.id === early.current ? "auto" : "smooth");
   }, [scroll, width, virtualizer]);
 
   const virtualItems = virtualizer.getVirtualItems();
@@ -665,7 +687,7 @@ export function StripViewer({
         const rect = event.currentTarget.getBoundingClientRect();
         const y = (event.clientY - rect.top) / rect.height;
         if (settings.tapZones === "off" || (y > 1 / 3 && y < 2 / 3)) onMenu();
-        else scrollScreen(y < 1 / 3 ? -1 : 1);
+        else scrollScreen(y < 1 / 3 ? -1 : 1, "smooth");
       }}
     >
       <div className="relative mx-auto" style={{ height: virtualizer.getTotalSize(), width: width || "100%" }}>
