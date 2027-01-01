@@ -121,30 +121,91 @@ test("webtoon: read on into the next chapter, that one opens where it was left",
   await opensThere(page, "webtoon", reached, saved);
 });
 
-test("webtoon: a save still waiting is where it opens again, and is sent later", async ({ page }) => {
-  const saved = await setUp(page, "webtoon");
-  // As offline: no save gets through.
-  await page.evaluate(() => {
-    const send = window.fetch;
-    window.fetch = (input, init) =>
-      input instanceof Request && input.method === "PUT" && input.url.endsWith("/progress")
-        ? Promise.reject(new TypeError("offline"))
-        : send(input, init);
-  });
-  await expect(page.locator("[data-testid=strip-viewer] img").first()).toBeVisible();
+/** As offline, for saves only: none gets through until `online`. */
+async function saves(page: Page, online: boolean) {
+  await page.evaluate((online) => {
+    const w = window as unknown as { savesFail?: boolean };
+    if (w.savesFail === undefined) {
+      const send = window.fetch;
+      window.fetch = (input, init) =>
+        w.savesFail && input instanceof Request && input.method === "PUT" && input.url.endsWith("/progress")
+          ? Promise.reject(new TypeError("offline"))
+          : send(input, init);
+    }
+    w.savesFail = !online;
+  }, online);
+}
+
+/** Reads a few pages on with no save getting through, and returns the page reached. */
+async function readUnsaved(page: Page) {
+  await saves(page, false);
+  await expect(page.locator("[data-testid$=-viewer] img").first()).toBeVisible();
   await expect(async () => {
     await scrollStrip(page, 500);
     expect(await at(page)).toBeGreaterThan(3);
   }).toPass();
   await page.waitForTimeout(2500);
-  const reached = await at(page);
+  return at(page);
+}
+
+test("webtoon: a save still waiting is where it opens again, and is sent later", async ({ page }) => {
+  const saved = await setUp(page, "webtoon");
+  const reached = await readUnsaved(page);
   await page.goBack();
   await page.getByRole("link", { name: /Start reading|^Continue/ }).click();
   await opensThere(page, "webtoon", reached, []);
-  // Opened afresh, and the connection back: it's sent now, and it's still the place.
-  saved.length = 0;
-  await page.reload();
+  expect(saved).toEqual([]);
+  // The connection is back: leaving sends it, and it's still the place.
+  await saves(page, true);
+  await page.goBack();
   await expect.poll(() => saved).toEqual([reached - 1]);
+  await page.getByRole("link", { name: /^Continue/ }).click();
+  await opensThere(page, "webtoon", reached, saved.slice(1));
+});
+
+test("webtoon: a save still waiting never goes to the account another tab signed in to", async ({ page, context }) => {
+  test.slow();
+  const saved = await setUp(page, "webtoon");
+  const reached = await readUnsaved(page);
+  const chapter = new URL(page.url()).pathname;
+
+  const other = await context.newPage();
+  await other.goto("/");
+  await expect(other.getByRole("navigation").first()).toBeVisible();
+  const signIn = (username: string) => call(other, "/auth/login", "POST", { username, password: "password123" });
+  await signIn("reader");
+  await saves(page, true);
+  // An event, as the stream brings them for whoever is signed in now.
+  const { work_id, next_chapter_id } = await page.evaluate(
+    async (id) => (await fetch(`/api/v1/chapters/${id}/pages`)).json(),
+    chapter.split("/").pop(),
+  );
+  await call(page, `/works/${work_id}/progress`, "POST", { chapter_ids: [next_chapter_id], read: true });
+  await page.waitForTimeout(1500);
+  expect(saved).toEqual([]);
+  // The other ways a waiting save goes out: leaving, opening, and the page being hidden.
+  await page.goBack();
+  await expect(page.getByRole("application")).toBeHidden();
+  await page.waitForTimeout(1500);
+  await page.goForward();
+  await expect(page.getByRole("application")).toBeVisible();
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await page.waitForTimeout(1000);
+  expect(saved).toEqual([]);
+
+  // The one who read it is back.
+  await signIn("admin");
+  // This tab may have taken itself for the other's meanwhile: it learns better as its pages ask again.
+  await expect(async () => {
+    await page.goBack();
+    await expect(page.getByRole("application")).toBeHidden();
+    await page.waitForTimeout(1000);
+    await page.goForward();
+    await expect(page.getByRole("application")).toBeVisible();
+    await expect.poll(() => saved, { timeout: 2000 }).toEqual([reached - 1]);
+  }).toPass({ timeout: 45_000 });
+  await expect(page).toHaveURL(new RegExp(chapter));
   await expect.poll(() => at(page)).toBe(reached);
 });
 

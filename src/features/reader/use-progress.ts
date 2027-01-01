@@ -3,7 +3,7 @@
 import { useThrottledCallback } from "@tanstack/react-pacer";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { notePlace, sendPlace } from "@/api/places";
+import { notePlace, savePlace } from "@/api/places";
 import type { components } from "@/api/schema.gen";
 
 /**
@@ -15,17 +15,18 @@ import type { components } from "@/api/schema.gen";
 export function useProgressSaver(list: components["schemas"]["ChapterPages"]) {
   const chapterId = list.chapter.id;
   const queryClient = useQueryClient();
-  const throttled = useThrottledCallback((id: string) => void sendPlace(queryClient, id), { wait: 2000 });
+  const throttled = useThrottledCallback((id: string) => void savePlace(queryClient, id), { wait: 2000 });
 
   useEffect(() => {
-    const flush = () => void sendPlace(queryClient, chapterId, true);
+    // The tab may be gone in a moment: only what was just read goes out.
+    const flush = () => void savePlace(queryClient, chapterId, true);
     const onHide = () => {
       if (document.visibilityState === "hidden") flush();
     };
     document.addEventListener("visibilitychange", onHide);
     window.addEventListener("pagehide", flush);
     return () => {
-      flush();
+      void savePlace(queryClient, chapterId);
       document.removeEventListener("visibilitychange", onHide);
       window.removeEventListener("pagehide", flush);
     };
@@ -34,7 +35,7 @@ export function useProgressSaver(list: components["schemas"]["ChapterPages"]) {
   return (page: number, now = false) => {
     if (list.pages.length === 0) return;
     notePlace(queryClient, list, page);
-    if (now) void sendPlace(queryClient, chapterId);
+    if (now) void savePlace(queryClient, chapterId);
     else throttled(chapterId);
   };
 }

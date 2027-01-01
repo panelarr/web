@@ -83,11 +83,22 @@ replaces both bars. No page may scroll sideways at 360 px; a Playwright test che
   to a newer place. A page named in the address (`?page=`) counts for that one opening and then
   leaves the address, and the router's scroll restoration is off in the reader, so Back and
   Forward can't bring an old place back.
-- **Saves that don't get through** stay in the browser (local storage, per user: the chapter, the
-  page and when) and are sent when the chapter is next opened or left, the connection returns or
-  the app opens, unless the server has a later place by then. The server keeps nothing of a
-  chapter marked unread, not even when that was, so a waiting save also remembers whether the
-  server had a place when last heard of: if it did and now has none, the mark wins.
+- **Saves that don't get through** wait in the open tab, and have one way out (`askPlaces`),
+  whoever asks for it: a chapter opening, the reader closing, an event, the connection coming back.
+  - *Only to their own account.* Another tab may have signed in as someone else. The server is asked
+    who this session belongs to, and the save names that session's CSRF token, which the server
+    accepts in no other.
+  - *Never over something newer.* The server's place in the chapter is asked for first. Without an
+    answer, or with a late one, the save goes on waiting. The server keeps nothing of a chapter
+    marked unread, not even when that was, so a waiting save remembers whether the server had a
+    place when last heard of: if it did and now has none, the mark wins.
+  - *In the work it now belongs to.* After a join the chapter may have a new ID; its old one finds it.
+  - *Not for good.* It is dropped when the work or chapter is gone, when the server refuses it, after
+    a week, and when fifty newer ones wait.
+
+  The page being read right now is saved directly, without asking. Nothing that waits is written to
+  the browser's storage: a reload or a closed tab forgets it, and the chapter then opens at the last
+  place the server has.
 - **Opening saves nothing.** A long strip knows where it last put itself (`own` in
   `strip-viewer.tsx`); found anywhere else, it was moved by the reader, with or without a wheel,
   touch or key (screen readers, switch and voice control), and only then does it report.

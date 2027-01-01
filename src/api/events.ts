@@ -13,7 +13,7 @@ import type {
   WorkJoinedEvent,
 } from "./event-types";
 import { refreshPageLists } from "./page-lists";
-import { sendWaiting, syncedPlace } from "./places";
+import { joinedPlaces, sendWaiting, syncedPlace } from "./places";
 
 /**
  * Which cached queries each server event makes stale: API path prefixes (the second part of
@@ -110,6 +110,7 @@ export const PATCHES: Partial<Record<EventType, (client: QueryClient, data: neve
       { predicate: (q) => keyPath(q) === "/chapters/{chapter_id}/pages" && q.getObserversCount() === 0 },
       (old) => (old?.work_id === event.work_id ? { ...old, work_id: event.into } : old),
     );
+    joinedPlaces(client, event.work_id, event.into);
   },
   // An import's progress moves on in place; its outcomes come with `import.finished`.
   "import.progress": (client, event: ImportProgressEvent) => {
@@ -310,7 +311,7 @@ export class EventStream {
       refreshPageLists(this.queryClient);
     }
     this.connectedBefore = true;
-    // Reading that couldn't be saved, before the connection was lost or the app closed.
+    // Reading that couldn't be saved while the connection was lost.
     sendWaiting(this.queryClient);
   }
 

@@ -5,7 +5,7 @@
 // a sign-in is a browser navigation, which the mock service worker never sees, so in the browser
 // `src/mocks/provider-pages.ts` plays the server's start and callback and the provider's page.
 import type { components } from "@/api/schema.gen";
-import type { MockDb } from "./db";
+import { csrfToken, type MockDb } from "./db";
 import { type MockOperation, op, problem } from "./op";
 
 type S = components["schemas"];
@@ -199,7 +199,7 @@ export function checkStart(d: MockDb, start: MockStart): { go: string } {
   if (start.intent === "link") {
     if (start.invite) return refuse("invalid_request");
     if (!d.users.some((u) => u.id === d.currentUserId)) return refuse("unauthenticated");
-    if (start.csrf_token !== "mock-csrf-token") return refuse("csrf_failed");
+    if (start.csrf_token !== csrfToken(d.currentUserId)) return refuse("csrf_failed");
   } else if (
     start.invite &&
     !d.invites.some((i) => i.token === start.invite && Date.parse(i.expires_at) > Date.now())
