@@ -68,6 +68,30 @@ describe("the reader's back arrow", () => {
     expect(app.router.history.location.state.__TSR_index).toBe(0);
   });
 
+  it("still knows where the library is after a reload", async () => {
+    const before = await readFromLibrary();
+    await arrow();
+    before.unmount();
+    const app = await renderApp(undefined, before.router.history);
+    await hold(await arrow());
+    await at(app, "/?q=lantern");
+    expect(app.router.history.location.state.__TSR_index).toBe(0);
+  });
+
+  it("doesn't go back by another history's indices after a typed address", async () => {
+    const before = await readFromLibrary();
+    await arrow();
+    before.unmount();
+    // An address typed in the tab counts its entries from 0 again.
+    const typed = await renderApp("/");
+    typed.unmount();
+    // Back to the reader, which loads the page anew.
+    const app = await renderApp(undefined, before.router.history);
+    await hold(await arrow());
+    await waitFor(() => expect(app.router.state.location.pathname).toBe("/"));
+    expect(app.router.history.location.state.__TSR_index).toBe(2);
+  });
+
   it("opens the library in the reader's place when it isn't below", async () => {
     const app = await renderApp(reader());
     await hold(await arrow());

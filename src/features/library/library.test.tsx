@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -257,9 +257,22 @@ describe("a view's filters, sort and display", () => {
     await screen.findByText("3 works");
     const sheet = await openSheet();
     await userEvent.click(within(sheet).getByRole("tab", { name: "Display" }));
-    await userEvent.click(within(sheet).getByRole("radio", { name: "List" }));
-    await userEvent.click(within(sheet).getByRole("checkbox", { name: "Downloaded chapters" }));
-    await userEvent.click(within(sheet).getByRole("checkbox", { name: "Unread chapters" }));
+    // From here the clock is the test's: how long a busy machine takes over a click mustn't count.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+      // fireEvent: userEvent waits on timers of its own.
+      fireEvent.click(within(sheet).getByRole("radio", { name: "List" }));
+      await later(SAVE_DELAY_MS - 1);
+      fireEvent.click(within(sheet).getByRole("checkbox", { name: "Downloaded chapters" }));
+      await later(SAVE_DELAY_MS - 1);
+      fireEvent.click(within(sheet).getByRole("checkbox", { name: "Unread chapters" }));
+      await later(SAVE_DELAY_MS - 1);
+      expect(patches).toHaveLength(0);
+      await later(1);
+    } finally {
+      vi.useRealTimers();
+    }
     await waitFor(() =>
       expect(savedView("Library")?.definition.display).toEqual({
         layout: "list",

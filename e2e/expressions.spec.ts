@@ -140,7 +140,7 @@ test("a view shown without its condition stays where it is while it is asked aga
   await context.setOffline(true);
   await page.getByRole("heading", { level: 1 }).getByRole("button").click();
   await page.getByRole(page.viewportSize()?.width === 1280 ? "menuitem" : "button", { name: /^All of them/ }).click();
-  const notice = page.getByText(/The condition isn't applied yet/);
+  const notice = page.getByText(/Showing the view without it for now/);
   await expect(notice).toBeVisible();
   await expect(works(page).first()).toBeVisible();
   // The menu or sheet holds the page still until it has closed.

@@ -10,7 +10,7 @@ import {
 } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { $api, api } from "@/api/client";
-import { errorMessage, isApiError, NETWORK_ERROR } from "@/api/errors";
+import { errorMessage, isApiError, NETWORK_ERROR, networkError } from "@/api/errors";
 import { keepEnd } from "./run-events";
 import type { UpdateKind, UpdateRun } from "./runs";
 
@@ -20,8 +20,9 @@ export const ANSWER_LIMIT = { ms: 15_000 };
 /** Why what is shown may be out of date, when the last try to read it didn't work. */
 export function staleReason(query: { error: unknown; failureReason: unknown; fetchStatus: string }) {
   const { fetchStatus } = query;
-  // The first try that fails counts, not only the last of its retries.
-  const error = query.error ?? query.failureReason;
+  // The first try that fails counts, not only the last of its retries. Only while they go on: an
+  // event clears the final error but leaves this reason, which would then never go away.
+  const error = query.error ?? (fetchStatus === "fetching" ? query.failureReason : null);
   // Offline, requests are held back instead of failing.
   const unreachable =
     fetchStatus === "paused" || (isApiError(error) && [NETWORK_ERROR, 502, 504].includes(error.status));
@@ -29,25 +30,35 @@ export function staleReason(query: { error: unknown; failureReason: unknown; fet
   return error ? "The server didn't say how it is going" : undefined;
 }
 
-export const statusOptions = () => ({
-  ...$api.queryOptions("get", "/me/updates/status"),
-  queryFn: async () => {
-    const { data } = await api.GET("/me/updates/status", { signal: AbortSignal.timeout(ANSWER_LIMIT.ms) });
+/** One read with a time limit, ended also when the query no longer wants it. */
+async function read<T>(wanted: AbortSignal, ask: (signal: AbortSignal) => Promise<{ data?: T }>): Promise<T> {
+  // By hand: AbortSignal.any is newer than some browsers the app is built for.
+  const ended = new AbortController();
+  const timer = setTimeout(() => ended.abort(new DOMException("No answer.", "TimeoutError")), ANSWER_LIMIT.ms);
+  wanted.addEventListener("abort", () => ended.abort(wanted.reason));
+  try {
+    const { data } = await ask(ended.signal);
     if (!data) throw new Error("The server answered without data.");
     return data;
-  },
+  } catch (error) {
+    // The time ran out, or the connection was lost, with the answer half read: the client only
+    // turns what happens before an answer starts into "no answer".
+    const cut = error instanceof TypeError || (error as Error | undefined)?.name === "TimeoutError";
+    throw cut ? networkError(error) : error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export const statusOptions = () => ({
+  ...$api.queryOptions("get", "/me/updates/status"),
+  queryFn: ({ signal }: { signal: AbortSignal }) => read(signal, (signal) => api.GET("/me/updates/status", { signal })),
 });
 
 export const runOptions = (id: string) => ({
   ...$api.queryOptions("get", "/updates/runs/{run_id}", { params: { path: { run_id: id } } }),
-  queryFn: async () => {
-    const { data } = await api.GET("/updates/runs/{run_id}", {
-      params: { path: { run_id: id } },
-      signal: AbortSignal.timeout(ANSWER_LIMIT.ms),
-    });
-    if (!data) throw new Error("The server answered without data.");
-    return data;
-  },
+  queryFn: ({ signal }: { signal: AbortSignal }) =>
+    read(signal, (signal) => api.GET("/updates/runs/{run_id}", { params: { path: { run_id: id } }, signal })),
 });
 
 /**

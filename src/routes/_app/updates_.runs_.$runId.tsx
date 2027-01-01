@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { isApiError } from "@/api/errors";
@@ -7,7 +8,7 @@ import { useIsAdmin } from "@/auth/session";
 import { EmptyState, ErrorAlert, Loading, PageHeader } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { RunProgress } from "@/features/updates/run-card";
-import { RunItems } from "@/features/updates/run-items";
+import { keepFirstPage, RunItems } from "@/features/updates/run-items";
 import { type RunSearch, runSearch } from "@/features/updates/run-search";
 import { conditionsText, ITEM_STATE, ITEM_STATES, plural, runTitle, type UpdateRun } from "@/features/updates/runs";
 import { staleReason, useRun } from "@/features/updates/use-run";
@@ -84,7 +85,11 @@ function RunPage() {
 function Run({ run, stale }: { run: UpdateRun; stale: string | undefined }) {
   const { state } = Route.useSearch();
   const navigate = Route.useNavigate();
-  const show = (next: RunSearch) => void navigate({ search: next, replace: true });
+  const queryClient = useQueryClient();
+  const show = (next: RunSearch) => {
+    if (next.state !== state) keepFirstPage(queryClient, run.id, next.state);
+    void navigate({ search: next, replace: true });
+  };
   const { counts } = run;
   const chips = ITEM_STATES.filter((s) => counts[s] > 0 || s === state);
   return (

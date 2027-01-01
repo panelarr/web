@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { type InfiniteData, type QueryClient, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -36,6 +36,18 @@ const TONE: Record<ItemState, string> = {
   skipped: "text-muted-foreground",
   cancelled: "text-muted-foreground",
 };
+
+const itemsKey = (runId: string, state: ItemState | undefined) => ["update-items", runId, state ?? "all"] as const;
+
+/**
+ * For a filter that is opened again: every page loaded before would be read again, one after the
+ * other, so only the first is kept.
+ */
+export function keepFirstPage(client: QueryClient, runId: string, state: ItemState | undefined) {
+  client.setQueryData<InfiniteData<unknown>>(itemsKey(runId, state), (old) =>
+    old ? { pages: old.pages.slice(0, 1), pageParams: old.pageParams.slice(0, 1) } : old,
+  );
+}
 
 const LINK = "w-fit py-1 text-sm underline underline-offset-4";
 
@@ -136,7 +148,7 @@ export function RunItems({ run, state }: { run: UpdateRun; state: ItemState | un
   const { user } = useMe();
   const admin = user.role === "admin";
   const reader: Reader = { admin, fixer: admin || user.grants.may_manage_matches };
-  const queryKey = ["update-items", run.id, state ?? "all"] as const;
+  const queryKey = itemsKey(run.id, state);
   const list = useInfiniteQuery({
     queryKey,
     meta: MANUAL,

@@ -94,8 +94,9 @@ source health, the series with the higher priority wins. The Sources tab shows t
 series in that order and lets those who fix matches change it, by dragging or with buttons.
 
 - The app writes priorities itself, one request per series that changes, and keeps them falling
-  by 10 so that most moves need one write. They stay at 0 or above, so a source attached later
-  starts last.
+  by 10 so that most moves need one write. They stay at 0 or above, so a source attached later,
+  at 0, never starts above another; it is equal to the last one when that one is at 0 too. The
+  app says which sources are equal.
 - The server has no call that sets the whole order at once. The app reads the work just before
   writing and applies the move to what it reads, and saves one move at a time (across tabs where
   the browser has Web Locks, which needs https). Two people saving within a moment of each other
@@ -108,4 +109,5 @@ series in that order and lets those who fix matches change it, by dragging or wi
 
 A tap on the reader's back arrow returns to the series. Holding it, or "Library" in the reader's
 menu, goes back to the library's history entry, so it opens with its view, search and scroll
-place; when there is none below, it opens in the reader's place.
+place; when there is none below, it opens in the reader's place. Where that entry is, is kept
+in the tab's `sessionStorage`, so that a reload in the reader loses neither.
