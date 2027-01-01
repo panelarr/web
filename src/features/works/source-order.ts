@@ -48,7 +48,8 @@ const STEP = 10;
 
 /**
  * Priorities for an order, given what each has now: strictly falling, changing as few as
- * possible. None goes below 0, a new series' priority, so that one attached later comes last.
+ * possible. None goes below 0, a new series' priority, so that one attached later never starts
+ * above another: it is equal to the last one when that one is at 0 too.
  */
 export function prioritiesFor(current: readonly number[]): number[] {
   const n = current.length;
