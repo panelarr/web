@@ -22,6 +22,12 @@ export function useEventStream(): EventStream | undefined {
   return useContext(EventsContext);
 }
 
+/** Says that the library is on screen, where events read it again. */
+export function useLibraryShown(): void {
+  const stream = useEventStream();
+  useEffect(() => stream?.showLibrary(), [stream]);
+}
+
 /** Calls `listener` for each event of `type` while the component is mounted. */
 export function useEvent<T extends EventType>(type: T, listener: EventListener<T>): void {
   const stream = useEventStream();
