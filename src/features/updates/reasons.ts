@@ -93,16 +93,16 @@ const REASONS = {
         ? { text: "Change its settings in Admin → Sources, or use another source.", links: ["sources"] }
         : otherSource("To read on,", reader),
   },
-  // A line says this for a source that is off, one whose plugin is off and one that isn't
-  // installed alike, so the words have to fit all three.
+  // A line says this for a source that is off, one whose language or plugin is off and one that
+  // isn't installed alike, so the words have to fit all of them.
   source_off: {
-    what: "The source or its plugin is turned off, or the source is no longer installed.",
+    what: "The source, its language or its plugin is turned off, or the source is no longer installed.",
     again: "Updates check the series there again once the source is back.",
     waiting: "Panelarr checks it again later by itself, which works once the source is back.",
     todo: ({ admin }) =>
       admin
         ? {
-            text: "Turn the source on in Admin → Sources. If its plugin is off or the source isn't installed, see to that in Admin → Plugins.",
+            text: "Turn the source on in Admin → Sources. If it isn't listed there (its language is off, or it isn't installed), or its plugin is off, see to that in Admin → Plugins.",
             links: ["sources", "plugins"],
           }
         : { text: "Only an admin can bring it back." },

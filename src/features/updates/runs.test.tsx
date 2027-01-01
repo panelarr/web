@@ -3,7 +3,7 @@
 import { focusManager, onlineManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http } from "msw";
+import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it } from "vitest";
 import { db, resetDb } from "@/mocks/db";
 import { addToLibrary } from "@/mocks/handlers";
@@ -592,6 +592,34 @@ describe("why series couldn't be checked", () => {
     expect(within(list).getByRole("link", { name: /^Admin → Plugins/ })).toHaveAttribute("href", "/admin/plugins");
   });
 
+  it("gives a skipped line with an error but no code no advice, and keeps the error", async () => {
+    resetDb("updating");
+    const own = run(0);
+    Object.assign(own, { total: 20, processed: 20, failEvery: 0, waitEvery: 0, state: "finished" });
+    server.use(
+      http.get(mockUrl("/updates/runs/:id/items"), () =>
+        HttpResponse.json({
+          items: [
+            {
+              series_id: "0c9e1b52-7a41-4d0e-9f6a-000000000001",
+              work_id: "0c9e1b52-7a41-4d0e-9f6a-000000000002",
+              work_title: "Sample Work",
+              state: "skipped",
+              new_chapters: 0,
+              error: "source unavailable",
+            },
+          ],
+          next_page_token: "",
+        }),
+      ),
+    );
+    await renderApp(`/updates/runs/${own.id}?state=skipped`);
+    const list = await screen.findByRole("list", { name: "Series in this update" });
+    expect(within(list).getByText("There was nothing to check.")).toBeInTheDocument();
+    expect(within(list).getByText("source unavailable")).not.toBeVisible();
+    expect(within(list).queryByRole("link", { name: /^Admin/ })).not.toBeInTheDocument();
+  });
+
   it("says a condition doesn't work, with the way to the settings for an admin", async () => {
     resetDb("updating");
     const skipped = runs().find((r) => r.expressionError);
@@ -737,12 +765,12 @@ describe("the words", () => {
       },
     },
     source_off: {
-      what: "The source or its plugin is turned off, or the source is no longer installed.",
+      what: "The source, its language or its plugin is turned off, or the source is no longer installed.",
       failed: "Updates check the series there again once the source is back.",
       waiting: "Panelarr checks it again later by itself, which works once the source is back.",
       todo: adminOnly(
         [
-          "Turn the source on in Admin → Sources. If its plugin is off or the source isn't installed, see to that in Admin → Plugins.",
+          "Turn the source on in Admin → Sources. If it isn't listed there (its language is off, or it isn't installed), or its plugin is off, see to that in Admin → Plugins.",
           "sources",
           "plugins",
         ],

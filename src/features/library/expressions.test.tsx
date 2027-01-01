@@ -11,7 +11,7 @@ import { unifiedChapters } from "@/mocks/chapters";
 import { db, type MockLibraryView, newId } from "@/mocks/db";
 import { emit } from "@/mocks/events";
 import { addToLibrary } from "@/mocks/handlers";
-import { mockUrl } from "@/mocks/op";
+import { mockUrl, problem } from "@/mocks/op";
 import { DEFAULT_UPDATE_SETTINGS } from "@/mocks/update-runs";
 import { tickMatching } from "@/mocks/works";
 import { renderApp } from "@/test/render";
@@ -262,6 +262,26 @@ describe("the condition of the update of what's being read", () => {
     };
   };
 
+  it("leaves a condition refused at Save out of the summary, and doesn't name the field", async () => {
+    // The count can't be had, so the text is left to the server to refuse.
+    server.use(
+      http.post(mockUrl("/library/matches"), async ({ request }) => {
+        const { expression } = (await request.clone().json()) as { expression: string };
+        // The empty one still answers, which is how the app knows there are conditions.
+        return expression ? problem(403, "forbidden", "Refused") : undefined;
+      }),
+    );
+    await renderApp("/admin/schedule");
+    await userEvent.click(await screen.findByText("Advanced: a condition"));
+    await type(await box(), "unred > 0");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toHaveAttribute("aria-disabled", "false"));
+    await save();
+    const alert = (await screen.findByText("Not saved")).closest("[role=alert]") as HTMLElement;
+    expect(alert).toHaveTextContent("The condition: unknown name unred");
+    expect(alert).not.toHaveTextContent("conditions.expression");
+    expect(screen.queryByText(/Of those, only series for which/)).not.toBeInTheDocument();
+  });
+
   it("is tried, saved, kept by other changes and removed", async () => {
     await renderApp("/admin/schedule");
     await userEvent.click(await screen.findByText("Advanced: a condition"));
@@ -417,7 +437,9 @@ describe("a count that can't be had", () => {
     await userEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: /^Reading/ }));
   };
   const showsTheRest = async (why: RegExp) => {
-    expect(await screen.findByText(why)).toHaveTextContent("The condition isn't applied yet");
+    expect(await screen.findByText(why)).toHaveTextContent("Showing the view without it for now");
+    expect(screen.getByText(/^This view's condition:/)).toHaveTextContent(STARTED);
+    expect(screen.queryByText(/^Only works for which/)).not.toBeInTheDocument();
     expect(titles()).toHaveLength(3);
     expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
@@ -475,7 +497,7 @@ describe("a count that can't be had", () => {
   const staysThroughTheAnswer = async (notice: RegExp, held: ReturnType<typeof holdAnswers>) => {
     await waitFor(() => expect(held.asked()).toBe(1));
     await pause(50);
-    expect(screen.getByText(notice)).toHaveTextContent("isn't applied");
+    expect(screen.getByText(notice)).toHaveTextContent("without it");
     expect(titles()).toHaveLength(3);
     expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
     held.release();
@@ -518,7 +540,7 @@ describe("a count that can't be had", () => {
     );
     await switchToReading();
     await choose();
-    expect(await screen.findByText(/Refused/)).toHaveTextContent("The condition isn't applied");
+    expect(await screen.findByText(/Refused/)).toHaveTextContent("Showing the view without it for now");
     const held = holdAnswers();
     const chapter = read("Iron Garden");
     emit("progress.synced", { work_id: workId("Iron Garden"), chapter_id: chapter.id, page: 0, completed: true });

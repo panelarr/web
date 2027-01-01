@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 import { toast } from "sonner";
 import { $api } from "@/api/client";
+import { isApiError } from "@/api/errors";
 import type { components } from "@/api/schema.gen";
 import { Field } from "@/components/form";
 import { NativeSelect } from "@/components/native-select";
@@ -15,7 +16,12 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ExpressionField } from "@/features/library/expression-field";
-import { UPDATE_EXAMPLES, useExpressionCheck, useExpressionSupport } from "@/features/library/expressions";
+import {
+  expressionProblem,
+  UPDATE_EXAMPLES,
+  useExpressionCheck,
+  useExpressionSupport,
+} from "@/features/library/expressions";
 import { conditionsText, plural } from "./runs";
 import { statusOptions } from "./use-run";
 
@@ -139,12 +145,20 @@ export function ScheduleForm({ saved }: { saved: Settings }) {
   // One the server couldn't check (a lost connection) is left to it to refuse.
   const unchecked = edited && which.trim() !== "" && (check.state === "invalid" || check.state === "checking");
   const invalid = none || unchecked || (["reading", "full"] as const).some((k) => enabled[k] && hoursError(hours[k]));
+  // A refusal of the condition, said without the name of the field it was sent in.
+  const refusal =
+    isApiError(save.error) && save.error.fieldErrors.some((e) => e.field.endsWith("expression"))
+      ? expressionProblem(save.error)
+      : undefined;
+  const rejected = refusal !== undefined && save.variables?.body.conditions.expression === next.conditions.expression;
   // The sentence below is read out when it changes, so it names a condition only once the server
   // took it, or couldn't be asked: not each letter typed, nor a mistake as if it counted.
   const taken = !edited || check.state === "ok" || check.state === "failed";
   const [accepted, setAccepted] = useState(stored);
-  if (taken && accepted !== which) setAccepted(which);
-  const summarised = which.trim() === "" ? "" : (taken ? which : accepted).trim();
+  // One the server refused at Save doesn't count either: what is saved still does.
+  const counting = rejected ? stored : taken ? which : accepted;
+  if (accepted !== counting) setAccepted(counting);
+  const summarised = which.trim() === "" ? "" : counting.trim();
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (invalid || save.isPending) return;
@@ -325,7 +339,9 @@ export function ScheduleForm({ saved }: { saved: Settings }) {
       {unchecked && !advanced ? (
         <p className="text-sm text-destructive">The condition under Advanced isn't ready to save.</p>
       ) : null}
-      {save.error ? <ErrorAlert error={save.error} title="Not saved" /> : null}
+      {save.error ? (
+        <ErrorAlert error={refusal ? new Error(`The condition: ${refusal.message}`) : save.error} title="Not saved" />
+      ) : null}
       <Button
         type="submit"
         className="justify-self-start aria-disabled:opacity-50"

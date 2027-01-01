@@ -190,6 +190,8 @@ function LibraryPage() {
   // and goes on showing while the condition is asked again.
   const held = unanswered && !unanswered.failed ? unanswered.error : undefined;
   const failed = unanswered?.failed ? unanswered.error : (matches.error ?? undefined);
+  // The works shown are those without the condition: the notice mustn't say they meet it.
+  const without = Boolean(broken) || (!ids && Boolean(failed || held));
   const waiting = Boolean(expression) && matches.isPending && !unanswered;
   const removeCondition = () => {
     if (!active || !saved.expression) return;
@@ -290,8 +292,9 @@ function LibraryPage() {
         <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border bg-card px-4 py-2 text-sm text-card-foreground">
           <div className="min-w-0 flex-1 basis-48">
             <p>
-              Only works for which{" "}
-              <code className="rounded bg-muted px-1 font-mono text-xs break-all">{expression}</code> is true.
+              {without ? "This view's condition: " : "Only works for which "}
+              <code className="rounded bg-muted px-1 font-mono text-xs break-all">{expression}</code>
+              {without ? "" : " is true."}
             </p>
             {broken ? (
               <p role="alert" className="text-destructive">
@@ -299,11 +302,11 @@ function LibraryPage() {
               </p>
             ) : failed ? (
               <p role="alert" className="text-destructive">
-                {ids ? "This may be out of date" : "The condition isn't applied"}: {errorMessage(failed)}
+                {ids ? "This may be out of date" : "Showing the view without it for now"}: {errorMessage(failed)}
               </p>
             ) : held ? (
               <p role="status" className="text-warning">
-                The condition isn't applied yet: {errorMessage(held)}
+                Showing the view without it for now: {errorMessage(held)}
               </p>
             ) : null}
           </div>
