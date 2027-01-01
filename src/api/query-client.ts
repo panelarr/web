@@ -2,7 +2,7 @@
 
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 import { ApiError, NETWORK_ERROR } from "./errors";
-import { markPlaces } from "./places";
+import { markPlaces, signedIn } from "./places";
 
 /**
  * Server errors that won't fix themselves in the next few seconds: retrying only keeps people
@@ -60,6 +60,10 @@ export function createQueryClient({ onError }: QueryClientOptions = {}): QueryCl
       },
       mutations: { retry: false },
     },
+  });
+  client.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success" || event.action.manual) return;
+    if (event.query.queryKey[1] === "/me") signedIn(client);
   });
   return client;
 }

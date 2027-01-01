@@ -376,6 +376,17 @@ describe("a save that failed", () => {
       expect(at(client)).toBe(6);
     });
 
+    it("also when they sign in between the user being loaded and the first place", async () => {
+      const client = createQueryClient();
+      await client.fetchQuery($api.queryOptions("get", "/me"));
+      await settled();
+      signIn(readerUser);
+      await read(client, 5);
+      await settled();
+      expect(puts).toEqual([]);
+      expect(at(client)).toBe(5);
+    });
+
     it("and the same user's new session, begun in another tab, goes on saving", async () => {
       const client = open();
       await read(client, 5);
@@ -407,7 +418,7 @@ describe("a save that failed", () => {
     });
   });
 
-  describe("two saves of one chapter on their way at once", () => {
+  describe("two saves of one chapter on their way at once, the second as the tab is hidden", () => {
     for (const secondFails of [false, true]) {
       it(`leave nothing stuck when the second ${secondFails ? "fails" : "gets through"}`, async () => {
         const answers: ((response: Response) => void)[] = [];
@@ -419,7 +430,7 @@ describe("a save that failed", () => {
         await waitFor(() => expect(answers).toHaveLength(1));
         server.use(http.put(mockUrl("/chapters/{chapter_id}/progress"), held, { once: true }));
         notePlace(client, list(), 5);
-        const second = savePlace(client, C);
+        const second = savePlace(client, C, true);
         await waitFor(() => expect(answers).toHaveLength(2));
         theirs = place(4, Date.now());
         answers[0]?.(HttpResponse.json(theirs));
@@ -472,6 +483,173 @@ describe("a save that failed", () => {
     await question;
     await settled();
     expect(lastPlace(client, C)).toMatchObject({ page: 5 });
+  });
+
+  describe("one save of a chapter at a time", () => {
+    /** Each save waits here until it's answered; the server takes it then, unless it did before. */
+    let held: { page: number; answer: (response?: Response) => void }[];
+    const hold = () => {
+      held = [];
+      server.use(
+        http.put(mockUrl("/chapters/{chapter_id}/progress"), async ({ request }) => {
+          const { page } = (await request.json()) as { page: number };
+          return new Promise<Response>((resolve) =>
+            held.push({
+              page,
+              answer: (response) => {
+                if (response) return resolve(response);
+                puts.push(page);
+                theirs = place(page, Date.now() + skew);
+                resolve(HttpResponse.json(theirs));
+              },
+            }),
+          );
+        }),
+      );
+    };
+    const sent = () => held.map(({ page }) => page);
+    const arrived = (count: number) => waitFor(() => expect(held).toHaveLength(count));
+    const save = (client: Client, page: number, closing = false) => {
+      notePlace(client, list(), page);
+      return savePlace(client, C, closing);
+    };
+    const hidden = () => {
+      const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      state.mockRestore();
+    };
+
+    it("the newest waits for the one on its way", async () => {
+      hold();
+      const client = open();
+      const saves = [save(client, 4)];
+      await arrived(1);
+      saves.push(save(client, 5), save(client, 6));
+      await settled();
+      expect(sent()).toEqual([4]);
+      held[0]?.answer();
+      await arrived(2);
+      held[1]?.answer();
+      await Promise.all(saves);
+      expect(sent()).toEqual([4, 6]);
+      expect(at(client)).toBe(6);
+    });
+
+    it("also behind a save that had waited, which can't arrive after it then", async () => {
+      const client = open();
+      await fail(client, 5);
+      hold();
+      await askPlaces(client, W);
+      await arrived(1);
+      const newer = save(client, 8);
+      await settled();
+      expect(sent()).toEqual([5]);
+      held[0]?.answer();
+      await arrived(2);
+      held[1]?.answer();
+      await newer;
+      expect(theirs?.page).toBe(8);
+    });
+
+    it.each([
+      ["the page is hidden", hidden],
+      ["the tab closes", () => window.dispatchEvent(new Event("pagehide"))],
+    ])("but goes at once when %s while it waits, the reader already left", async (_, go) => {
+      hold();
+      const client = open();
+      const first = save(client, 4);
+      await arrived(1);
+      const left = save(client, 5); // the reader closes
+      await settled();
+      expect(sent()).toEqual([4]);
+      go();
+      await arrived(2);
+      expect(sent()).toEqual([4, 5]);
+      for (const one of held) one.answer();
+      await Promise.all([first, left]);
+    });
+
+    it("gives up an answer that is too long in coming, and the next goes out", async () => {
+      const limit = new AbortController();
+      const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(limit.signal);
+      hold();
+      const client = open();
+      const first = save(client, 4);
+      await arrived(1);
+      const next = save(client, 5);
+      limit.abort();
+      await arrived(2);
+      expect(timeout).toHaveBeenCalledWith(30_000);
+      held[1]?.answer();
+      await Promise.all([first, next]);
+      expect(at(client)).toBe(5);
+      timeout.mockRestore();
+    });
+
+    describe("a save whose answer is lost, with a page read on meanwhile", () => {
+      /** The server takes it after that page was read, by a clock that says so. */
+      const lose = () => {
+        theirs = place(4, Date.now() + HOUR);
+        held[0]?.answer(HttpResponse.error());
+      };
+      const start = async () => {
+        hold();
+        const client = open();
+        const first = save(client, 4);
+        await arrived(1);
+        const next = save(client, 5);
+        return { client, first, next };
+      };
+
+      it("the newer page is sent after it", async () => {
+        const { client, first, next } = await start();
+        lose();
+        await arrived(2);
+        held[1]?.answer();
+        await Promise.all([first, next]);
+        expect([sent(), at(client), theirs?.page]).toEqual([[4, 5], 5, 5]);
+      });
+
+      it("isn't fallen back to by a question asked before it's answered", async () => {
+        const { client, first, next } = await start();
+        theirs = place(4, Date.now() + HOUR);
+        await askPlaces(client, W);
+        await settled();
+        expect([sent(), at(client)]).toEqual([[4], 5]);
+        held[0]?.answer(HttpResponse.error());
+        await arrived(2);
+        held[1]?.answer();
+        await Promise.all([first, next]);
+        expect([sent(), at(client)]).toEqual([[4, 5], 5]);
+      });
+
+      it("isn't fallen back to when the newer page failed too", async () => {
+        const { client, first, next } = await start();
+        lose();
+        await arrived(2);
+        held[1]?.answer(HttpResponse.error());
+        await Promise.all([first, next]);
+        await askPlaces(client, W);
+        await arrived(3);
+        expect([sent(), at(client)]).toEqual([[4, 5, 5], 5]);
+        held[2]?.answer();
+      });
+
+      it("a save the server refused is not taken for one of ours", async () => {
+        const client = open();
+        server.use(
+          http.put(mockUrl("/chapters/{chapter_id}/progress"), () => problem(429, "rate_limited", "Slow down"), {
+            once: true,
+          }),
+        );
+        await read(client, 4);
+        await fail(client, 5);
+        theirs = place(4, Date.now() + HOUR); // read on another device
+        await askPlaces(client, W);
+        await settled();
+        expect([puts, at(client)]).toEqual([[], 4]);
+      });
+    });
   });
 
   describe("never goes over something newer", () => {
@@ -616,6 +794,36 @@ describe("a save that failed", () => {
         expect(puts).toEqual([]);
       });
     }
+
+    it("a saved place is still there under the old ID, not taken for marked unread", async () => {
+      const client = open();
+      await read(client, 9);
+      theirs = { ...place(9, H(0)), chapter_id: D };
+      joined(D);
+      await askPlaces(client, W);
+      expect(lastPlace(client, C)).toMatchObject({ page: 9, chapter_id: C });
+      // Read on under the new ID, on another device.
+      theirs = { ...place(12, H(1)), chapter_id: D };
+      await askPlaces(client, W);
+      expect(at(client)).toBe(12);
+    });
+
+    it("a chapter marked unread is looked up once, and stays unread", async () => {
+      const client = open();
+      await read(client, 9);
+      theirs = undefined;
+      const lookups: string[] = [];
+      server.use(
+        http.get(mockUrl("/works/{work_id}/chapters/{chapter_id}"), ({ params }) => {
+          lookups.push(String(params.chapter_id));
+          return chapterNow(String(params.chapter_id));
+        }),
+      );
+      await askPlaces(client, W);
+      await askPlaces(client, W);
+      expect(lastPlace(client, C)).toMatchObject({ page: 0, completed: false });
+      expect(lookups).toEqual([C]);
+    });
 
     it("waits on while the chapter's new ID can't be asked for", async () => {
       theirs = place(2, H(-1));
