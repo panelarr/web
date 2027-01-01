@@ -18,6 +18,30 @@ const BUSY_TRIES = 5;
 /** A count with no answer in this long has failed: without a limit it would wait, and spin, for ever. */
 export const ANSWER_LIMIT = { ms: 15_000 };
 
+/**
+ * How long trouble with a first answer goes unmentioned while the app is online: about as long
+ * as the tries that follow a failed one take.
+ */
+export const QUIET_LIMIT = { ms: 4_000 };
+
+/**
+ * Whether `trouble` with an expression is still too fresh to speak of. With `atOnce` it never
+ * is. Once spoken of, it stays so for as long as it goes on: what is on the page doesn't go away
+ * again because the app came back online.
+ */
+export function useQuietly(trouble: boolean, atOnce: boolean, expression: string | undefined): boolean {
+  const [said, setSaid] = useState<string>();
+  const about = trouble ? expression : undefined;
+  if (said !== undefined && said !== about) setSaid(undefined);
+  else if (atOnce && about !== undefined && said !== about) setSaid(about);
+  useEffect(() => {
+    if (about === undefined) return;
+    const timer = setTimeout(() => setSaid(about), QUIET_LIMIT.ms);
+    return () => clearTimeout(timer);
+  }, [about]);
+  return about !== undefined && !atOnce && said !== about;
+}
+
 /** What's wrong with an expression: a sentence, and the character it is about (from 1). */
 export interface ExpressionProblem {
   message: string;

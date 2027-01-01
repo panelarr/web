@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { ExpressionField } from "./expression-field";
 import { useExpressionCheck } from "./expressions";
@@ -16,6 +17,7 @@ export function ConditionSection({
   total,
   onDraft,
   onSave,
+  reveal,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -27,7 +29,16 @@ export function ConditionSection({
   total: number;
   onDraft: (text: string | undefined) => void;
   onSave: (expression: string) => void;
+  /** The sheet was opened to get here: focus and scroll to this part. */
+  reveal: boolean;
 }) {
+  const heading = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!reveal) return;
+    // The focus stays here: the sheet only takes it when nothing inside has it.
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.scrollIntoView?.({ block: "start" });
+  }, [reveal]);
   const value = draft ?? saved;
   const check = useExpressionCheck(value, open);
   const changed = value.trim() !== "" && value !== saved;
@@ -43,7 +54,10 @@ export function ConditionSection({
         if (e.currentTarget.open !== open) onOpenChange(e.currentTarget.open);
       }}
     >
-      <summary className="cursor-pointer rounded-md py-1 text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+      <summary
+        ref={heading}
+        className="cursor-pointer rounded-md py-1 text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      >
         Advanced: a condition{saved ? " (in use)" : ""}
       </summary>
       {open ? (

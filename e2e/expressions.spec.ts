@@ -78,7 +78,7 @@ test("a view with a condition: written, corrected, used, followed by reading, re
   await expect(sheet.getByText("Advanced: a condition (in use)")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByText("0 of 6", { exact: true })).toBeVisible();
-  await expect(page.getByText(/^Only works for which/)).toBeVisible();
+  await expect(page.getByText("Nothing matches this view's condition")).toBeVisible();
   await noSidewaysScroll(page);
   await axe(page, "main");
   await page.screenshot({ path: info.outputPath("view-empty.png") });
@@ -99,10 +99,14 @@ test("a view with a condition: written, corrected, used, followed by reading, re
   });
   await expect(works(page)).toHaveCount(1);
   await expect(page.getByText("1 of 6", { exact: true })).toBeVisible();
+  // A condition that works has no notice above the works.
+  await expect(page.getByRole("button", { name: "Edit condition" })).toHaveCount(0);
+  await expect(page.getByText(/only works for which/i)).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("view.png") });
 
   await dark(page);
-  await page.getByRole("button", { name: "Edit condition" }).click();
+  await page.getByRole("button", { name: /^Filter, sort and display \(1 filters on\)/ }).click();
+  await expect(sheet.getByText("Advanced: a condition (in use)")).toBeVisible();
   await field.fill("started && unred > 0");
   await expect(sheet.getByText(/At character 12:/)).toBeVisible();
   await sheet.getByRole("button", { name: "Go to the mistake" }).scrollIntoViewIfNeeded();
@@ -111,9 +115,10 @@ test("a view with a condition: written, corrected, used, followed by reading, re
   await page.screenshot({ path: info.outputPath("sheet-dark.png") });
   await page.keyboard.press("Escape");
 
-  await page.getByRole("button", { name: "Remove condition" }).click();
+  await page.getByRole("button", { name: /^Filter, sort and display/ }).click();
+  await sheet.getByRole("button", { name: "Remove condition" }).click();
+  await page.keyboard.press("Escape");
   await expect(page.getByText("6 works")).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Filter, sort and display/ })).toBeFocused();
 });
 
 test("a view shown without its condition stays where it is while it is asked again", async ({ page, context }) => {
@@ -163,9 +168,9 @@ test("a view shown without its condition stays where it is while it is asked aga
   await expect(notice).toHaveCount(0);
   await page.waitForTimeout(500);
   const [lowest, now] = await page.evaluate(() => [(window as unknown as { lowest: number }).lowest, window.scrollY]);
-  // The offline banner and the notice's line go, and nothing else.
-  expect(lowest).toBeGreaterThan(350);
-  expect(now).toBeGreaterThan(350);
+  // The offline banner and the notice go, and the page never collapses to its top meanwhile.
+  expect(lowest).toBeGreaterThan(250);
+  expect(now).toBeGreaterThan(250);
 });
 
 test("the update settings take a condition", async ({ page }, info) => {

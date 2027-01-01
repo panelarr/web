@@ -17,7 +17,7 @@ import { DEFAULT_UPDATE_SETTINGS } from "@/mocks/update-runs";
 import { tickMatching } from "@/mocks/works";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
-import { ANSWER_LIMIT, TYPING_PAUSE_MS, UPDATE_EXAMPLES } from "./expressions";
+import { ANSWER_LIMIT, QUIET_LIMIT, TYPING_PAUSE_MS, UPDATE_EXAMPLES } from "./expressions";
 import { fromDefinition, toDefinition, viewLibrary } from "./library-view";
 import { SAVE_DELAY_MS } from "./use-library-views";
 
@@ -94,12 +94,19 @@ describe("a view with a condition", () => {
     await renderApp("/");
     await waitFor(() => expect(titles()).toEqual(["The Lantern Keeper"]));
     expect(screen.getByText("1 of 3")).toBeInTheDocument();
-    expect(screen.getByText(STARTED)).toBeInTheDocument();
+    // Nothing above the works says it: the count and the filter button do.
+    expect(screen.queryByText(STARTED)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /condition$/ })).not.toBeInTheDocument();
+    const filter = screen.getByRole("button", { name: "Filter, sort and display (1 filters on)" });
+    expect(filter).toHaveClass("text-primary");
 
-    await userEvent.click(screen.getByRole("button", { name: "Remove condition" }));
+    const sheet = await openSheet();
+    expect(within(sheet).getByText("Advanced: a condition (in use)")).toBeInTheDocument();
+    expect(field(sheet)).toHaveValue(STARTED);
+    await userEvent.click(within(sheet).getByRole("button", { name: "Remove condition" }));
+    await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(titles()).toHaveLength(3));
     await waitFor(() => expect(definitionOf("Reading")).not.toHaveProperty("expression"), { timeout: 3000 });
-    expect(screen.queryByText(STARTED)).not.toBeInTheDocument();
     // The text is still there, to use again.
     const dialog = await openSheet();
     expect(field(dialog)).toHaveValue(STARTED);
@@ -176,6 +183,50 @@ describe("a view with a condition", () => {
     await renderApp("/");
     await waitFor(() => expect(titles()).toEqual(["Iron Garden"]));
     expect(asked).toBe(2);
+  });
+
+  it("says nothing about a failure that the next try puts right", async () => {
+    view("Reading", { expression: STARTED });
+    let asked = 0;
+    server.use(
+      http.post(mockUrl("/library/matches"), () => {
+        asked++;
+        if (asked > 1) return HttpResponse.json({ work_ids: [workId("Iron Garden")] });
+        return HttpResponse.json(
+          { type: "about:blank", title: "Busy", status: 429, code: "busy" },
+          { status: 429, headers: { "Content-Type": "application/problem+json", "Retry-After": "1" } },
+        );
+      }),
+    );
+    let said = false;
+    const watch = new MutationObserver(() => {
+      said ||= document.body.textContent?.includes("without it") ?? false;
+    });
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    await renderApp("/");
+    await waitFor(() => expect(titles()).toEqual(["Iron Garden"]));
+    watch.disconnect();
+    expect(said).toBe(false);
+  });
+
+  it("says that nothing matches it, and leads to it", async () => {
+    view("Reading", { expression: "unread > 999" });
+    await renderApp("/");
+    expect(await screen.findByText("Nothing matches this view's condition")).toBeInTheDocument();
+    expect(screen.getByText("unread > 999")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show everything" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Edit condition" }));
+    const sheet = await screen.findByRole("dialog");
+    expect(field(sheet)).toHaveValue("unread > 999");
+    await waitFor(() => expect(within(sheet).getByText("Advanced: a condition (in use)")).toHaveFocus());
+  });
+
+  it("names the condition when the view's other filters leave nothing", async () => {
+    view("Reading", { expression: STARTED, filters: { unread: "exclude" } });
+    await renderApp("/");
+    expect(await screen.findByText(/It also has a condition/)).toHaveTextContent(STARTED);
+    expect(screen.getByRole("button", { name: "Edit view" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit condition" })).toBeInTheDocument();
   });
 });
 
@@ -423,9 +474,14 @@ describe("the update settings' own words", () => {
 
 describe("a count that can't be had", () => {
   const limit = ANSWER_LIMIT.ms;
+  const quiet = QUIET_LIMIT.ms;
+  beforeEach(() => {
+    QUIET_LIMIT.ms = 50;
+  });
   afterEach(() => {
     onlineManager.setOnline(true);
     ANSWER_LIMIT.ms = limit;
+    QUIET_LIMIT.ms = quiet;
   });
 
   async function switchToReading() {
@@ -513,6 +569,8 @@ describe("a count that can't be had", () => {
     await choose();
     await showsTheRest(/Check your connection/);
     const held = holdAnswers();
+    // Said already: being online again is no reason to fall quiet.
+    QUIET_LIMIT.ms = 60_000;
     await act(async () => onlineManager.setOnline(true));
     await staysThroughTheAnswer(/Check your connection/, held);
   });

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { onlineManager } from "@tanstack/react-query";
 import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Info, LibraryBig, ListFilter, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -13,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { VirtualGrid } from "@/components/virtual-grid";
 import { VirtualList } from "@/components/virtual-list";
 import { useLibrary } from "@/features/catalog/library-index";
-import { expressionProblem, isUnsupported, useMatches } from "@/features/library/expressions";
+import { expressionProblem, isUnsupported, useMatches, useQuietly } from "@/features/library/expressions";
 import { useHeldOrder } from "@/features/library/held-order";
 import { LibraryCard, LibraryRow } from "@/features/library/library-card";
 import { LibrarySheet } from "@/features/library/library-sheet";
@@ -107,6 +108,8 @@ function LibraryPage() {
   const [drafts, setDrafts] = useState<Readonly<Record<string, string | undefined>>>({});
   // Whether the sheet's condition part is open, as last set for a view.
   const [advanced, setAdvanced] = useState<{ view: string; open: boolean }>();
+  // The sheet was opened for the condition: its part is brought into view.
+  const [reveal, setReveal] = useState(false);
   const filterButton = useRef<HTMLButtonElement>(null);
 
   const list = views.views;
@@ -177,6 +180,12 @@ function LibraryPage() {
     setEverything(undefined);
     setSheet(true);
   };
+  const editCondition = () => {
+    if (!active) return;
+    setAdvanced({ view: active.id, open: true });
+    setReveal(true);
+    editView();
+  };
 
   const setDraft = (id: string, text: string | undefined) => setDrafts((all) => ({ ...all, [id]: text }));
 
@@ -190,12 +199,17 @@ function LibraryPage() {
   const unsupported = isUnsupported(error);
   const applied = expression && !broken && !unsupported ? ids : undefined;
   // Offline or with a busy server the answer may be long in coming: the rest of the view shows,
-  // and goes on showing while the condition is asked again.
-  const held = unanswered && !unanswered.failed ? unanswered.error : undefined;
+  // and goes on showing while the condition is asked again. A failure that may well be over in a
+  // moment is waited out first, so nothing flashes up and away.
+  const trouble = unanswered && !unanswered.failed ? unanswered.error : undefined;
+  const quiet = useQuietly(Boolean(trouble), !onlineManager.isOnline(), expression);
+  const held = quiet ? undefined : trouble;
   const failed = unanswered?.failed ? unanswered.error : (matches.error ?? undefined);
   // The works shown are those without the condition: the notice mustn't say they meet it.
   const without = Boolean(broken) || (!ids && Boolean(failed || held));
-  const waiting = Boolean(expression) && matches.isPending && !unanswered;
+  const waiting = Boolean(expression) && matches.isPending && (!unanswered || quiet);
+  // A condition that works needs no words above the works: the count and the filter button say it.
+  const wrong = Boolean(broken || failed || held);
   const removeCondition = () => {
     if (!active || !saved.expression) return;
     setDraft(active.id, saved.expression);
@@ -215,6 +229,7 @@ function LibraryPage() {
   );
   const filtered = activeFilters(view);
   const unsearched = search.q ? viewLibrary(all, { ...view, q: undefined }, undefined, applied).length : shown.length;
+  const noneMatch = applied !== undefined && !all.some((entry) => applied.has(entry.work.id));
   const label = filtered > 0 ? `Filter, sort and display (${filtered} filters on)` : "Filter, sort and display";
   const name = active?.name ?? FIRST_VIEW;
   const loading = library.isPending || views.query.isPending || waiting;
@@ -298,7 +313,7 @@ function LibraryPage() {
           </Button>
         </div>
       ) : null}
-      {expression && !unsupported && active ? (
+      {expression && wrong && !unsupported && active ? (
         <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border bg-card px-4 py-2 text-sm text-card-foreground">
           <div className="min-w-0 flex-1 basis-48">
             <p>
@@ -314,11 +329,11 @@ function LibraryPage() {
               <p role="alert" className="text-destructive">
                 {ids ? "This may be out of date" : "Showing the view without it for now"}: {errorMessage(failed)}
               </p>
-            ) : held ? (
+            ) : (
               <p role="status" className="text-warning">
                 Showing the view without it for now: {errorMessage(held)}
               </p>
-            ) : null}
+            )}
           </div>
           {(failed && !broken) || held ? (
             <Button variant="outline" size="sm" onClick={retryMatches}>
@@ -326,15 +341,7 @@ function LibraryPage() {
             </Button>
           ) : null}
           <div className="flex gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setAdvanced({ view: active.id, open: true });
-                editView();
-              }}
-              aria-label="Edit condition"
-            >
+            <Button variant="outline" size="sm" onClick={editCondition} aria-label="Edit condition">
               Edit
             </Button>
             <Button variant="ghost" size="sm" aria-label="Remove condition" onClick={removeCondition}>
@@ -368,12 +375,28 @@ function LibraryPage() {
             </Button>
           </EmptyState>
         ) : (
-          <EmptyState icon={<Search />} title="Nothing in this view">
+          <EmptyState
+            icon={<Search />}
+            title={noneMatch ? "Nothing matches this view's condition" : "Nothing in this view"}
+          >
+            {applied ? (
+              <p>
+                {noneMatch ? "It shows only works for which " : "It also has a condition: only works for which "}
+                <code className="rounded bg-muted px-1 font-mono text-xs break-all">{expression}</code> is true.
+              </p>
+            ) : null}
             {active ? (
               <div className="mt-2 flex flex-wrap justify-center gap-2">
-                <Button variant="outline" onClick={editView}>
-                  Edit view
-                </Button>
+                {noneMatch ? null : (
+                  <Button variant="outline" onClick={editView}>
+                    Edit view
+                  </Button>
+                )}
+                {applied ? (
+                  <Button variant="outline" onClick={editCondition}>
+                    Edit condition
+                  </Button>
+                ) : null}
                 {filtered > 0 ? <Button onClick={() => setEverything(active.id)}>Show everything</Button> : null}
               </div>
             ) : null}
@@ -400,7 +423,10 @@ function LibraryPage() {
       {active ? (
         <LibrarySheet
           open={sheet}
-          onOpenChange={setSheet}
+          onOpenChange={(open) => {
+            setSheet(open);
+            if (!open) setReveal(false);
+          }}
           name={active.name}
           view={view}
           entries={all}
@@ -419,6 +445,7 @@ function LibraryPage() {
             open: advanced?.view === active.id ? advanced.open : Boolean(saved.expression || drafts[active.id]),
             onOpenChange: (open) => setAdvanced({ view: active.id, open }),
             onDraft: (text) => setDraft(active.id, text),
+            reveal,
           }}
         />
       ) : null}
