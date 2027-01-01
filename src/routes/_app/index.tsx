@@ -200,9 +200,10 @@ function LibraryPage() {
   const applied = expression && !broken && !unsupported ? ids : undefined;
   // Offline or with a busy server the answer may be long in coming: the rest of the view shows,
   // and goes on showing while the condition is asked again. A failure that may well be over in a
-  // moment is waited out first, so nothing flashes up and away.
+  // moment is waited out first, so nothing flashes up and away. A final failure has been said, so
+  // asking again after it goes quiet for nothing.
   const trouble = unanswered && !unanswered.failed ? unanswered.error : undefined;
-  const quiet = useQuietly(Boolean(trouble), !onlineManager.isOnline(), expression);
+  const quiet = useQuietly(Boolean(unanswered), !onlineManager.isOnline() || Boolean(unanswered?.failed), expression);
   const held = quiet ? undefined : trouble;
   const failed = unanswered?.failed ? unanswered.error : (matches.error ?? undefined);
   // The works shown are those without the condition: the notice mustn't say they meet it.

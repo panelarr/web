@@ -607,6 +607,46 @@ describe("a count that can't be had", () => {
     await staysThroughTheAnswer(/Refused/, held);
   });
 
+  const again = async () => userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  const afterReading = async () => {
+    const chapter = read("Iron Garden");
+    emit("progress.synced", { work_id: workId("Iron Garden"), chapter_id: chapter.id, page: 0, completed: true });
+  };
+  it.each([
+    [500, "Try again", again],
+    [500, "a reading event", afterReading],
+    [429, "Try again", again],
+    [429, "a reading event", afterReading],
+  ])("keeps the works and the notice after a final %i when asked again by %s", async (status, _, ask) => {
+    let asked = 0;
+    let wait = "0";
+    server.use(
+      http.post(mockUrl("/library/matches"), () => {
+        asked++;
+        return HttpResponse.json(
+          { type: "about:blank", title: "Failing", status, code: status === 429 ? "busy" : "internal" },
+          { status, headers: { "Content-Type": "application/problem+json", "Retry-After": wait } },
+        );
+      }),
+    );
+    // Long enough that falling quiet again would show.
+    QUIET_LIMIT.ms = 60_000;
+    await switchToReading();
+    await choose();
+    // A failure said as an alert is the final one.
+    const notice = () => screen.getByText(/Showing the view without it for now/);
+    await waitFor(() => expect(notice()).toHaveAttribute("role", "alert"), { timeout: 8000 });
+    wait = "1";
+    const before = asked;
+    await ask();
+    // The second request of the round: the first one's failure is in.
+    await waitFor(() => expect(asked).toBeGreaterThan(before + 1), { timeout: QUIET_MS + 4000 });
+    expect(notice()).toBeInTheDocument();
+    expect(titles()).toHaveLength(3);
+    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
   it("keeps saying in the settings that it couldn't be checked while it tries again", async () => {
     server.use(http.post(mockUrl("/library/matches"), busy));
     await renderApp("/admin/schedule");
