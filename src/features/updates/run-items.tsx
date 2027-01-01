@@ -49,9 +49,16 @@ function PlaceLink({ place, item }: { place: Place; item: Item }) {
       </Link>
     );
   }
-  return place === "sources" ? (
-    <Link to="/admin/sources" className={LINK}>
-      Admin → Sources{about}
+  if (place === "sources") {
+    return (
+      <Link to="/admin/sources" className={LINK}>
+        Admin → Sources{about}
+      </Link>
+    );
+  }
+  return place === "plugins" ? (
+    <Link to="/admin/plugins" className={LINK}>
+      Admin → Plugins{about}
     </Link>
   ) : (
     <Link to="/admin/network" search={{ tab: "solvers" }} className={LINK}>
@@ -103,8 +110,14 @@ function ItemRow({ item, reader }: { item: Item; reader: Reader }) {
             .join(" · ")}
         </p>
         {note ? <p className="text-sm">{note.text}</p> : null}
-        {note?.link ? <PlaceLink place={note.link} item={item} /> : null}
-        {item.error && item.state !== "skipped" ? (
+        {note?.links ? (
+          <div className="flex flex-wrap gap-x-4">
+            {note.links.map((place) => (
+              <PlaceLink key={place} place={place} item={item} />
+            ))}
+          </div>
+        ) : null}
+        {item.error ? (
           <details className="text-xs text-muted-foreground">
             <summary className="w-fit cursor-pointer py-1 underline underline-offset-4">
               Details<span className="sr-only"> of {item.work_title}</span>

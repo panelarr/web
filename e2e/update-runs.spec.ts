@@ -99,6 +99,7 @@ test("each reason a check failed for says what to do", async ({ page }, info) =>
 
   await show(true);
   await expect(list.getByRole("link", { name: /^Admin → Sources/ }).first()).toBeVisible();
+  await expect(list.getByRole("link", { name: /^Admin → Plugins/ }).first()).toBeVisible();
   await shot("admin");
 
   await show(false);
