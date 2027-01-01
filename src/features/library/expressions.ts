@@ -2,10 +2,10 @@
 
 // Conditions on the works of a library (`expression`). Only the server works them out: the app
 // asks which works one is true for, and never reads it itself.
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api } from "@/api/client";
-import { ApiError } from "@/api/errors";
+import { ApiError, NETWORK_ERROR } from "@/api/errors";
 import { shouldRetry } from "@/api/query-client";
 
 /** The longest expression the server takes, in characters. */
@@ -14,6 +14,9 @@ export const MAX_EXPRESSION = 500;
 export const TYPING_PAUSE_MS = 500;
 /** How often a busy server is asked again. */
 const BUSY_TRIES = 5;
+
+/** A count with no answer in this long has failed: without a limit it would wait, and spin, for ever. */
+export const ANSWER_LIMIT = { ms: 15_000 };
 
 /** What's wrong with an expression: a sentence, and the character it is about (from 1). */
 export interface ExpressionProblem {
@@ -33,18 +36,45 @@ export const isUnsupported = (error: unknown) =>
   error instanceof ApiError && (error.status === 404 || error.status === 405);
 
 async function matching(expression: string, signal: AbortSignal): Promise<string[]> {
-  const { data } = await api.POST("/library/matches", { body: { expression }, signal });
-  return data?.work_ids ?? [];
+  // Ends when nothing waits for it any more, or when the time is up.
+  const ended = new AbortController();
+  const timer = setTimeout(() => ended.abort(new DOMException("No answer.", "TimeoutError")), ANSWER_LIMIT.ms);
+  signal.addEventListener("abort", () => ended.abort(signal.reason));
+  try {
+    const { data } = await api.POST("/library/matches", { body: { expression }, signal: ended.signal });
+    return data?.work_ids ?? [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const offline = () =>
+  new ApiError({
+    status: NETWORK_ERROR,
+    code: "network",
+    title: "Can't reach the Panelarr server",
+    detail: "Check your connection, or whether the server is running.",
+  });
+
+/**
+ * Why a first answer isn't coming for now, if it isn't: offline, requests are held back instead
+ * of failing, and a busy server is asked again and again. Waiting for either needs saying.
+ */
+export function heldBack(query: { data: unknown; failureReason: unknown; fetchStatus: string }): unknown {
+  if (query.data !== undefined) return undefined;
+  return query.failureReason ?? (query.fetchStatus === "paused" ? offline() : undefined);
 }
 
 /**
  * The IDs of the works in the user's library that an expression is true for. The key starts
  * like the library's, so whatever makes the library stale asks this again too. The request
- * is cancelled when nothing waits for it any more.
+ * is cancelled when nothing waits for it any more. `retry` also ends a wait between tries.
  */
 export function useMatches(expression: string | undefined) {
-  return useQuery({
-    queryKey: ["library-index", { matches: expression }],
+  const client = useQueryClient();
+  const queryKey = ["library-index", { matches: expression }];
+  const matches = useQuery({
+    queryKey,
     queryFn: ({ signal }) => matching(expression ?? "", signal),
     enabled: Boolean(expression),
     staleTime: 60_000,
@@ -56,6 +86,8 @@ export function useMatches(expression: string | undefined) {
         ? error.retryAfter * 1000
         : Math.min(1000 * 2 ** count, 30_000),
   });
+  const retry = () => void client.cancelQueries({ queryKey, exact: true }).then(() => matches.refetch());
+  return { matches, retry };
 }
 
 /**
@@ -99,19 +131,19 @@ export function useExpressionCheck(text: string, enabled = true): ExpressionChec
   }, [text, settled]);
   const length = [...text].length;
   const askable = (value: string) => value.trim() !== "" && [...value].length <= MAX_EXPRESSION;
-  const query = useMatches(enabled && askable(settled) ? settled : undefined);
+  const { matches: query, retry } = useMatches(enabled && askable(settled) ? settled : undefined);
   if (text.trim() === "") return { state: "empty" };
+  // Said after the pause too: a length read out at every letter helps nobody.
+  if (text !== settled) return { state: "checking" };
   if (length > MAX_EXPRESSION) {
     const message = `A condition can be ${MAX_EXPRESSION} characters long; this one is ${length}.`;
     return { state: "invalid", problem: { message, position: MAX_EXPRESSION + 1 } };
   }
-  if (text !== settled) return { state: "checking" };
   const problem = expressionProblem(query.error);
   if (problem) return { state: "invalid", problem };
   if (query.data) return { state: "ok", count: query.data.length };
-  if (query.error && !query.isFetching) {
-    return { state: "failed", error: query.error, retry: () => void query.refetch() };
-  }
+  const error = query.error && !query.isFetching ? query.error : heldBack(query);
+  if (error) return { state: "failed", error, retry };
   return { state: "checking" };
 }
 
@@ -130,6 +162,18 @@ export const EXAMPLES: ReadonlyArray<{ label: string; expression: string }> = [
   { label: "Started, but not read for two months", expression: "started && unread > 0 && !read_within(60)" },
   { label: "Added in the last 30 days and not begun", expression: "!started && added_within(30)" },
   { label: "New chapters in the last 7 days", expression: "updated_within(7)" },
+];
+
+/**
+ * Starting points for the update settings. A library's examples would do harm there: most of
+ * them leave out series somebody is caught up with, which are the ones to check. `|| auto_download`
+ * keeps automatic downloads coming, as the condition applies to them too.
+ */
+export const UPDATE_EXAMPLES: typeof EXAMPLES = [
+  { label: "Only series read in the last 90 days", expression: "read_within(90) || auto_download" },
+  { label: "Leave out series with 50 or more unread chapters", expression: "unread < 50 || auto_download" },
+  { label: "Only series with at most 5 unread chapters", expression: "unread <= 5 || auto_download" },
+  { label: "Leave out series on hiatus", expression: 'status != "hiatus"' },
 ];
 
 /** What an expression can ask about, as docs/expressions.md has it. */

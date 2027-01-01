@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { expressionProblem } from "@/features/library/expressions";
 import { useIsDesktop } from "@/hooks/use-media-query";
 import { cn } from "@/lib/utils";
 import type { SavedView } from "./library-view";
@@ -102,7 +103,12 @@ export function ManageViewsSheet({
         definition: view.definition,
       })
       .then((copy) => toast.success(`Duplicated as “${copy.name}”.`))
-      .catch(failed("Not duplicated"));
+      .catch((error: unknown) => {
+        // The server's own text names the field by its path, which says nothing to a person.
+        const problem = expressionProblem(error);
+        if (problem) toast.error(`Not duplicated: the view's condition can't be used (${problem.message}).`);
+        else failed("Not duplicated")(error);
+      });
 
   return (
     <>

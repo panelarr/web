@@ -117,9 +117,20 @@ test("a view with a condition: written, corrected, used, followed by reading, re
 });
 
 test("the update settings take a condition", async ({ page }, info) => {
-  await page.goto("/admin/schedule?mock=ready");
+  await fillLibrary(page);
+  await page.goto("/admin/schedule");
   await page.getByText("Advanced: a condition").click();
   const field = page.getByRole("textbox", { name: "Must be true as well" });
+  // Examples of the settings' own, and a warning when nothing matches.
+  await page.getByRole("button", { name: /^Only series with at most 5 unread chapters/ }).click();
+  await expect(page.getByText(/in your own library match/)).toBeVisible();
+  await field.fill("unread > 999");
+  await expect(page.getByText(/If that is so for everyone/)).toBeVisible();
+  await noSidewaysScroll(page);
+  await axe(page, "main");
+  await page.getByText(/If that is so for everyone/).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("settings-nothing-matches.png") });
+  await page.screenshot({ path: info.outputPath("settings-full.png"), fullPage: true });
   await field.fill("unread < 50 && !read_within(1)");
   await expect(page.getByText(/in your own library match/)).toBeVisible();
   await page.getByRole("button", { name: "Save" }).click();

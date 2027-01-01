@@ -15,7 +15,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ExpressionField } from "@/features/library/expression-field";
-import { useExpressionCheck, useExpressionSupport } from "@/features/library/expressions";
+import { UPDATE_EXAMPLES, useExpressionCheck, useExpressionSupport } from "@/features/library/expressions";
 import { conditionsText, plural } from "./runs";
 import { statusOptions } from "./use-run";
 
@@ -98,8 +98,11 @@ export function ScheduleForm({ saved }: { saved: Settings }) {
   if (seen !== saved) {
     setSeen(saved);
     const [from, to] = [toDraft(seen), toDraft(saved)];
-    setDraft(rebase(draft, from, to));
-    setChanged(!same(draft, from));
+    const next = rebase(draft, from, to);
+    setDraft(next);
+    // Only when something was saved meanwhile, and what was edited here still differs from it:
+    // the answer to this form's own save is no news.
+    if (!same(from, to)) setChanged(!same(next, to));
   }
   const { conditions: c, enabled, hours, expression } = draft;
   // A server from before expressions gets no field for them.
@@ -136,9 +139,19 @@ export function ScheduleForm({ saved }: { saved: Settings }) {
   // One the server couldn't check (a lost connection) is left to it to refuse.
   const unchecked = edited && which.trim() !== "" && (check.state === "invalid" || check.state === "checking");
   const invalid = none || unchecked || (["reading", "full"] as const).some((k) => enabled[k] && hoursError(hours[k]));
+  // The sentence below is read out when it changes, so it names a condition only once the server
+  // took it, or couldn't be asked: not each letter typed, nor a mistake as if it counted.
+  const taken = !edited || check.state === "ok" || check.state === "failed";
+  const [accepted, setAccepted] = useState(stored);
+  if (taken && accepted !== which) setAccepted(which);
+  const summarised = which.trim() === "" ? "" : (taken ? which : accepted).trim();
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!invalid && !save.isPending) save.mutate({ body: next });
+    if (invalid || save.isPending) return;
+    // The form shows what is sent, so that the saved answer doesn't differ from it.
+    const sent = { reading: String(next.reading.interval_hours), full: String(next.full.interval_hours) };
+    setDraft({ ...draft, expression: which.trim() ? expression : "", hours: sent });
+    save.mutate({ body: next });
   };
 
   const tick = (key: string, label: string, checked: boolean, onChange: (on: boolean) => void, help?: string) => (
@@ -227,7 +240,9 @@ export function ScheduleForm({ saved }: { saved: Settings }) {
           {condition(
             "auto_download",
             "Also automatic downloads",
-            "Series whose new chapters are downloaded automatically, whatever the other two say.",
+            `Series whose new chapters are downloaded automatically, whatever the other two say.${
+              conditions === true && which.trim() ? " The condition below applies to these too." : ""
+            }`,
           )}
           {conditions === true ? (
             <details className="min-w-0" open={advanced} onToggle={(e) => setAdvanced(e.currentTarget.open)}>
@@ -238,8 +253,14 @@ export function ScheduleForm({ saved }: { saved: Settings }) {
                 <div className="grid gap-2 pt-3">
                   <ExpressionField
                     label="Must be true as well"
+                    examples={UPDATE_EXAMPLES}
                     hint={
                       <>
+                        <p className="pb-1 text-sm text-foreground">
+                          {enabled.full
+                            ? "Series this leaves out aren't checked by the frequent update. Their new chapters are found only by the full update."
+                            : "Series this leaves out aren't checked by the frequent update, and the full update is off, so their new chapters won't be found."}
+                        </p>
                         The condition looks at everybody's reading: it is asked for each person who has a series, with
                         their own numbers, so trying one can tell you how far somebody has read.{" "}
                         <a className="underline underline-offset-4" href={DOCS} target="_blank" rel="noreferrer">
@@ -252,7 +273,14 @@ export function ScheduleForm({ saved }: { saved: Settings }) {
                     check={check}
                     problem={broken}
                     counted={(count) =>
-                      `${plural(count, "work")} in your own library ${count === 1 ? "matches" : "match"}.`
+                      count === 0 ? (
+                        <span className="text-warning">
+                          No work in your own library matches. If that is so for everyone, the frequent update checks
+                          nothing.
+                        </span>
+                      ) : (
+                        `${plural(count, "work")} in your own library ${count === 1 ? "matches" : "match"}.`
+                      )
                     }
                   />
                   {broken ? (
@@ -286,13 +314,16 @@ export function ScheduleForm({ saved }: { saved: Settings }) {
         </CardContent>
       </Card>
       <p className="rounded-xl border bg-card p-4 text-sm" aria-live="polite">
-        {none ? "No condition is on." : meaning({ ...next, conditions: { ...booleans, expression: which.trim() } })}
+        {none ? "No condition is on." : meaning({ ...next, conditions: { ...booleans, expression: summarised } })}
       </p>
       {changed && !same(draft, toDraft(saved)) ? (
         <p role="alert" className="text-sm text-warning">
           These settings were changed elsewhere while you were editing. Your edits are kept and the rest shows what is
           saved now; check before you save.
         </p>
+      ) : null}
+      {unchecked && !advanced ? (
+        <p className="text-sm text-destructive">The condition under Advanced isn't ready to save.</p>
       ) : null}
       {save.error ? <ErrorAlert error={save.error} title="Not saved" /> : null}
       <Button

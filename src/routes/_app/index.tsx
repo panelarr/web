@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { VirtualGrid } from "@/components/virtual-grid";
 import { VirtualList } from "@/components/virtual-list";
 import { useLibrary } from "@/features/catalog/library-index";
-import { expressionProblem, isUnsupported, useMatches } from "@/features/library/expressions";
+import { expressionProblem, heldBack, isUnsupported, useMatches } from "@/features/library/expressions";
 import { LibraryCard, LibraryRow } from "@/features/library/library-card";
 import { LibrarySheet } from "@/features/library/library-sheet";
 import {
@@ -179,12 +179,15 @@ function LibraryPage() {
   // The view's condition is worked out by the server. Without its answer the view shows the
   // rest of its filters and says so, never an empty list.
   const expression = view.expression || undefined;
-  const matches = useMatches(expression);
+  const { matches, retry: retryMatches } = useMatches(expression);
   const broken = expression ? expressionProblem(matches.error) : undefined;
   const ids = useMemo(() => (matches.data ? new Set(matches.data) : undefined), [matches.data]);
   const unsupported = isUnsupported(matches.error);
   const applied = expression && !broken && !unsupported ? ids : undefined;
-  const waiting = Boolean(expression) && matches.isPending;
+  // Offline or with a busy server the answer may be long in coming: the rest of the view shows.
+  const held = expression && matches.isPending ? heldBack(matches) : undefined;
+  const waiting = Boolean(expression) && matches.isPending && !held;
+  const failed = matches.error && !matches.isFetching ? matches.error : undefined;
   const removeCondition = () => {
     if (!active || !saved.expression) return;
     setDraft(active.id, saved.expression);
@@ -289,14 +292,18 @@ function LibraryPage() {
               <p role="alert" className="text-destructive">
                 This condition can't be used, so it isn't applied: {broken.message}
               </p>
-            ) : matches.error && !matches.isFetching ? (
+            ) : failed ? (
               <p role="alert" className="text-destructive">
-                {ids ? "This may be out of date" : "The condition isn't applied"}: {errorMessage(matches.error)}
+                {ids ? "This may be out of date" : "The condition isn't applied"}: {errorMessage(failed)}
+              </p>
+            ) : held ? (
+              <p role="status" className="text-warning">
+                The condition isn't applied yet: {errorMessage(held)}
               </p>
             ) : null}
           </div>
-          {matches.error && !broken && !matches.isFetching ? (
-            <Button variant="outline" size="sm" onClick={() => void matches.refetch()}>
+          {(failed && !broken) || held ? (
+            <Button variant="outline" size="sm" onClick={retryMatches}>
               Try again
             </Button>
           ) : null}

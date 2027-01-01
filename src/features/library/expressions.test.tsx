@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { onlineManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { HttpResponse, http } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { delay, HttpResponse, http } from "msw";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { components } from "@/api/schema.gen";
+import { countsText, type UpdateRun } from "@/features/updates/runs";
 import { unifiedChapters } from "@/mocks/chapters";
 import { db, type MockLibraryView, newId } from "@/mocks/db";
 import { emit } from "@/mocks/events";
@@ -14,7 +16,7 @@ import { DEFAULT_UPDATE_SETTINGS } from "@/mocks/update-runs";
 import { tickMatching } from "@/mocks/works";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
-import { TYPING_PAUSE_MS } from "./expressions";
+import { ANSWER_LIMIT, TYPING_PAUSE_MS, UPDATE_EXAMPLES } from "./expressions";
 import { fromDefinition, toDefinition, viewLibrary } from "./library-view";
 import { SAVE_DELAY_MS } from "./use-library-views";
 
@@ -336,5 +338,140 @@ describe("a view's definition", () => {
     const entry = (id: string) => ({ work: { id, title: id } }) as components["schemas"]["LibraryEntry"];
     const shown = viewLibrary([entry("a"), entry("b")], fromDefinition({}), 0, new Set(["b"]));
     expect(shown.map((e) => e.work.id)).toEqual(["b"]);
+  });
+});
+
+const busy = () =>
+  HttpResponse.json(
+    { type: "about:blank", title: "Busy", status: 429, code: "busy" },
+    { status: 429, headers: { "Content-Type": "application/problem+json", "Retry-After": "3" } },
+  );
+
+describe("the update settings' own words", () => {
+  const box = () => screen.findByRole("textbox", { name: "Must be true as well" });
+  const open = async () => {
+    await renderApp("/admin/schedule");
+    await userEvent.click(await screen.findByText("Advanced: a condition"));
+  };
+
+  it("offers examples that keep what is being read, and says what is left out", async () => {
+    await open();
+    for (const { label } of UPDATE_EXAMPLES) {
+      expect(screen.getByRole("button", { name: new RegExp(`^${label}`) })).toBeInTheDocument();
+    }
+    expect(screen.queryByRole("button", { name: /caught up with/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/Their new chapters are found only by the full update\./)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Update everything" }));
+    expect(screen.getByText(/full update is off, so their new chapters won't be found/)).toBeInTheDocument();
+    expect(screen.queryByText(/applies to these too/)).not.toBeInTheDocument();
+    await type(await box(), "unread > 999");
+    expect(await screen.findByText(/No work in your own library matches\./)).toHaveClass("text-warning");
+    expect(screen.getByText(/The condition below applies to these too\./)).toBeInTheDocument();
+  });
+
+  it("doesn't take its own save for somebody else's change", async () => {
+    await renderApp("/admin/schedule");
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Also automatic downloads" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Started" }));
+    await pause(50);
+    expect(screen.queryByText(/changed elsewhere/)).not.toBeInTheDocument();
+  });
+
+  it("reads the summary out once a condition is taken, not at each letter or with a mistake", async () => {
+    await open();
+    const summary = screen.getByText(/Panelarr checks/);
+    expect(summary).toHaveAttribute("aria-live", "polite");
+    const said = new Set<string>();
+    new MutationObserver(() => said.add(summary.textContent ?? "")).observe(summary, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+    await type(await box(), "unread < 50");
+    expect([...said]).toEqual([]);
+    await waitFor(() => expect(summary).toHaveTextContent("unread < 50 is true"));
+    expect(said.size).toBe(1);
+    await userEvent.type(await box(), " && unred");
+    await screen.findByText(/unknown name unred/);
+    expect(said.size).toBe(1);
+  });
+});
+
+describe("a count that can't be had", () => {
+  const limit = ANSWER_LIMIT.ms;
+  afterEach(() => {
+    onlineManager.setOnline(true);
+    ANSWER_LIMIT.ms = limit;
+  });
+
+  async function switchToReading() {
+    view("All");
+    view("Reading", { expression: STARTED });
+    await renderApp("/");
+    await waitFor(() => expect(titles()).toHaveLength(3));
+  }
+  const choose = async () => {
+    await userEvent.click(within(screen.getByRole("heading", { level: 1 })).getByRole("button", { name: "All" }));
+    await userEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: /^Reading/ }));
+  };
+  const showsTheRest = async (why: RegExp) => {
+    expect(await screen.findByText(why)).toHaveTextContent("The condition isn't applied yet");
+    expect(titles()).toHaveLength(3);
+    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  };
+
+  it("shows the library offline, and applies the condition once back", async () => {
+    await switchToReading();
+    await act(async () => onlineManager.setOnline(false));
+    await choose();
+    await showsTheRest(/Check your connection/);
+    await act(async () => onlineManager.setOnline(true));
+    await waitFor(() => expect(titles()).toEqual(["The Lantern Keeper"]));
+  });
+
+  it("shows the library while the server is busy, with a way to try at once", async () => {
+    let asked = 0;
+    server.use(
+      http.post(mockUrl("/library/matches"), () => {
+        asked++;
+        return busy();
+      }),
+    );
+    await switchToReading();
+    await choose();
+    await showsTheRest(/Busy/);
+    const before = asked;
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(asked).toBeGreaterThan(before));
+  });
+
+  it("stops waiting for an answer that doesn't come", async () => {
+    ANSWER_LIMIT.ms = 200;
+    server.use(http.post(mockUrl("/library/matches"), () => delay("infinite")));
+    await switchToReading();
+    await choose();
+    await showsTheRest(/Check your connection/);
+  });
+
+  it.each([
+    ["offline", () => act(async () => onlineManager.setOnline(false))],
+    ["with a busy server", async () => void server.use(http.post(mockUrl("/library/matches"), busy))],
+  ])("leaves Save in the settings open %s", async (_, cutOff) => {
+    await renderApp("/admin/schedule");
+    await userEvent.click(await screen.findByText("Advanced: a condition"));
+    await cutOff();
+    await type(await screen.findByRole("textbox", { name: "Must be true as well" }), "unread < 50");
+    expect(await screen.findByText(/It couldn't be checked/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toHaveAttribute("aria-disabled", "false");
+  });
+});
+
+describe("a skipped update", () => {
+  it("blames the condition when that was why", () => {
+    const run = { state: "skipped", counts: {}, expression_error: { message: "unknown name unred" } };
+    expect(countsText(run as unknown as UpdateRun)).toMatch(/condition .* can't be used/);
   });
 });

@@ -57,7 +57,7 @@ export default defineConfig({
           {
             name: "phone-webkit",
             testMatch:
-              /(reader(-stability|-resume|-end|-source|-back)?|strip-preload|library-views|imports|import-lists|import-sources|sso|confirm)\.spec/,
+              /(reader(-stability|-resume|-end|-source|-back)?|strip-preload|library-views|imports|import-lists|import-sources|sso|confirm|expressions)\.spec/,
             use: { ...devices["iPhone 13"], viewport: { width: 375, height: 740 } },
           },
         ]

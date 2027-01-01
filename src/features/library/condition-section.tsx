@@ -74,6 +74,9 @@ export function ConditionSection({
               </Button>
             ) : null}
             {changed ? <p className="text-xs text-muted-foreground">Not in use yet.</p> : null}
+            {saved && !value.trim() ? (
+              <p className="text-xs text-muted-foreground">Still in use: Remove condition takes it off.</p>
+            ) : null}
           </div>
         </div>
       ) : null}

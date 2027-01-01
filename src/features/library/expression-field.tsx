@@ -35,6 +35,7 @@ export function ExpressionField({
   check,
   counted,
   problem,
+  examples = EXAMPLES,
 }: {
   label: string;
   hint?: ReactNode;
@@ -44,9 +45,11 @@ export function ExpressionField({
   onSubmit?: () => void;
   check: ExpressionCheck;
   /** The sentence for a number of matching works. */
-  counted: (count: number) => string;
+  counted: (count: number) => ReactNode;
   /** What is wrong with the saved text, while it is the one shown. */
   problem?: ExpressionProblem | undefined;
+  /** What to offer to start from. */
+  examples?: typeof EXAMPLES;
 }) {
   const id = useId();
   const field = useRef<HTMLTextAreaElement>(null);
@@ -139,7 +142,7 @@ export function ExpressionField({
       ) : null}
       <fieldset className="grid min-w-0 gap-1">
         <legend className="mb-1 text-sm font-medium">Examples</legend>
-        {EXAMPLES.map(({ label, expression }) => (
+        {examples.map(({ label, expression }) => (
           <button
             key={expression}
             type="button"
@@ -169,6 +172,7 @@ export function ExpressionField({
             </div>
           ))}
         </dl>
+        <p className="pt-2 text-xs text-muted-foreground">The number in brackets is days, from 1 to 3650.</p>
         <p className="pt-2 text-xs text-muted-foreground">
           Join them with <code>&&</code> (and), <code>||</code> (or) and <code>!</code> (not). Compare with{" "}
           <code>==</code>, <code>!=</code>, <code>{"<"}</code>, <code>{">"}</code>.
