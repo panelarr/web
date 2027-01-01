@@ -2,7 +2,7 @@
 
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { HttpResponse, http } from "msw";
+import { delay, HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QUIET_MS } from "@/api/library-refresh";
 import type { components } from "@/api/schema.gen";
@@ -775,6 +775,24 @@ describe("reading on another device", () => {
     await router.navigate({ to: "/" });
     await waitFor(() => expect(titles()).not.toEqual(order));
     expect(titles().at(-1)).toBe(first);
+  });
+
+  it("sorts the next visit afresh when the condition's answer comes after the list", async () => {
+    seedViews({ name: "Library", definition: { sort: "title", expression: "started && unread > 0" } });
+    const { router } = await renderApp("/");
+    await waitFor(() => expect(titles()).toEqual(["The Lantern Keeper"]));
+    await router.navigate({ to: "/browse" });
+    readElsewhere("Iron Garden");
+    server.use(
+      http.post(mockUrl("/library/matches"), async () => {
+        await delay(500);
+        // The mock's own handler answers.
+        return undefined;
+      }),
+    );
+    await router.navigate({ to: "/" });
+    await waitFor(() => expect(titles()).toHaveLength(2), wait);
+    expect(titles()).toEqual(["Iron Garden", "The Lantern Keeper"]);
   });
 
   it("asks nothing while the library isn't shown, and once when it is", async () => {

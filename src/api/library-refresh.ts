@@ -86,7 +86,9 @@ export class LibraryRefresh {
   private watch(): void {
     this.unwatch ??= this.queryClient.getQueryCache().subscribe((event) => {
       if (event.type !== "updated" || event.action.type !== "fetch") return;
-      if (event.query.queryKey[0] === LIBRARY_INDEX_KEY[0]) this.due = false;
+      // Only the list's own read: a condition's matches share the key's start, not its numbers.
+      const { queryKey } = event.query;
+      if (queryKey.length === LIBRARY_INDEX_KEY.length && queryKey[0] === LIBRARY_INDEX_KEY[0]) this.due = false;
     });
   }
 }

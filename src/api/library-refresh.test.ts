@@ -149,6 +149,16 @@ describe("reading the library again after events", () => {
     expect(reads).toBe(2);
   });
 
+  it("still reads it after a view's condition was asked in the meantime", async () => {
+    stream.showLibrary();
+    await use();
+    send("chapters.new");
+    await pass(QUIET_MS / 4);
+    await client.fetchQuery({ queryKey: [...KEY, { matches: "unread > 0" }], queryFn: () => [] });
+    await pass(QUIET_MS);
+    expect(reads).toBe(2);
+  });
+
   it("skips works that aren't in the library", async () => {
     stream.showLibrary();
     await use();

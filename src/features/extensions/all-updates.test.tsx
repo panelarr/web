@@ -155,8 +155,10 @@ describe("Admin → Updates", () => {
     await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Update all" }));
     // Both rows wait for the server: no Update button left to click a second time.
     await waitFor(() => expect(posts).toHaveLength(2));
-    expect(within(stores).queryByRole("button", { name: "Update" })).not.toBeInTheDocument();
-    expect(within(stores).queryByRole("button", { name: /Update all/ })).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(stores).queryByRole("button", { name: "Update" })).not.toBeInTheDocument();
+      expect(within(stores).queryByRole("button", { name: /Update all/ })).not.toBeInTheDocument();
+    });
 
     // The failed one says why on its own row and can be tried again; the other is under way.
     const lantern = (await within(stores).findByText("Lantern Reader")).closest("li");

@@ -211,7 +211,7 @@ function LibraryPage() {
     viewLibrary(all, view, undefined, applied),
     (entry) => entry.work.id,
     JSON.stringify([active?.id, choice, applied !== undefined]),
-    !library.isFetching && !waiting,
+    !library.isFetching && !waiting && !matches.isFetching,
   );
   const filtered = activeFilters(view);
   const unsearched = search.q ? viewLibrary(all, { ...view, q: undefined }, undefined, applied).length : shown.length;
