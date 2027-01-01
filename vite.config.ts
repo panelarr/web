@@ -114,9 +114,15 @@ export default defineConfig(({ command, mode }) => {
       assetsInlineLimit: 0,
       rolldownOptions: {
         output: {
-          // One chunk for the icons. Left alone, each gets a file of a few hundred bytes, which
-          // compresses badly and adds up to kilobytes of the script budget.
-          codeSplitting: { groups: [{ name: "icons", test: /node_modules[\\/].*lucide-react/ }] },
+          // One chunk for the icons, and one for the small modules that many pages share. Left
+          // alone, each gets a file of a few hundred bytes, which compresses badly and adds up to
+          // tens of kilobytes of the script budget. The first visit loads a little more for it.
+          codeSplitting: {
+            groups: [
+              { name: "icons", test: /node_modules[\\/].*lucide-react/, priority: 1 },
+              { name: "shared", minShareCount: 5, maxModuleSize: 6000, priority: 0 },
+            ],
+          },
         },
       },
     },

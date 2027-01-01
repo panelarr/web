@@ -26,7 +26,7 @@ test("installs an extension, and its source shows in Sources to be browsed", asy
   await expect(page.getByRole("navigation", { name: "Lists" })).toBeVisible();
 });
 
-test("updates an extension from Admin → Updates, and it leaves the list", async ({ page }) => {
+test("updates an extension from Admin → Extension updates, and it leaves the list", async ({ page }) => {
   await page.goto("/admin/updates?mock=ready");
   const stores = page.getByRole("region", { name: "Example Store Plugin" });
   await expect(stores.getByText("Polyglot Comics")).toBeVisible();

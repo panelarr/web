@@ -71,8 +71,9 @@ describe("updates", () => {
     db().updates.last_checked_at = new Date(Date.now() - 5 * 3_600_000).toISOString();
     await renderApp("/updates");
     expect(await screen.findByText(/Last update: 5 hours ago/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Check for new chapters" }));
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/Last update: now|seconds? ago/), {
+    await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
+    expect(await screen.findByRole("region", { name: "Your full update" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/Last update: (now|.*seconds? ago)/)).toBeInTheDocument(), {
       timeout: 8_000,
     });
   });

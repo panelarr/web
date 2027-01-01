@@ -86,3 +86,26 @@ only made once the preferences loaded: if they fail, the library shows with the 
 nothing, and asks again (after 2 s, then less often), as a view made from the defaults would
 lose the user's setup for good. The old preference is read, never written again, so an older
 app still finds it.
+
+## A work's source order
+
+When several sources list a chapter, the server picks one copy: after preferred language and
+source health, the series with the higher priority wins. The Sources tab shows the attached
+series in that order and lets those who fix matches change it, by dragging or with buttons.
+
+- The app writes priorities itself, one request per series that changes, and keeps them falling
+  by 10 so that most moves need one write. They stay at 0 or above, so a source attached later
+  starts last.
+- The server has no call that sets the whole order at once. The app reads the work just before
+  writing and applies the move to what it reads, and saves one move at a time (across tabs where
+  the browser has Web Locks, which needs https). Two people saving within a moment of each other
+  can still mix their orders.
+- A chapter with a copy chosen by hand offers to put that copy's source first.
+- A downloaded chapter is read from its file even after another copy is chosen. The app says so
+  beside the chosen copy and in the reader.
+
+## Leaving the reader
+
+A tap on the reader's back arrow returns to the series. Holding it, or "Library" in the reader's
+menu, goes back to the library's history entry, so it opens with its view, search and scroll
+place; when there is none below, it opens in the reader's place.

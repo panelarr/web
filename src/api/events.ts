@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { Query, QueryClient } from "@tanstack/react-query";
+import { applyRunEvent } from "@/features/updates/run-events";
 import type {
   EventMap,
   EventType,
   ImportProgressEvent,
   PluginEvent,
   TaskEvent,
+  UpdateRunEvent,
   WorkEvent,
   WorkJoinedEvent,
 } from "./event-types";
@@ -94,6 +96,7 @@ export const PATCHES: Partial<Record<EventType, (client: QueryClient, data: neve
         ),
     );
   },
+  "updates.run": (client, event: UpdateRunEvent) => applyRunEvent(client, event),
   // The server says this after it chose a work's copies again, whoever changed what and where.
   "work.updated": (client, event: WorkEvent) => refreshPageLists(client, event.work_id),
   // A kept page list says where the chapter was read up to when it was asked for.

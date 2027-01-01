@@ -2,7 +2,7 @@
 
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { BellDot, ChevronDown, Download, EllipsisVertical, HardDriveDownload, Loader2, RefreshCw } from "lucide-react";
+import { BellDot, ChevronDown, Download, EllipsisVertical, HardDriveDownload, Loader2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { $api, api } from "@/api/client";
@@ -18,7 +18,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Cover } from "@/features/catalog/cover";
 import { useCanDownload } from "@/features/downloads/use-downloads";
+import { UpdatePanel } from "@/features/updates/update-panel";
 import { groupUpdates, type UpdateItem, type UpdateRow, updateLabel } from "@/features/updates/updates";
+import { staleReason, statusOptions } from "@/features/updates/use-run";
 import { formatNumber, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -27,7 +29,6 @@ export const Route = createFileRoute("/_app/updates")({
 });
 
 const FEED = ["updates"] as const;
-const statusOptions = () => $api.queryOptions("get", "/me/updates/status");
 
 /** New chapters in the works of your library, by day, one row per series. */
 function UpdatesPage() {
@@ -45,15 +46,21 @@ function UpdatesPage() {
     getNextPageParam: (last) => last.next_page_token || undefined,
   });
   // While a check runs, ask how it's going; when it ends, the feed is fetched again. Checks that
-  // wait for a source can go on for hours, so they are asked about less often.
+  // wait for a source can go on for hours, so they are asked about less often. An update that
+  // starts by itself is seen at the next look.
   const status = useQuery({
     ...statusOptions(),
     refetchInterval: (query) => {
-      if ((query.state.data?.checking ?? 0) > 0) return 2_000;
-      return (query.state.data?.waiting ?? 0) > 0 ? 30_000 : false;
+      const data = query.state.data;
+      if ((data?.checking ?? 0) > 0) return 2_000;
+      if (data?.active_run || data?.everyone_run) return 5_000;
+      return (data?.waiting ?? 0) > 0 ? 30_000 : 60_000;
     },
   });
   const checking = status.data?.checking ?? 0;
+  const stale = staleReason(status);
+  // Your own update's card counts what it checks; this counts every check of your library.
+  const own = Boolean(status.data?.active_run);
   const waiting = status.data?.waiting ?? 0;
   const before = useRef({ checking: 0, waiting: 0 });
   useEffect(() => {
@@ -62,34 +69,26 @@ function UpdatesPage() {
     before.current = { checking, waiting };
   }, [checking, waiting, queryClient]);
   const isAdmin = useMe().user.role === "admin";
-  const refresh = $api.useMutation("post", "/me/updates/refresh", {
-    onSuccess: (result) => {
-      if (result.queued === 0) toast.info("Nothing to check: add works to your library first.");
-      void queryClient.invalidateQueries({ queryKey: statusOptions().queryKey });
-    },
-    onError: (error) => toast.error(errorMessage(error)),
-  });
   const items = feed.data?.pages.flatMap((page) => page.items) ?? [];
 
   return (
     <>
-      <header className="mb-1 flex min-h-10 items-center gap-1 md:gap-2">
+      <header className="mb-3 flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1">
         <h1 className="mr-auto text-2xl font-semibold tracking-tight">Updates</h1>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Check for new chapters"
-          title="Check for new chapters"
-          disabled={refresh.isPending || checking > 0}
-          onClick={() => refresh.mutate({})}
-        >
-          <RefreshCw className={cn((refresh.isPending || checking > 0) && "animate-spin")} aria-hidden />
-        </Button>
+        <Link to="/updates/runs" className="text-sm underline underline-offset-4">
+          Running and past updates
+        </Link>
       </header>
+      <UpdatePanel status={status.data} isAdmin={isAdmin} />
+      {stale && (checking > 0 || own || status.data?.everyone_run) ? (
+        <p role="alert" className="mb-2 text-sm text-warning">
+          {stale}, so what is shown about updates may be out of date.
+        </p>
+      ) : null}
       <div className="mb-4 text-xs text-muted-foreground md:mb-6">
         <div role="status">
           <p>
-            {checking > 0
+            {checking > 0 && !own
               ? `Checking ${checking} series…`
               : status.data?.last_checked_at
                 ? `Last update: ${formatRelative(status.data.last_checked_at)}`
@@ -99,7 +98,7 @@ function UpdatesPage() {
           {waiting > 0 ? (
             <p>
               {waiting === 1 ? "1 check waits" : `${formatNumber(waiting)} checks wait`} for a source that keeps
-              failing, and will run once it works again. “Check for new chapters” asks right away.
+              failing, and will run once it works again. “Update everything” asks right away.
             </p>
           ) : null}
         </div>

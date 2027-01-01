@@ -94,20 +94,14 @@ describe("a changed source is used at once", () => {
     await shows("of 12");
   });
 
-  it("after changing a source's priority", async () => {
+  it("after putting another source first", async () => {
     const app = await readThenLeave();
     await userEvent.click(await screen.findByRole("tab", { name: "Sources" }));
-    const name = ctx.other.source_name;
-    const input = within((await screen.findByText(name, { selector: "span" })).closest("li") as HTMLElement).getByRole(
-      "spinbutton",
-      { name: "Priority" },
-    );
-    await userEvent.clear(input);
-    await userEvent.type(input, "50{Enter}");
-    await waitFor(() => expect(ctx.list()[0]?.chapter).toBeDefined());
+    await userEvent.click(await screen.findByRole("button", { name: `Use ${ctx.other.source_name} first` }));
     await waitFor(() =>
       expect(ctx.list().find((c) => c.chapter.id === ctx.first.chapter.id)?.chapter.chosen?.id).toBe(ctx.other.id),
     );
+    await screen.findByRole("button", { name: "Undo" });
     await open(app, chapterPath());
     await shows("of 24");
   });
@@ -192,23 +186,14 @@ describe("a changed source is used at once", () => {
     await shows("Page 11 of 24");
   });
 
-  it("shows another device's priority in the sources list", async () => {
+  it("shows another device's order in the sources list", async () => {
     await renderApp(`${workPath()}&tab=sources`);
-    const input = within(
-      (await screen.findByText(ctx.other.source_name, { selector: "span" })).closest("li") as HTMLElement,
-    ).getByRole("spinbutton", { name: "Priority" });
-    expect(input).toHaveValue(0);
+    const rows = async () => within(await screen.findByRole("list", { name: "Source order" })).getAllByRole("listitem");
+    expect((await rows())[0]).toHaveTextContent(ctx.chosen.source_name);
     const series = db().matching[ctx.work.id]?.find((r) => r.source.id === ctx.other.source_id)?.attached;
     if (!series) throw new Error("not attached");
     series.priority = 7;
     emit("work.updated", { work_id: ctx.work.id });
-    await waitFor(() =>
-      expect(
-        within(screen.getByText(ctx.other.source_name, { selector: "span" }).closest("li") as HTMLElement).getByRole(
-          "spinbutton",
-          { name: "Priority" },
-        ),
-      ).toHaveValue(7),
-    );
+    await waitFor(async () => expect((await rows())[0]).toHaveTextContent(ctx.other.source_name));
   });
 });

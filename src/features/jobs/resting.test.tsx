@@ -89,7 +89,7 @@ describe("the updates page", () => {
     await renderApp("/updates");
     expect(await screen.findByText(/312 checks wait for a source that keeps failing/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "See which source and why" })).toHaveAttribute("href", "/admin/queue");
-    expect(screen.getByRole("button", { name: "Check for new chapters" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Update everything" })).toHaveAttribute("aria-disabled", "false");
   });
 
   it("asks every 30 s while checks wait, and fetches the feed again once fewer do", async () => {

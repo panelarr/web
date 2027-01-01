@@ -19,6 +19,8 @@
 //   silent-source   like ready, with sources that don't answer, or are busy, during an import
 //   busy-covers     like ready, with a source that has no turn for its covers at first
 //   resting-source  like ready, with a source that keeps failing: its checks and searches wait
+//   updating        like ready, with updates going on (they stand still) and earlier ones
+//   big-update      like ready, with a finished update of 10,000 series
 //
 // In the browser, pick one with `?mock=<scenario>`; it lasts for the tab (sessionStorage).
 import type { components } from "@/api/schema.gen";
@@ -46,6 +48,7 @@ import { initialMetaSyncRuns, initialSearchEngine } from "./meta";
 import { initialNetwork, type NetworkState } from "./network";
 import { initialIdentities, initialOidc, type MockIdentity, type MockOidc, ssoUser } from "./oidc";
 import { initialOrigins, initialPackageSources, initialPackages, type MockPackage } from "./packages";
+import { bigRun, type MockRun, seedRuns } from "./update-runs";
 
 type S = components["schemas"];
 
@@ -66,6 +69,8 @@ export const SCENARIOS = [
   "silent-source",
   "busy-covers",
   "resting-source",
+  "updating",
+  "big-update",
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
@@ -119,11 +124,19 @@ export interface MockDb extends JobsState, NetworkState, JoinsState, EntryMatchS
   /** Per work: its matching state on each source. */
   matching: Record<string, S["WorkSourceState"][]>;
   pins: Record<string, Record<string, string>>;
+  /** The copy a downloaded chapter's file holds, when a later pin chose another. */
+  fileCopies?: Record<string, string>;
   progress: Record<string, Record<string, S["ChapterProgress"]>>;
   /** Per user: what was taken out of their history (read before these times); read marks stay. */
   historyHidden: Record<string, { all?: string; works: Record<string, string> }>;
   /** The update check: when it last ran, and how many series are still being checked. */
-  updates: { last_checked_at: string; checking: number; waiting?: number };
+  updates: {
+    last_checked_at: string;
+    checking: number;
+    waiting?: number;
+    runs?: MockRun[];
+    settings?: S["UpdateSettings"];
+  };
   fresh: Record<string, Record<string, string[]>>;
   bookmarks: Record<string, Record<string, string[]>>;
   downloaded: string[];
@@ -320,6 +333,10 @@ export function createDb(scenario: Scenario = "ready"): MockDb {
         updates: { ...ready.updates, waiting: 312 },
       };
     }
+    case "updating":
+      return { ...ready, updates: { ...ready.updates, runs: seedRuns(adminUser.id) } };
+    case "big-update":
+      return { ...ready, updates: { ...ready.updates, runs: [bigRun()] } };
     case "joins":
       seedJoins(ready);
       return ready;

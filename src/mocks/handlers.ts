@@ -40,6 +40,7 @@ import { type MockOperation, mockUrl, op, problem } from "./op";
 import { type MockPackage, packageIconSvg, packageView, queuePackageTask, syncPackageSources } from "./packages";
 import { pageCount, pageSvg } from "./reader";
 import { FILTERS, listSeries, searchSeries, seriesIndex, sourceChapters, sourceSeries } from "./sources";
+import { updateRunOperations } from "./update-runs";
 import { entryCandidates, matchSeries, resolveUrl, stableUuid, startMatching } from "./works";
 
 type S = components["schemas"];
@@ -2351,6 +2352,12 @@ export const operations: MockOperation[] = [
     const d = db();
     d.pins[workId] ??= {};
     const pins = d.pins[workId];
+    // A file already downloaded keeps the copy it was made from.
+    const before = unifiedChapters(d, workId, user.id).find((c) => c.chapter.id === chapterId)?.chapter;
+    if (before?.downloaded && before.chosen) {
+      d.fileCopies ??= {};
+      d.fileCopies[chapterId] ??= before.chosen.id;
+    }
     if (variant_id) pins[chapterId] = variant_id;
     else delete pins[chapterId];
     const found = unifiedChapters(d, workId, user.id).find((c) => c.chapter.id === chapterId);
@@ -2456,7 +2463,10 @@ export const operations: MockOperation[] = [
     const { work, list, index } = found;
     const { chapter, variants } = list[index] as { chapter: S["UnifiedChapter"]; variants: S["ChapterVariant"][] };
     const variantId = new URL(request.url).searchParams.get("variant_id");
-    const variant = variants.find((v) => v.id === variantId) ?? chapter.chosen ?? variants[0];
+    // A downloaded chapter is read from its file, whichever copy is chosen since.
+    const held = chapter.downloaded && !variantId ? db().fileCopies?.[chapter.id] : undefined;
+    const wanted = variantId ?? held;
+    const variant = variants.find((v) => v.id === wanted) ?? chapter.chosen ?? variants[0];
     if (!variant) return problem(404, "no_copy", "No copy", "No source you may use has this chapter.");
     // As the server does: the copy read is given as the chosen one, and page addresses name it when
     // it was asked for by name or isn't the chosen one. A named copy is read from its source.
@@ -2633,35 +2643,6 @@ export const operations: MockOperation[] = [
     items.sort((a, b) => b.appeared_at.localeCompare(a.appeared_at));
     const { items: page, next } = paginate(items, new URL(request.url));
     return json<S["UpdatesPage"]>({ items: page, next_page_token: next });
-  }),
-
-  op("get", "/me/updates/status", () => {
-    const user = requireUser();
-    if (user instanceof Response) return user;
-    const d = db();
-    // Each look moves the check on by a series.
-    if (d.updates.checking > 0) {
-      d.updates.checking -= 1;
-      if (d.updates.checking === 0) d.updates.last_checked_at = now();
-      commit();
-    }
-    return json<S["UpdatesStatus"]>({
-      last_checked_at: d.updates.last_checked_at,
-      checking: d.updates.checking,
-      waiting: d.updates.waiting ?? 0,
-      failing: 0,
-      next_check_at: new Date(Date.now() + 4 * 3_600_000).toISOString(),
-    });
-  }),
-
-  op("post", "/me/updates/refresh", () => {
-    const user = requireUser();
-    if (user instanceof Response) return user;
-    const d = db();
-    const queued = d.library.filter((entry) => entry.user_id === user.id).length;
-    d.updates.checking = Math.max(d.updates.checking, queued);
-    commit();
-    return json<S["RefreshQueued"]>({ queued }, 202);
   }),
 
   op("delete", "/me/history", () => {
@@ -3218,6 +3199,7 @@ export const operations: MockOperation[] = [
   }),
 
   ...libraryViewOperations(requireUser),
+  ...updateRunOperations(requireUser, requireAdmin, db, commit),
   ...oidcOperations(requireUser, requireAdmin, db, commit),
   ...importOperations(requireUser, {
     addToLibrary: (user, entryId) => {

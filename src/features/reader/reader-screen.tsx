@@ -554,6 +554,7 @@ export function ReaderScreen({
         workId={data.work_id}
         workTitle={work?.title ?? ""}
         chapter={data.chapter}
+        fromFile={data.origin === "file"}
         index={index}
         total={total}
         rtl={rtl}
