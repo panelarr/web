@@ -11,6 +11,12 @@ import { goToLibrary } from "./library-place";
 /** How long the arrow is held for the library. */
 export const HOLD_MS = 500;
 
+/**
+ * The last part of the hold, waited for on its own. A busy page can run an overdue timer before a
+ * release that has long happened; this leaves that release the time to be handled first.
+ */
+const SETTLE_MS = 50;
+
 const HINTED = "panelarr-hold-hint";
 
 /** Says once, to someone who taps (a mouse finds the tooltip), that holding does more. */
@@ -49,8 +55,18 @@ function swallowRelease() {
  */
 export function BackButton({ workId, tabIndex }: { workId: string; tabIndex: number }) {
   const router = useRouter();
-  const press = useRef({ timer: 0, held: false, touch: false, x: 0, y: 0 });
-  const release = () => window.clearTimeout(press.current.timer);
+  // `timer` is set for as long as the press may still become a hold.
+  const press = useRef({ timer: 0, since: 0, held: false, touch: false, x: 0, y: 0 });
+  const release = () => {
+    window.clearTimeout(press.current.timer);
+    press.current.timer = 0;
+  };
+  const leaveForLibrary = () => {
+    release();
+    press.current.held = true;
+    swallowRelease();
+    goToLibrary(router);
+  };
   useEffect(() => () => window.clearTimeout(press.current.timer), []);
   return (
     <Button variant="ghost" size="icon" asChild tabIndex={tabIndex}>
@@ -71,16 +87,20 @@ export function BackButton({ workId, tabIndex }: { workId: string; tabIndex: num
           press.current.x = event.clientX;
           press.current.y = event.clientY;
           if (event.button !== 0) return;
+          press.current.since = event.timeStamp;
           press.current.timer = window.setTimeout(() => {
-            press.current.held = true;
-            swallowRelease();
-            goToLibrary(router);
-          }, HOLD_MS);
+            press.current.timer = window.setTimeout(leaveForLibrary, SETTLE_MS);
+          }, HOLD_MS - SETTLE_MS);
         }}
         onPointerMove={(event) => {
           if (Math.hypot(event.clientX - press.current.x, event.clientY - press.current.y) > 10) release();
         }}
-        onPointerUp={release}
+        onPointerUp={(event) => {
+          // How long it was down decides, by when the events happened: a busy page can handle the
+          // release before the timer that was due first.
+          if (press.current.timer && event.timeStamp - press.current.since >= HOLD_MS) leaveForLibrary();
+          else release();
+        }}
         onPointerLeave={release}
         onPointerCancel={release}
         onKeyDown={() => {

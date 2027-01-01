@@ -76,6 +76,27 @@ async function hold(page: Page, browserName: string, touch: boolean) {
   }
 }
 
+/** Presses the arrow for `ms` while the page is too busy to handle anything until later. */
+async function pressWhileBusy(page: Page, touch: boolean, ms: number) {
+  await showBars(page);
+  const box = await arrow(page).boundingBox();
+  if (!box) throw new Error("no arrow");
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  const session = touch ? await page.context().newCDPSession(page) : undefined;
+  await page.mouse.move(x, y);
+  if (session) await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  else await page.mouse.down();
+  await page.evaluate(() => {
+    setTimeout(() => {
+      const end = performance.now() + 1_500;
+      while (performance.now() < end);
+    });
+  });
+  await page.waitForTimeout(ms);
+  if (session) await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  else await page.mouse.up();
+}
+
 async function backInTheLibrary(page: Page, at: number) {
   await expect(page.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/$/);
@@ -118,6 +139,24 @@ test("holding goes back to the library where it was", async ({ page, browserName
   // And stays: the finger lifting presses nothing.
   await page.waitForTimeout(500);
   await expect(page).toHaveURL(/\/$/);
+});
+
+// A page just loaded can be this busy: the release and the hold's timer then wait for it together,
+// and which is handled first differs by browser and by pointer.
+test.describe("on a busy page", () => {
+  test.skip(({ browserName, hasTouch }) => hasTouch && browserName !== "chromium", "no way to hold a finger down");
+
+  test("a hold is still a hold", async ({ page, hasTouch }) => {
+    const at = await read(page);
+    await pressWhileBusy(page, hasTouch, 800);
+    await backInTheLibrary(page, at);
+  });
+
+  test("a tap is still a tap", async ({ page, hasTouch }) => {
+    await read(page);
+    await pressWhileBusy(page, hasTouch, 100);
+    await expect(page).toHaveURL(/\/works\/[^/?]+$/);
+  });
 });
 
 test("holding goes back to where the library was after a reload in the reader", async ({

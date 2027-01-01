@@ -141,7 +141,8 @@ describe("Admin → Updates", () => {
     server.use(
       http.post(mockUrl("/plugins/stores/packages/:packageId/update"), async ({ params }) => {
         posts.push(String(params.packageId));
-        await delay(50);
+        // Long enough for the waiting state to be seen.
+        await delay(500);
         if (params.packageId === "org.example.lantern") {
           return problem(409, "package_busy", "Package busy", "Lantern Reader is being changed already.");
         }
