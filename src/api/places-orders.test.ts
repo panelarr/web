@@ -58,6 +58,7 @@ async function run(seed: number) {
   );
   vi.spyOn(api, "GET").mockImplementation(((path: string) =>
     Promise.resolve({
+      response: new Response(null, { headers: { date: new Date().toUTCString() } }),
       data:
         path === "/me"
           ? { user: { id: "" } }

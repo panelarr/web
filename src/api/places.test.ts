@@ -70,7 +70,9 @@ beforeEach(() => {
     }),
     http.get(mockUrl("/works/{work_id}/progress"), () => {
       asked.push("places");
-      return online ? HttpResponse.json({ chapters: theirs ? [theirs] : [] }) : HttpResponse.error();
+      if (!online) return HttpResponse.error();
+      const date = new Date(Date.now() + skew).toUTCString();
+      return HttpResponse.json({ chapters: theirs ? [theirs] : [] }, { headers: { date } });
     }),
     http.get(mockUrl("/works/{work_id}/chapters/{chapter_id}"), ({ params }) => chapterNow(String(params.chapter_id))),
     http.put(mockUrl("/chapters/{chapter_id}/progress"), async ({ request }) => {
@@ -376,6 +378,25 @@ describe("a save that failed", () => {
       expect(at(client)).toBe(6);
     });
 
+    it("also when they sign in while the user is being asked for", async () => {
+      const client = createQueryClient();
+      server.use(
+        http.get(
+          mockUrl("/me"),
+          () => {
+            const answer = HttpResponse.json({ ...me, user: session.user });
+            signIn(readerUser);
+            return answer;
+          },
+          { once: true },
+        ),
+      );
+      await client.fetchQuery($api.queryOptions("get", "/me"));
+      await read(client, 9);
+      await settled();
+      expect(puts).toEqual([]);
+    });
+
     it("also when they sign in between the user being loaded and the first place", async () => {
       const client = createQueryClient();
       await client.fetchQuery($api.queryOptions("get", "/me"));
@@ -569,6 +590,29 @@ describe("a save that failed", () => {
       await Promise.all([first, left]);
     });
 
+    it.each([
+      ["gives way to what another device saved meanwhile", 12, [4]],
+      ["goes out when the server has nothing newer", undefined, [4, 5]],
+    ])("a page that waited long behind a hanging save %s", async (_, other, expected) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      hold();
+      const client = open();
+      const first = save(client, 4);
+      await arrived(1);
+      const next = save(client, 5);
+      vi.setSystemTime(Date.now() + 20_000);
+      if (other !== undefined) theirs = place(other, Date.now());
+      held[0]?.answer(HttpResponse.error());
+      if (other === undefined) {
+        await arrived(2);
+        held[1]?.answer();
+      }
+      await Promise.all([first, next]);
+      await settled();
+      expect([sent(), at(client)]).toEqual([expected, other ?? 5]);
+      expect(asked).toContain("places");
+    });
+
     it("gives up an answer that is too long in coming, and the next goes out", async () => {
       const limit = new AbortController();
       const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(limit.signal);
@@ -589,7 +633,8 @@ describe("a save that failed", () => {
     describe("a save whose answer is lost, with a page read on meanwhile", () => {
       /** The server takes it after that page was read, by a clock that says so. */
       const lose = () => {
-        theirs = place(4, Date.now() + HOUR);
+        skew = HOUR;
+        theirs = place(4, Date.now() + skew);
         held[0]?.answer(HttpResponse.error());
       };
       const start = async () => {
@@ -612,7 +657,8 @@ describe("a save that failed", () => {
 
       it("isn't fallen back to by a question asked before it's answered", async () => {
         const { client, first, next } = await start();
-        theirs = place(4, Date.now() + HOUR);
+        skew = HOUR;
+        theirs = place(4, Date.now() + skew);
         await askPlaces(client, W);
         await settled();
         expect([sent(), at(client)]).toEqual([[4], 5]);
@@ -626,6 +672,20 @@ describe("a save that failed", () => {
       it("isn't fallen back to when the newer page failed too", async () => {
         const { client, first, next } = await start();
         lose();
+        await arrived(2);
+        held[1]?.answer(HttpResponse.error());
+        await Promise.all([first, next]);
+        await askPlaces(client, W);
+        await arrived(3);
+        expect([sent(), at(client)]).toEqual([[4, 5, 5], 5]);
+        held[2]?.answer();
+      });
+
+      it.each([-HOUR, 0])("also with the server's clock off by %i ms", async (off) => {
+        const { client, first, next } = await start();
+        skew = off;
+        theirs = place(4, Date.now() + skew);
+        held[0]?.answer(HttpResponse.error());
         await arrived(2);
         held[1]?.answer(HttpResponse.error());
         await Promise.all([first, next]);
@@ -649,6 +709,31 @@ describe("a save that failed", () => {
         await settled();
         expect([puts, at(client)]).toEqual([[], 4]);
       });
+    });
+  });
+
+  describe("after reading offline, a later place of another device", () => {
+    const MINUTE = 60_000;
+    it.each([
+      { pages: [3, 4, 5, 6, 7, 8, 9, 10], there: 7, after: 10 * MINUTE, off: 0 },
+      { pages: [3, 4, 5, 6, 7, 8, 9, 10, 4], there: 9, after: 10 * MINUTE, off: 0 },
+      { pages: [3, 4, 5, 6, 7, 8, 9, 10, 4], there: 9, after: 10 * MINUTE, off: HOUR },
+      // A server behind by an hour dates anything sooner than that before what was read here.
+      { pages: [3, 4, 5, 6, 7, 8, 9, 10, 4], there: 9, after: 2 * HOUR, off: -HOUR },
+      { pages: [3, 4, 5, 6, 7, 8, 9, 10, 4], there: 9, after: 2 * HOUR, off: HOUR },
+    ])("stays, on a page tried here: $there, $after ms later, clock off $off", async (c) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      skew = c.off;
+      theirs = place(2, Date.now() + skew - HOUR);
+      const client = open(theirs);
+      online = false;
+      for (const page of c.pages) await read(client, page);
+      online = true;
+      vi.setSystemTime(Date.now() + c.after);
+      theirs = place(c.there, Date.now() + skew);
+      await askPlaces(client, W);
+      await settled();
+      expect([puts, at(client)]).toEqual([[], c.there]);
     });
   });
 
