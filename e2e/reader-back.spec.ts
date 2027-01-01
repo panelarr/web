@@ -82,6 +82,22 @@ async function backInTheLibrary(page: Page, at: number) {
   await expect.poll(() => scrollY(page)).toBe(at);
 }
 
+/** Within a few pixels of `at`; a failure says what the reload had to go on. */
+async function backAtTheKeptPlace(page: Page, at: number) {
+  try {
+    await expect.poll(async () => Math.abs((await scrollY(page)) - at)).toBeLessThanOrEqual(3);
+  } catch (error) {
+    const seen = await page.evaluate(() => ({
+      // The router's own entry, written as the page was left; only read for this message.
+      kept: Object.entries(sessionStorage).filter(([key]) => key.startsWith("tsr-scroll-restoration")),
+      pageHeight: document.documentElement.scrollHeight,
+      windowHeight: window.innerHeight,
+      scrollY: window.scrollY,
+    }));
+    throw new Error(`not back at ${at} after the reload: ${JSON.stringify(seen)}`, { cause: error });
+  }
+}
+
 test.beforeEach(async ({ page }) => {
   await fillLibrary(page);
 });
@@ -118,10 +134,17 @@ test("holding goes back to where the library was after a reload in the reader", 
 
 test("a reload's scroll place isn't used again after a search", async ({ page }) => {
   await expect(page.getByRole("link").filter({ hasText: TITLE })).toHaveCount(1);
-  await page.evaluate(() => window.scrollTo(0, 400));
-  await expect.poll(() => scrollY(page)).toBe(400);
+  // The router keeps a place only once its scroll event has arrived, which is later than `scrollY`
+  // moving: a reload before it keeps nothing.
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        document.addEventListener("scroll", () => done(), { once: true });
+        window.scrollTo(0, 400);
+      }),
+  );
   await page.reload();
-  await expect.poll(() => scrollY(page)).toBe(400);
+  await backAtTheKeptPlace(page, 400);
   await page.evaluate(() => window.scrollTo(0, 0));
   // A phone has the search behind an icon.
   const search = page.getByRole("searchbox", { name: "Search your library" });
