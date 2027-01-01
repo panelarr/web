@@ -21,6 +21,8 @@ interface Place extends Progress {
   workId: string;
   /** Read here and not saved yet, or on its way to the server. */
   unsaved?: "waiting" | "sending" | undefined;
+  /** The server had a place here when last heard of. If it has none now, the chapter was marked unread since. */
+  onServer?: boolean | undefined;
 }
 
 const PLACE = "reader-place";
@@ -99,6 +101,8 @@ export function notePlace(client: QueryClient, list: ChapterPages, page: number)
     // Later than anything known, even where this device's clock runs behind the server's.
     updated_at: new Date(Math.max(Date.now(), before ? time(before) + 1 : 0)).toISOString(),
     unsaved: "waiting",
+    // What's known from a page list came from the server.
+    onServer: before === here ? here?.onServer : true,
   });
 }
 
@@ -122,10 +126,13 @@ export async function sendPlace(client: QueryClient, chapterId: string, keepaliv
     });
     const { place, same } = now();
     // Under the ID it was read by: a chapter joined with another answers with its new one.
-    if (data && place && same) setPlace(client, { ...data, chapter_id: chapterId, workId: place.workId });
+    if (data && place && same)
+      setPlace(client, { ...data, chapter_id: chapterId, workId: place.workId, onServer: true });
     // Read on meanwhile, which is later than this save by the server's clock too.
-    else if (data && place?.unsaved && time(place) <= time(data))
-      setPlace(client, { ...place, updated_at: justAfter(data) });
+    else if (data && place?.unsaved) {
+      const updated_at = time(place) > time(data) ? place.updated_at : justAfter(data);
+      setPlace(client, { ...place, updated_at, onServer: true });
+    }
     await client.invalidateQueries({
       predicate: (q) => q.queryKey[1] === "/works/{work_id}/progress" || q.queryKey[1] === "/me/history",
     });
@@ -158,8 +165,9 @@ export async function askPlaces(client: QueryClient, workId: string): Promise<vo
     // Changed since the question: that is newer than this answer.
     if (placeOf(client, chapterId) !== before || before?.unsaved === "sending") continue;
     const server = theirs.get(chapterId);
-    if (before?.unsaved && !(server && time(server) > time(before))) void sendPlace(client, chapterId);
-    else if (server) setPlace(client, { ...server, workId });
+    const newer = server ? time(server) > time(before ?? server) : before?.onServer;
+    if (before?.unsaved && !newer) void sendPlace(client, chapterId);
+    else if (server) setPlace(client, { ...server, workId, onServer: true });
     // The server has none (any more): it was marked unread.
     else if (lastPlace(client, chapterId)) setMark(client, workId, chapterId, false);
   }
@@ -185,7 +193,7 @@ export function sendWaiting(client: QueryClient): void {
 
 function setMark(client: QueryClient, workId: string, chapterId: string, read: boolean): void {
   const updated_at = justAfter(lastPlace(client, chapterId));
-  setPlace(client, { chapter_id: chapterId, workId, page: 0, completed: read, updated_at });
+  setPlace(client, { chapter_id: chapterId, workId, page: 0, completed: read, updated_at, onServer: read });
 }
 
 /** The user marked chapters read or unread here. */
@@ -211,7 +219,14 @@ export function syncedPlace(
     // is weighed against the answer instead, which says when the other was read.
     if (last && !placeOf(client, chapterId)?.unsaved) {
       const updated_at = justAfter(last);
-      setPlace(client, { chapter_id: chapterId, workId, page, completed: !!event.completed, updated_at });
+      setPlace(client, {
+        chapter_id: chapterId,
+        workId,
+        page,
+        completed: !!event.completed,
+        updated_at,
+        onServer: true,
+      });
     }
   }
   if ([...listsOf(client).map((l) => l.work_id), ...allPlaces(client).map((p) => p.workId)].includes(workId))

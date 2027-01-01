@@ -172,7 +172,8 @@ describe("news from elsewhere", () => {
 
 describe("a place that couldn't be saved", () => {
   it("is where the chapter opens, and is saved once the connection is back", async () => {
-    const client = open(place(2, Date.now() - HOUR));
+    theirs = place(2, Date.now() - HOUR);
+    const client = open(theirs);
     online = false;
     await read(client, 9);
     expect(at(client)).toBe(9);
@@ -193,6 +194,55 @@ describe("a place that couldn't be saved", () => {
     expect(at(again)).toBe(9);
     sendWaiting(again);
     await waitFor(() => expect(puts).toEqual([9]));
+  });
+
+  it("gives way to a chapter marked unread since, told by the event or asked on opening", async () => {
+    for (const from of ["a save here", "an answer", "a page list"]) {
+      for (const told of [true, false]) {
+        localStorage.clear();
+        online = true;
+        theirs = place(4, Date.now() - HOUR);
+        const before = open(from === "a page list" ? theirs : undefined);
+        if (from === "a save here") await read(before, 5);
+        if (from === "an answer") await askPlaces(before, W);
+        puts = [];
+        online = false;
+        await read(before, 8);
+        await read(before, 9);
+        online = true;
+        theirs = undefined;
+        // The app may have been closed meanwhile.
+        const client = told ? before : open();
+        if (told) syncedPlace(client, { work_id: W });
+        else await askPlaces(client, W);
+        await waitFor(() => expect(lastPlace(client, C), from).toMatchObject({ page: 0, completed: false }));
+        expect(puts, from).toEqual([]);
+        expect(Object.keys(localStorage)).toEqual([]);
+      }
+    }
+  });
+
+  it("gives way to that also when the save before it was answered after reading on", async () => {
+    const client = open();
+    notePlace(client, list(), 8);
+    const sending = sendPlace(client, C);
+    notePlace(client, list(), 9);
+    await sending;
+    theirs = undefined;
+    await askPlaces(client, W);
+    expect(lastPlace(client, C)).toMatchObject({ page: 0, completed: false });
+    expect(puts).toEqual([8]);
+  });
+
+  it("is sent when it was read after the chapter was marked unread", async () => {
+    const client = open(place(6, Date.now() - HOUR));
+    markPlaces(client, W, [C], false);
+    online = false;
+    await read(client, 3);
+    online = true;
+    await askPlaces(client, W);
+    await waitFor(() => expect(puts).toEqual([3]));
+    expect(at(client)).toBe(3);
   });
 
   it("gives way to a later one from another device", async () => {

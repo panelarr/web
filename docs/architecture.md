@@ -85,7 +85,9 @@ replaces both bars. No page may scroll sideways at 360 px; a Playwright test che
   Forward can't bring an old place back.
 - **Saves that don't get through** stay in the browser (local storage, per user: the chapter, the
   page and when) and are sent when the chapter is next opened or left, the connection returns or
-  the app opens, unless the server has a later place by then.
+  the app opens, unless the server has a later place by then. The server keeps nothing of a
+  chapter marked unread, not even when that was, so a waiting save also remembers whether the
+  server had a place when last heard of: if it did and now has none, the mark wins.
 - **Opening saves nothing.** A long strip knows where it last put itself (`own` in
   `strip-viewer.tsx`); found anywhere else, it was moved by the reader, with or without a wheel,
   touch or key (screen readers, switch and voice control), and only then does it report.
