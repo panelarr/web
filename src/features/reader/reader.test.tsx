@@ -208,7 +208,53 @@ describe("the reader", () => {
     await screen.findByText("The Lantern Keeper");
     await userEvent.keyboard("[[");
     await waitFor(() => expect(router.state.location.pathname).toBe(`/read/${first?.id}`));
-    expect(router.state.location.search).toEqual({ page: "last" });
+    await waitFor(() => expect(pageText()).toHaveTextContent("Page 11 of 11"));
+    // Asked for once: in the address, Back and Forward would open the last page again.
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    await waitFor(() => expect(pageText()).toHaveTextContent("Page 9 of 11"));
+    await act(async () => router.history.push("/"));
+    await waitFor(() => expect(screen.queryByRole("application")).not.toBeInTheDocument());
+    await act(async () => router.history.back());
+    await screen.findByRole("application");
+    await waitFor(() => expect(pageText()).toHaveTextContent("Page 9 of 11"));
+  });
+
+  describe("changed elsewhere while it was open here", () => {
+    const readToThree = async () => {
+      const id = ctx.chapters[0]?.id ?? "";
+      const app = await renderApp(`/read/${id}`);
+      await screen.findByText(/^Page 1 of/);
+      await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
+      await waitFor(() => expect(db().progress[ctx.user.id]?.[id]?.page).toBe(2), { timeout: 5_000 });
+      return { ...app, id, mine: db().progress[ctx.user.id] as Record<string, unknown> };
+    };
+    const reopen = async ({ router }: Awaited<ReturnType<typeof readToThree>>) => {
+      await act(async () => router.history.push("/"));
+      await waitFor(() => expect(screen.queryByRole("application")).not.toBeInTheDocument());
+      await act(async () => router.history.back());
+      await screen.findByRole("application");
+    };
+
+    it("opens at a later save's page, and goes on from there", async () => {
+      const app = await readToThree();
+      const at = new Date(Date.now() + 1000).toISOString();
+      app.mine[app.id] = { chapter_id: app.id, page: 7, pages: 11, completed: false, updated_at: at };
+      emit("progress.synced", { work_id: ctx.work?.id ?? "", chapter_id: app.id, page: 7, completed: false });
+      await reopen(app);
+      await waitFor(() => expect(pageText()).toHaveTextContent("Page 8 of 11"));
+      expect(app.mine[app.id]).toMatchObject({ page: 7 });
+      await userEvent.keyboard("{ArrowLeft}");
+      await waitFor(() => expect(app.mine[app.id]).toMatchObject({ page: 8 }));
+    });
+
+    it("opens at the start once marked unread, which no event tells", async () => {
+      const app = await readToThree();
+      delete app.mine[app.id];
+      await reopen(app);
+      await waitFor(() => expect(pageText()).toHaveTextContent("Page 1 of 11"));
+      expect(app.mine[app.id]).toBeUndefined();
+    });
   });
 
   it("saves a setting for the series, saying where each comes from", async () => {
@@ -364,7 +410,7 @@ describe("leaving the reader", () => {
 });
 
 describe("startPage", () => {
-  const data = (progress?: { page: number; completed: boolean }) =>
+  const data = (progress?: { page: number; pages?: number; completed: boolean }) =>
     ({
       pages: Array.from({ length: 10 }, (_, i) => ({ index: i, url: "" })),
       ...(progress ? { progress: { chapter_id: "c", updated_at: "", ...progress } } : {}),
@@ -376,5 +422,8 @@ describe("startPage", () => {
     expect(startPage(data(), "last")).toBe(9);
     expect(startPage(data({ page: 4, completed: false }), undefined)).toBe(4);
     expect(startPage(data({ page: 9, completed: true }), undefined)).toBe(0);
+    expect(startPage(data({ page: 9, pages: 10, completed: true }), undefined)).toBe(0);
+    // Read again, and left in the middle.
+    expect(startPage(data({ page: 4, pages: 10, completed: true }), undefined)).toBe(4);
   });
 });

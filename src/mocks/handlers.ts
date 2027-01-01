@@ -6,7 +6,7 @@ import type { components } from "@/api/schema.gen";
 import { CATALOG, coverSvg, summary, withinCeiling, withinLimit } from "./catalog";
 import { continueChapter, seriesChapters, unifiedChapters } from "./chapters";
 import { health, sources as sourceFixtures, systemInfo } from "./data";
-import { commit, currentUser, db, type MockInvite, newId, syncSessionCookie } from "./db";
+import { commit, csrfToken, currentUser, db, type MockInvite, newId, ownsSession, syncSessionCookie } from "./db";
 import { downloadItem, queueDownload } from "./downloads";
 import { initialDuplicates, judgeTest } from "./duplicates";
 import {
@@ -45,8 +45,6 @@ import { updateRunOperations } from "./update-runs";
 import { entryCandidates, matchSeries, resolveUrl, stableUuid, startMatching } from "./works";
 
 type S = components["schemas"];
-
-const CSRF = "mock-csrf-token";
 
 /** What a new user may do unless the admin says otherwise. */
 const DEFAULT_GRANTS: S["Grants"] = {
@@ -130,10 +128,10 @@ export function signIn(user: S["User"], method: "password" | "oidc" = "password"
   });
   if (typeof document !== "undefined") {
     // biome-ignore lint/suspicious/noDocumentCookie: the mock plays the server, which sets this cookie
-    document.cookie = `panelarr_csrf=${CSRF}; path=/; SameSite=Lax`;
+    document.cookie = `panelarr_csrf=${csrfToken(user.id)}; path=/; SameSite=Lax`;
   }
   commit();
-  return { user: withAuthFlags(user), csrf_token: CSRF };
+  return { user: withAuthFlags(user), csrf_token: csrfToken(user.id) };
 }
 
 function setupStatus(): S["SetupStatus"] {
@@ -2353,9 +2351,10 @@ export const operations: MockOperation[] = [
   op("get", "/works/{work_id}/chapters/{chapter_id}", ({ params }) => {
     const user = requireUser();
     if (user instanceof Response) return user;
-    const found = unifiedChapters(db(), String(params.work_id), user.id).find(
-      (c) => c.chapter.id === params.chapter_id,
-    );
+    // Old IDs of joined works and chapters answer with the ones that stayed.
+    const workId = db().joinedInto[String(params.work_id)] ?? String(params.work_id);
+    const chapterId = db().chapterAliases[String(params.chapter_id)] ?? params.chapter_id;
+    const found = unifiedChapters(db(), workId, user.id).find((c) => c.chapter.id === chapterId);
     return found ? json<S["ChapterDetail"]>(found) : problem(404, "not_found", "Not found");
   }),
 
@@ -2435,8 +2434,8 @@ export const operations: MockOperation[] = [
   op("get", "/works/{work_id}/progress", ({ params }) => {
     const user = requireUser();
     if (user instanceof Response) return user;
-    const workId = String(params.work_id);
-    const chapters = unifiedChapters(db(), workId, user.id).map((c) => c.chapter);
+    const asked = String(params.work_id);
+    const chapters = unifiedChapters(db(), db().joinedInto[asked] ?? asked, user.id).map((c) => c.chapter);
     const mine = db().progress[user.id] ?? {};
     const ids = new Set(chapters.map((c) => c.id));
     const continueId = continueChapter(chapters, mine);
@@ -2539,13 +2538,16 @@ export const operations: MockOperation[] = [
   op("put", "/chapters/{chapter_id}/progress", async ({ params, request }) => {
     const user = requireUser();
     if (user instanceof Response) return user;
+    // A save meant for the session before this one (someone signed in since, in another tab).
+    if (!ownsSession(user, request))
+      return problem(403, "csrf_failed", "Forbidden", "Send the CSRF token in the X-CSRF-Token header.");
     const found = findChapter(user, String(params.chapter_id));
     if (!found) return problem(404, "not_found", "Not found");
     const body = (await request.json()) as S["SetProgressRequest"];
     const d = db();
     d.progress[user.id] ??= {};
     const mine = d.progress[user.id] as Record<string, S["ChapterProgress"]>;
-    const id = String(params.chapter_id);
+    const id = found.list[found.index]?.chapter.id ?? String(params.chapter_id);
     const completed =
       body.completed ??
       (body.pages !== undefined && body.page >= body.pages - 1 ? true : (mine[id]?.completed ?? false));

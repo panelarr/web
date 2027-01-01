@@ -23,6 +23,7 @@
 //   big-update      like ready, with a finished update of 10,000 series
 //
 // In the browser, pick one with `?mock=<scenario>`; it lasts for the tab (sessionStorage).
+import { CSRF_COOKIE, CSRF_HEADER, readCookie } from "@/api/client";
 import type { components } from "@/api/schema.gen";
 import {
   adminUser,
@@ -368,6 +369,11 @@ export function resetDb(scenario: Scenario = "ready"): void {
   syncSessionCookie();
 }
 
+/** The server's are new with every session; here each user has one. */
+export function csrfToken(userId: string | undefined): string {
+  return userId === undefined || userId === adminUser.id ? "mock-csrf-token" : `mock-csrf-token-${userId}`;
+}
+
 /**
  * Like the real server, a signed-in browser has the readable CSRF cookie next to the session
  * cookie (the app uses it as a hint that a session exists).
@@ -376,7 +382,7 @@ export function syncSessionCookie(): void {
   if (typeof document === "undefined") return;
   // biome-ignore lint/suspicious/noDocumentCookie: the mock plays the server, which sets this cookie
   document.cookie = current.currentUserId
-    ? "panelarr_csrf=mock-csrf-token; Path=/; SameSite=Lax"
+    ? `panelarr_csrf=${csrfToken(current.currentUserId)}; Path=/; SameSite=Lax`
     : "panelarr_csrf=; Path=/; Max-Age=0; SameSite=Lax";
 }
 
@@ -414,7 +420,19 @@ export function loadBrowserDb(): Scenario {
 }
 
 export function currentUser(): S["User"] | undefined {
+  // Every tab has a mock server of its own, but a browser has one session: who signed in last, in
+  // any tab, as the cookie they share says.
+  if (persisting) {
+    const token = readCookie(CSRF_COOKIE);
+    const user = current.users.find((u) => token === csrfToken(u.id));
+    if (user) return user;
+  }
   return current.users.find((user) => user.id === current.currentUserId);
+}
+
+/** Whether a request names this user's session. Tests outside a browser switch users without one. */
+export function ownsSession(user: S["User"], request: Request): boolean {
+  return !persisting || request.headers.get(CSRF_HEADER) === csrfToken(user.id);
 }
 
 export function newId(): string {

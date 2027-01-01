@@ -29,6 +29,20 @@ describe("api client", () => {
     expect(seen.post).toBe("token-123");
   });
 
+  it("leaves a token the request names itself: it's meant for that session only", async () => {
+    // biome-ignore lint/suspicious/noDocumentCookie: the server sets this cookie; the test plays the server
+    document.cookie = "panelarr_csrf=token-of-now; path=/";
+    let seen: string | null = null;
+    server.use(
+      http.post(mockUrl("/auth/logout"), ({ request }) => {
+        seen = request.headers.get("X-CSRF-Token");
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    await api.POST("/auth/logout", { headers: { "X-CSRF-Token": "token-of-before" } });
+    expect(seen).toBe("token-of-before");
+  });
+
   it("throws an ApiError for problem responses", async () => {
     server.use(http.get(mockUrl("/me"), () => problem(401, "unauthenticated", "Unauthenticated")));
     const failure = await api.GET("/me").catch((error: unknown) => error);

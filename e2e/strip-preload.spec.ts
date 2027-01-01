@@ -58,11 +58,18 @@ test("loads the pages ahead the reader asks for, in order, a few at a time", asy
   await page.getByRole("tab", { name: "Chapters" }).click();
   await page.getByRole("link", { name: /Start reading/ }).click({ timeout: 15_000 });
   await expect(page.getByTestId("strip-viewer")).toBeVisible();
-  // A tap in the middle shows the reader's menu.
-  await page.getByTestId("strip-viewer").click();
+  // The reader's bars show until the reader moves. On a phone the messages from adding it cover them,
+  // and stay while the pointer is on one.
+  await page.getByTestId("strip-viewer").hover();
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 20_000 });
   await page.getByRole("button", { name: "Reader settings" }).click();
   await page.getByRole("tab", { name: "General" }).click();
+  // Leaving before it's saved would lose it.
+  const saved = page.waitForResponse(
+    (response) => response.request().method() === "PUT" && response.url().includes("/me/reader-settings/"),
+  );
   await page.getByLabel("Pages to load ahead").fill(String(AHEAD));
+  await saved;
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toBeHidden();
 

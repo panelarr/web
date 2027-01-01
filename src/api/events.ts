@@ -13,6 +13,7 @@ import type {
   WorkJoinedEvent,
 } from "./event-types";
 import { refreshPageLists } from "./page-lists";
+import { joinedPlaces, sendWaiting, syncedPlace } from "./places";
 
 /**
  * Which cached queries each server event makes stale: API path prefixes (the second part of
@@ -98,6 +99,9 @@ export const PATCHES: Partial<Record<EventType, (client: QueryClient, data: neve
   "updates.run": (client, event: UpdateRunEvent) => applyRunEvent(client, event),
   // The server says this after it chose a work's copies again, whoever changed what and where.
   "work.updated": (client, event: WorkEvent) => refreshPageLists(client, event.work_id),
+  // A kept page list says where the chapter was read up to when it was asked for.
+  "progress.synced": (client, event: WorkEvent & { chapter_id?: string; page?: number; completed?: boolean }) =>
+    syncedPlace(client, event),
   // Page lists are kept (see MANUAL) and name their work. Those nothing shows are moved to the
   // work that stayed here; the open reader moves its own once it has what that work needs
   // (features/reader/follow-join.ts).
@@ -106,6 +110,7 @@ export const PATCHES: Partial<Record<EventType, (client: QueryClient, data: neve
       { predicate: (q) => keyPath(q) === "/chapters/{chapter_id}/pages" && q.getObserversCount() === 0 },
       (old) => (old?.work_id === event.work_id ? { ...old, work_id: event.into } : old),
     );
+    joinedPlaces(client, event.work_id, event.into);
   },
   // An import's progress moves on in place; its outcomes come with `import.finished`.
   "import.progress": (client, event: ImportProgressEvent) => {
@@ -323,6 +328,8 @@ export class EventStream {
       refreshPageLists(this.queryClient);
     }
     this.connectedBefore = true;
+    // Reading that couldn't be saved while the connection was lost.
+    sendWaiting(this.queryClient);
   }
 
   private register(type: string): void {

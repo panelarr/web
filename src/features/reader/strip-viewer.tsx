@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { $api } from "@/api/client";
 import { MANUAL } from "@/api/events";
@@ -33,6 +33,9 @@ const BAND = 112;
 /** How long the strip must be still before a deferred correction becomes a scroll position. */
 const SETTLE_MS = 150;
 
+/** How far it can be scrolled. */
+const roomOf = (element: HTMLElement) => element.scrollHeight - element.clientHeight;
+
 /** The query the reader route uses for a chapter's pages, so a chapter read on is cached. */
 export const chapterPagesOptions = (chapterId: string) =>
   $api.queryOptions(
@@ -63,7 +66,6 @@ export function StripViewer({
   scroll,
   onStale,
   named,
-  quiet = false,
   takeFocus,
 }: {
   first: ChapterPages;
@@ -83,8 +85,6 @@ export function StripViewer({
   onStale: () => void;
   /** The first chapter's copy was asked for by name: it stays, whatever is chosen. */
   named?: boolean;
-  /** Opened at a place taken from another copy: it isn't reported until the reader moves the strip. */
-  quiet?: boolean;
   /** Asked once, as the strip appears: whether it gets the keyboard. */
   takeFocus?: () => boolean;
 }) {
@@ -127,8 +127,12 @@ export function StripViewer({
   const [current, setCurrent] = useState(
     () => `${first.chapter.id}:${Math.max(0, Math.min(startIndex, first.pages.length - 1))}`,
   );
-  /** The reader has moved this strip: by wheel, finger, scrollbar, key or a scroll they asked for. */
+  /** The reader has moved this strip, in whatever way. Until then nothing is reported: it scrolls to
+   * its place by itself, which is no reading. */
   const byHand = useRef(false);
+  /** Where the strip last put itself, and how far it could scroll then. A strip found anywhere else
+   * was moved by the reader, also where no input says so (a screen reader, switch or voice control). */
+  const own = useRef({ top: 0, room: 0 });
   // Opened past the last page, with no chapter after it: it stays at its very end while pages
   // arrive, until the reader moves it.
   const atEnd = useRef(startIndex >= first.pages.length && !first.next_chapter_id);
@@ -205,6 +209,10 @@ export function StripViewer({
       return Math.round((width || 360) * ratioOf(item.key, chapterId)) + gap;
     },
     overscan: OVERSCAN,
+    scrollToFn: (offset, options, instance) => {
+      elementScroll(offset, options, instance);
+      if (container.current) own.current.top = container.current.scrollTop;
+    },
   });
   // The strip keeps the page being read in place itself (below), not the virtualizer.
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => false;
@@ -240,6 +248,12 @@ export function StripViewer({
     seen.current = container.current?.scrollTop ?? 0;
   }, [width, startIndex, startOffset, virtualizer, items, first.chapter.id, first.pages.length]);
 
+  /** Sets the scroll position: the strip's own doing, already taken into account. */
+  const putAt = useCallback((element: HTMLElement, top: number) => {
+    element.scrollTop = top;
+    seen.current = element.scrollTop;
+    own.current.top = seen.current;
+  }, []);
   // The reader's own scrolling moves the page being read with it. Browsers fire "scroll" a frame
   // after the position changed, so this is also checked before every correction: anything that
   // re-renders in between must not pull the page back.
@@ -285,18 +299,22 @@ export function StripViewer({
         return;
       }
       content.style.transform = "";
-      element.scrollTop += d.shift;
+      putAt(element, element.scrollTop + d.shift);
       d.shift = 0;
-      seen.current = element.scrollTop;
     };
     d.timer = window.setTimeout(check, SETTLE_MS);
-  }, [busy]);
+  }, [busy, putAt]);
   const holdAnchor = useCallback(() => {
     const element = container.current;
     account();
+    if (element && roomOf(element) !== own.current.room) {
+      // Shorter now than where it was scrolled to, the browser moves it to its new end.
+      const room = roomOf(element);
+      if (room < own.current.room && room - element.scrollTop < 1) own.current.top = element.scrollTop;
+      own.current.room = room;
+    }
     if (element && atEnd.current && !byHand.current) {
-      element.scrollTop = element.scrollHeight;
-      seen.current = element.scrollTop;
+      putAt(element, element.scrollHeight);
       return;
     }
     // Nothing read yet (just opened, not scrolled): what's in the middle now is the page to keep.
@@ -317,8 +335,7 @@ export function StripViewer({
         (element.firstElementChild as HTMLElement | null)?.style.removeProperty("transform");
         d.shift = 0;
       }
-      element.scrollTop = start + kept.top * -1;
-      seen.current = element.scrollTop;
+      putAt(element, start - kept.top);
       return;
     }
     const moved = page.getBoundingClientRect().top - element.getBoundingClientRect().top - kept.top;
@@ -334,10 +351,9 @@ export function StripViewer({
       settleLater();
       return;
     }
-    element.scrollTop += moved;
     // The strip's own correction: what's on screen didn't move.
-    seen.current = element.scrollTop;
-  }, [account, pickAnchor, busy, settleLater]);
+    putAt(element, element.scrollTop + moved);
+  }, [account, pickAnchor, busy, settleLater, putAt]);
   useLayoutEffect(holdAnchor);
   useEffect(() => {
     const element = container.current;
@@ -392,6 +408,8 @@ export function StripViewer({
   const reported = useRef("");
   const loadRef = useRef(load);
   loadRef.current = load;
+  /** For a strip already at its end (all of it on screen, say), where a move on scrolls nothing. */
+  const reportUnscrolled = useRef(() => {});
   useEffect(() => {
     const element = container.current;
     if (!element) return;
@@ -404,6 +422,8 @@ export function StripViewer({
       const byReader = element.scrollTop !== seen.current;
       account();
       const top = element.scrollTop;
+      // A change of size not seen yet may have moved it (see holdAnchor); any other move is the reader's.
+      if (Math.abs(top - own.current.top) >= 1 && roomOf(element) === own.current.room) byHand.current = true;
       // Scrolling up into the first chapter's start: the one before it is wanted.
       if (byReader && top < lastTop && top < element.clientHeight / 2) void loadRef.current("prev");
       lastTop = top;
@@ -425,8 +445,7 @@ export function StripViewer({
         if (!segment) return;
         const page = item.kind === "page" ? item.page : item.kind === "start" ? -1 : segment.pages.length;
         if (item.kind === "page") setCurrent(item.key);
-        // Quiet, it scrolls to its place by itself: that is no reading.
-        if (quiet && !byHand.current) return;
+        if (!byHand.current) return;
         const at = `${segment.chapter.id}:${page}`;
         if (at !== reported.current) {
           reported.current = at;
@@ -434,19 +453,26 @@ export function StripViewer({
         }
       });
     };
+    reportUnscrolled.current = () => {
+      if (element.scrollTop + element.clientHeight < element.scrollHeight - 4) return;
+      // Only once the last chapter's pages have their real height: until then it may just look that short.
+      const last = segments.at(-1);
+      if (last?.pages.every((_, page) => sizes.current.has(`${last.chapter.id}:${page}`))) onScroll();
+    };
     element.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       element.removeEventListener("scroll", onScroll);
       cancelAnimationFrame(frame);
     };
-  }, [virtualizer, items, segments, onPosition, account, pickAnchor, settleLater, quiet]);
+  }, [virtualizer, items, segments, onPosition, account, pickAnchor, settleLater]);
 
-  // The reader's own hand on the strip, which alone makes a rebuilt one report where it is.
+  // The reader's own hand on the strip, also where it moves nothing (at its end).
   useEffect(() => {
     const element = container.current;
     if (!element) return;
     const move = () => {
       byHand.current = true;
+      reportUnscrolled.current();
     };
     const onWheel = (event: WheelEvent) => {
       // With Ctrl it zooms.
@@ -590,6 +616,7 @@ export function StripViewer({
     const element = container.current;
     if (!element) return;
     byHand.current = true;
+    reportUnscrolled.current();
     // Moving from now on: pages arriving meanwhile must not set the position, which would end it.
     deferred.current.last = performance.now();
     // Through the virtualizer, so that it stops heading for the page the strip opened at.
