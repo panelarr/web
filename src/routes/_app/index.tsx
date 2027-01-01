@@ -5,6 +5,7 @@ import { ArrowLeft, Info, LibraryBig, ListFilter, Search, X } from "lucide-react
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { errorMessage, isApiError } from "@/api/errors";
+import { useLibraryShown } from "@/api/events-context";
 import { useMe } from "@/auth/session";
 import { HeaderSearch } from "@/components/header-search";
 import { EmptyState, ErrorAlert, Loading } from "@/components/states";
@@ -13,6 +14,7 @@ import { VirtualGrid } from "@/components/virtual-grid";
 import { VirtualList } from "@/components/virtual-list";
 import { useLibrary } from "@/features/catalog/library-index";
 import { expressionProblem, isUnsupported, useMatches } from "@/features/library/expressions";
+import { useHeldOrder } from "@/features/library/held-order";
 import { LibraryCard, LibraryRow } from "@/features/library/library-card";
 import { LibrarySheet } from "@/features/library/library-sheet";
 import {
@@ -86,6 +88,7 @@ function LibraryPage() {
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const library = useLibrary();
+  useLibraryShown();
   const views = useLibraryViews();
   const { user } = useMe();
   // Admins see every rating, whatever their grant says.
@@ -202,7 +205,14 @@ function LibraryPage() {
   };
 
   const all = library.data ?? [];
-  const shown = viewLibrary(all, view, undefined, applied);
+  // What is read again while the page is looked at changes the numbers, not the cards' order.
+  const { layout: _, unreadBadges: _u, downloadBadges: _d, continueButton: _c, ...choice } = view;
+  const shown = useHeldOrder(
+    viewLibrary(all, view, undefined, applied),
+    (entry) => entry.work.id,
+    JSON.stringify([active?.id, choice, applied !== undefined]),
+    !library.isFetching && !waiting && !matches.isFetching,
+  );
   const filtered = activeFilters(view);
   const unsearched = search.q ? viewLibrary(all, { ...view, q: undefined }, undefined, applied).length : shown.length;
   const label = filtered > 0 ? `Filter, sort and display (${filtered} filters on)` : "Filter, sort and display";

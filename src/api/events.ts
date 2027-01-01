@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { Query, QueryClient } from "@tanstack/react-query";
+import type { LibraryEntry } from "@/features/catalog/library-index";
+import { LIBRARY_INDEX_KEY } from "@/features/catalog/library-index";
 import { applyRunEvent } from "@/features/updates/run-events";
 import type {
   EventMap,
@@ -12,6 +14,7 @@ import type {
   WorkEvent,
   WorkJoinedEvent,
 } from "./event-types";
+import { LibraryRefresh } from "./library-refresh";
 import { refreshPageLists } from "./page-lists";
 import { joinedPlaces, sendWaiting, syncedPlace } from "./places";
 
@@ -28,7 +31,7 @@ export const INVALIDATIONS: Partial<Record<EventType, readonly string[]>> = {
   "task.updated": ["/tasks", "/queue", "/downloads", "/system/joins"],
   // A match may have been made, or left for an admin, too.
   // The history page's pages have a key of their own ("history") and show titles.
-  "work.updated": ["/works", "/library", "library-index", "history", "/system/joins", "/system/entry-matches"],
+  "work.updated": ["/works", "/library", "history", "/system/joins", "/system/entry-matches"],
   "library.changed": ["/library", "library-index", "/catalog"],
   // Two works became one: everything that shows either of them.
   "work.joined": [
@@ -51,6 +54,22 @@ export const INVALIDATIONS: Partial<Record<EventType, readonly string[]>> = {
   // The import, its series and the list: outcomes and package hints are known now.
   "import.finished": ["/me/imports"],
 };
+
+/**
+ * Events that change what the library shows of a work (its unread, new, downloaded and bookmark
+ * counts, and what views filter and sort by), and that can come many at a time. The library is
+ * read again through `LibraryRefresh`, not at each. The two above that read it at once,
+ * `library.changed` and `work.joined`, are about which works it holds and come singly.
+ */
+const LIBRARY_EVENTS: ReadonlySet<string> = new Set<EventType>([
+  "work.updated",
+  "chapters.new",
+  "chapter.downloaded",
+  "progress.synced",
+  "bookmarks.changed",
+  // An import writes reading too, and has no `progress.synced` of its own.
+  "import.finished",
+]);
 
 /**
  * Events that make one thing's queries stale rather than everything under a path. Repeats of
@@ -211,6 +230,7 @@ export class EventStream {
   private lastRead: string | undefined;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private batchTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly library: LibraryRefresh;
   private readonly pending = new Set<string>();
   private readonly pendingTargets = new Map<string, (query: Query) => boolean>();
   private readonly listeners = new Map<string, Set<EventListener<EventType>>>();
@@ -219,10 +239,13 @@ export class EventStream {
   constructor(
     private readonly queryClient: QueryClient,
     private readonly url: string = new URL("api/v1/events", document.baseURI).href,
-  ) {}
+  ) {
+    this.library = new LibraryRefresh(queryClient);
+  }
 
   start(): void {
     if (this.source || typeof EventSource === "undefined") return;
+    document.addEventListener("visibilitychange", this.onVisibility);
     const source = new EventSource(this.url, { withCredentials: true });
     this.source = source;
     this.registered.clear();
@@ -253,6 +276,24 @@ export class EventStream {
     this.connectedBefore = false;
     this.retryMs = MIN_RETRY_MS;
     this.lastRead = undefined;
+    this.library.stop();
+    document.removeEventListener("visibilitychange", this.onVisibility);
+  }
+
+  /** The library page is on screen until the returned function is called. */
+  showLibrary(): () => void {
+    return this.library.show();
+  }
+
+  private readonly onVisibility = () => {
+    if (document.visibilityState !== "hidden") this.library.visible();
+  };
+
+  /** Not for a work that the library, as last read, doesn't hold. */
+  private inLibrary(workId: string | undefined): boolean {
+    const state = this.queryClient.getQueryState<LibraryEntry[]>(LIBRARY_INDEX_KEY);
+    const upToDate = state && !state.isInvalidated && state.fetchStatus === "idle" && Array.isArray(state.data);
+    return workId === undefined || !upToDate || state.data?.some((entry) => entry.work.id === workId) === true;
   }
 
   /**
@@ -288,8 +329,12 @@ export class EventStream {
     }
     PATCHES[type as EventType]?.(this.queryClient, data as never);
     for (const prefix of INVALIDATIONS[type as EventType] ?? []) this.pending.add(prefix);
-    if (type === "progress.synced" && this.readingMoved(data as EventMap["progress.synced"])) {
-      this.pending.add("library-index");
+    if (
+      LIBRARY_EVENTS.has(type) &&
+      this.inLibrary((data as Partial<WorkEvent> | null)?.work_id) &&
+      (type !== "progress.synced" || this.readingMoved(data as EventMap["progress.synced"]))
+    ) {
+      this.library.mark();
     }
     const target = TARGETED[type as EventType]?.(data as never);
     if (target) this.pendingTargets.set(target.key, target.matches);
@@ -326,6 +371,13 @@ export class EventStream {
       void this.queryClient.invalidateQueries({ type: "active", predicate: (query) => !isManual(query) });
       // A change of source may be among what was missed.
       refreshPageLists(this.queryClient);
+      // Out of date wherever it isn't shown, too.
+      void this.queryClient.invalidateQueries({
+        queryKey: LIBRARY_INDEX_KEY,
+        type: "inactive",
+        refetchType: "none",
+      });
+      this.lastRead = undefined;
     }
     this.connectedBefore = true;
     // Reading that couldn't be saved while the connection was lost.
