@@ -164,6 +164,59 @@ for (const mode of ["vertical", "webtoon"] as const) {
   });
 }
 
+/**
+ * Holds the next smooth scroll back until `start` is called, with the time standing half a second on
+ * meanwhile: a scroll late to start, as on a busy device. Setting the position ends it, as in a browser.
+ */
+async function lateSmoothScroll(page: Page) {
+  await page.addInitScript(() => {
+    const scrollTo = Element.prototype.scrollTo as (this: Element, options: ScrollToOptions) => void;
+    const top = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop") as PropertyDescriptor;
+    const now = performance.now.bind(performance);
+    let pending: (() => void) | undefined;
+    let at = 0;
+    Element.prototype.scrollTo = function (this: Element, options?: ScrollToOptions | number) {
+      if (typeof options !== "object") return;
+      if (options.behavior !== "smooth") return scrollTo.call(this, options);
+      at = now() + 500;
+      performance.now = () => at;
+      pending = () => scrollTo.call(this, options);
+    } as Element["scrollTo"];
+    Object.defineProperty(Element.prototype, "scrollTop", {
+      ...top,
+      set(this: Element, value: number) {
+        pending = undefined;
+        top.set?.call(this, value);
+      },
+    });
+    window.addEventListener("start-scroll", () => {
+      // Time goes on from where it stood.
+      const lag = now() - at;
+      performance.now = () => now() - lag;
+      pending?.();
+      pending = undefined;
+    });
+  });
+  return () => page.evaluate(() => window.dispatchEvent(new Event("start-scroll")));
+}
+
+for (const mode of ["vertical", "webtoon"] as const) {
+  test(`${mode}: a scroll late to start isn't ended by pages arriving meanwhile`, async ({ page }) => {
+    const { address, saved } = await prepare(page, mode, "ltr");
+    const start = await lateSmoothScroll(page);
+    await page.goto(address);
+    await expect(page.getByTestId("strip-viewer")).toBeVisible();
+    await page.waitForTimeout(2500);
+    await page.keyboard.press("PageDown");
+    // A narrower window makes every page above the screen shorter, as one arriving can: a correction.
+    const size = page.viewportSize() ?? { width: 0, height: 0 };
+    await page.setViewportSize({ width: size.width - 60, height: size.height });
+    await page.waitForTimeout(500);
+    await start();
+    await goneOn(page, mode, saved);
+  });
+}
+
 for (const direction of ["ltr", "rtl"] as const) {
   test(`single ${direction}: a swipe goes on from the page opened at`, async ({ page }) => {
     const { address, saved } = await prepare(page, "single", direction);

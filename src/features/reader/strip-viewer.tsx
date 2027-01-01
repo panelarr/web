@@ -30,6 +30,8 @@ const NEXT_AT = 3;
 /** Load the previous chapter this many pages after the first one's start: flings up cover pages fast. */
 const PREV_AT = 5;
 const BAND = 112;
+/** How long a smooth scroll of the strip's own is waited for: on a busy device it starts late, or pauses. */
+const HEADING_MS = 1000;
 /** How long the strip must be still before a deferred correction becomes a scroll position. */
 const SETTLE_MS = 150;
 
@@ -282,10 +284,19 @@ export function StripViewer({
   // scroll position from script stops the fling on iOS. Corrections are made with a transform
   // of the content meanwhile, and folded into the scroll position once the strip has settled,
   // in one step that moves nothing on screen.
-  const deferred = useRef({ shift: 0, touching: false, last: 0, timer: undefined as number | undefined });
+  const deferred = useRef({
+    shift: 0,
+    touching: false,
+    last: 0,
+    timer: undefined as number | undefined,
+    /** Where a smooth scroll of the strip's own is going, until it's there. */
+    heading: undefined as number | undefined,
+  });
   const busy = useCallback(() => {
     const d = deferred.current;
-    return d.touching || performance.now() - d.last < SETTLE_MS;
+    const moving = performance.now() - d.last < (d.heading === undefined ? SETTLE_MS : HEADING_MS);
+    if (!moving) d.heading = undefined;
+    return d.touching || moving;
   }, []);
   const settleLater = useCallback(() => {
     const d = deferred.current;
@@ -417,6 +428,8 @@ export function StripViewer({
     let lastTop = element.scrollTop;
     const onScroll = () => {
       deferred.current.last = performance.now();
+      const { heading } = deferred.current;
+      if (heading !== undefined && Math.abs(element.scrollTop - heading) < 2) deferred.current.heading = undefined;
       if (deferred.current.shift !== 0) settleLater();
       // The reader's scrolling, not the strip's own corrections (already taken into account).
       const byReader = element.scrollTop !== seen.current;
@@ -619,8 +632,14 @@ export function StripViewer({
     reportUnscrolled.current();
     // Moving from now on: pages arriving meanwhile must not set the position, which would end it.
     deferred.current.last = performance.now();
+    const to = element.scrollTop + direction * element.clientHeight * 0.8;
+    const end = Math.max(0, roomOf(element));
+    const target = Math.min(Math.max(0, to), end);
+    // Until it's there it counts as moving, also before it has started: a correction set meanwhile
+    // would end it where it was, and the key or tap would do nothing.
+    deferred.current.heading = behavior === "smooth" && target !== element.scrollTop ? target : undefined;
     // Through the virtualizer, so that it stops heading for the page the strip opened at.
-    virtualizer.scrollToOffset(element.scrollTop + direction * element.clientHeight * 0.8, { behavior });
+    virtualizer.scrollToOffset(to, { behavior });
   };
   const scrollScreenRef = useRef(scrollScreen);
   scrollScreenRef.current = scrollScreen;
