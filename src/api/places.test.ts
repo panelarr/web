@@ -590,27 +590,20 @@ describe("a save that failed", () => {
       await Promise.all([first, left]);
     });
 
-    it.each([
-      ["gives way to what another device saved meanwhile", 12, [4]],
-      ["goes out when the server has nothing newer", undefined, [4, 5]],
-    ])("a page that waited long behind a hanging save %s", async (_, other, expected) => {
+    it("after a long hang, sends the newest page once and without asking the server first", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       hold();
       const client = open();
-      const first = save(client, 4);
+      const saves = [save(client, 4)];
       await arrived(1);
-      const next = save(client, 5);
+      saves.push(save(client, 5), save(client, 6), save(client, 7));
       vi.setSystemTime(Date.now() + 20_000);
-      if (other !== undefined) theirs = place(other, Date.now());
       held[0]?.answer(HttpResponse.error());
-      if (other === undefined) {
-        await arrived(2);
-        held[1]?.answer();
-      }
-      await Promise.all([first, next]);
-      await settled();
-      expect([sent(), at(client)]).toEqual([expected, other ?? 5]);
-      expect(asked).toContain("places");
+      await arrived(2);
+      held[1]?.answer();
+      await Promise.all(saves);
+      expect(sent()).toEqual([4, 7]);
+      expect(asked).toEqual([]);
     });
 
     it("gives up an answer that is too long in coming, and the next goes out", async () => {

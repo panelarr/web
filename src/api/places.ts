@@ -51,8 +51,6 @@ const accounts = new WeakMap<QueryClient, Map<string, Account>>();
 const MOMENT_MS = 30_000;
 /** An answer that takes longer is given up, or the saves after it would wait on it. */
 const ANSWER_MS = MOMENT_MS;
-/** A page that waited this long behind a hanging save may be behind another device too. */
-const LONG_WAIT_MS = 5000;
 /** A save waits this long at most, and only the newest so many do. */
 const WAIT_MS = 7 * 86_400_000;
 const WAITING = 50;
@@ -143,8 +141,7 @@ export function notePlace(client: QueryClient, list: ChapterPages, page: number)
  * other may be out of date, so the server is asked first; with no time for that (`closing`: the
  * tab may be gone in a moment), it goes on waiting.
  *
- * While a save of the chapter is on its way this one waits for it, unless the tab is closing. After
- * a long wait the server is asked first.
+ * While a save of the chapter is on its way this one waits for it, unless the tab is closing.
  */
 export async function savePlace(client: QueryClient, chapterId: string, closing = false): Promise<void> {
   const mine = account(client);
@@ -152,11 +149,7 @@ export async function savePlace(client: QueryClient, chapterId: string, closing 
   if (!place || !isUnsent(place)) return;
   const before = mine.sending.get(chapterId);
   if (before && !closing) {
-    const since = Date.now();
     const gone = await unlessClosing(before);
-    const now = mine.places.get(chapterId);
-    if (!gone && now?.unsaved === "fresh" && Date.now() - since > LONG_WAIT_MS)
-      mine.places.set(chapterId, { ...now, unsaved: "waiting" });
     return savePlace(client, chapterId, gone);
   }
   const reading = place.unsaved === "fresh" && Date.now() - (place.readAt ?? 0) < MOMENT_MS;
