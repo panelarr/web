@@ -2,7 +2,7 @@
 
 import { Link } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
-import { useId, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { isApiError } from "@/api/errors";
 import { ErrorAlert } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -47,8 +47,19 @@ export function RunProgress({
   const id = useId();
   const cancel = useCancelRun(run.id);
   const running = run.state === "running";
+  const section = useRef<HTMLElement>(null);
+  const link = useRef<HTMLAnchorElement>(null);
+  // The button goes away once the run has ended: a keyboard that is on it goes on to the link
+  // to the run, or to the progress itself, instead of falling back to the top of the page.
+  const keepFocus = useCallback((button: HTMLButtonElement | null) => {
+    return () => {
+      if (button && document.activeElement === button) (link.current ?? section.current)?.focus();
+    };
+  }, []);
   return (
     <section
+      ref={section}
+      tabIndex={-1}
       {...(heading ? { "aria-labelledby": id } : { "aria-label": "Progress" })}
       className={cn("grid gap-2 rounded-xl border bg-card", compact ? "p-3" : "p-4")}
     >
@@ -93,6 +104,7 @@ export function RunProgress({
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           {running ? (
             <Button
+              ref={keepFocus}
               variant="outline"
               size="sm"
               aria-describedby={`${id}-cancel`}
@@ -105,7 +117,12 @@ export function RunProgress({
             </Button>
           ) : null}
           {compact ? (
-            <Link to="/updates/runs/$runId" params={{ runId: run.id }} className="text-sm underline underline-offset-4">
+            <Link
+              ref={link}
+              to="/updates/runs/$runId"
+              params={{ runId: run.id }}
+              className="text-sm underline underline-offset-4"
+            >
               See every series<span className="sr-only">: {runTitle(run)}</span>
             </Link>
           ) : null}

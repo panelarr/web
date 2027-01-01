@@ -29,6 +29,7 @@ import {
 import { ManageViewsSheet } from "@/features/library/manage-views-sheet";
 import { NewViewDialog } from "@/features/library/new-view-dialog";
 import { useLibraryViews } from "@/features/library/use-library-views";
+import { useScrollPlace } from "@/features/library/use-scroll-place";
 import { ViewSwitcher } from "@/features/library/view-switcher";
 import { usePreference } from "@/lib/preferences";
 import { cn } from "@/lib/utils";
@@ -189,6 +190,8 @@ function LibraryPage() {
   // and goes on showing while the condition is asked again.
   const held = unanswered && !unanswered.failed ? unanswered.error : undefined;
   const failed = unanswered?.failed ? unanswered.error : (matches.error ?? undefined);
+  // The works shown are those without the condition: the notice mustn't say they meet it.
+  const without = Boolean(broken) || (!ids && Boolean(failed || held));
   const waiting = Boolean(expression) && matches.isPending && !unanswered;
   const removeCondition = () => {
     if (!active || !saved.expression) return;
@@ -204,6 +207,8 @@ function LibraryPage() {
   const unsearched = search.q ? viewLibrary(all, { ...view, q: undefined }, undefined, applied).length : shown.length;
   const label = filtered > 0 ? `Filter, sort and display (${filtered} filters on)` : "Filter, sort and display";
   const name = active?.name ?? FIRST_VIEW;
+  const loading = library.isPending || views.query.isPending || waiting;
+  useScrollPlace(loading, !loading && shown.length > 0);
 
   return (
     <>
@@ -287,8 +292,9 @@ function LibraryPage() {
         <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border bg-card px-4 py-2 text-sm text-card-foreground">
           <div className="min-w-0 flex-1 basis-48">
             <p>
-              Only works for which{" "}
-              <code className="rounded bg-muted px-1 font-mono text-xs break-all">{expression}</code> is true.
+              {without ? "This view's condition: " : "Only works for which "}
+              <code className="rounded bg-muted px-1 font-mono text-xs break-all">{expression}</code>
+              {without ? "" : " is true."}
             </p>
             {broken ? (
               <p role="alert" className="text-destructive">
@@ -296,11 +302,11 @@ function LibraryPage() {
               </p>
             ) : failed ? (
               <p role="alert" className="text-destructive">
-                {ids ? "This may be out of date" : "The condition isn't applied"}: {errorMessage(failed)}
+                {ids ? "This may be out of date" : "Showing the view without it for now"}: {errorMessage(failed)}
               </p>
             ) : held ? (
               <p role="status" className="text-warning">
-                The condition isn't applied yet: {errorMessage(held)}
+                Showing the view without it for now: {errorMessage(held)}
               </p>
             ) : null}
           </div>

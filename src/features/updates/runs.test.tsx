@@ -3,7 +3,7 @@
 import { focusManager, onlineManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http } from "msw";
+import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it } from "vitest";
 import { db, resetDb } from "@/mocks/db";
 import { addToLibrary } from "@/mocks/handlers";
@@ -294,6 +294,122 @@ describe("out of reach", () => {
   });
 });
 
+describe("small follow-ups", () => {
+  const RUN = "/updates/runs/{run_id}";
+  const reads = { predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[1] === RUN };
+
+  /** The run's page of a running update, without anything asking for it again by itself. */
+  async function runPage() {
+    resetDb("updating");
+    const id = run(0).id;
+    const page = await renderApp(`/updates/runs/${id}`);
+    await screen.findByRole("button", { name: "Cancel update" });
+    return { ...page, id };
+  }
+
+  it("stops warning once an event says how it goes, after a read had failed", async () => {
+    const { queryClient, id } = await runPage();
+    server.use(http.get(mockUrl("/updates/runs/:id"), () => Response.error()));
+    await act(() => queryClient.refetchQueries(reads));
+    expect(await screen.findByText("Can't reach the server, so this may be out of date.")).toBeInTheDocument();
+    await act(async () =>
+      applyRunEvent(queryClient, {
+        run_id: id,
+        kind: run(0).kind,
+        everyone: false,
+        state: "running",
+        counts: { ...runCounts(run(0)), done: 7 },
+      }),
+    );
+    await waitFor(() => expect(screen.queryByText(/may be out of date/)).not.toBeInTheDocument());
+  });
+
+  it("says the server is out of reach when an answer stops halfway", async () => {
+    const { queryClient } = await runPage();
+    server.use(
+      http.get(mockUrl("/updates/runs/:id"), ({ request }) => {
+        const body = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("{"));
+            request.signal.addEventListener("abort", () => controller.error(request.signal.reason));
+          },
+        });
+        return new Response(body, { headers: { "Content-Type": "text/plain" } });
+      }),
+    );
+    const limit = ANSWER_LIMIT.ms;
+    ANSWER_LIMIT.ms = 100;
+    try {
+      await act(() => queryClient.refetchQueries(reads));
+      expect(await screen.findByText("Can't reach the server, so this may be out of date.")).toBeInTheDocument();
+    } finally {
+      ANSWER_LIMIT.ms = limit;
+    }
+  });
+
+  it.each([
+    ["the run", "/updates/runs/:id", RUN],
+    ["the status", "/me/updates/status", "/me/updates/status"],
+  ])("ends the request for %s when nothing wants its answer any more", async (_, url, path) => {
+    resetDb("updating");
+    const { queryClient } = await renderApp("/updates");
+    await screen.findByRole("region", { name: "Your reading update" });
+    let asked: AbortSignal | undefined;
+    server.use(
+      http.get(mockUrl(url), ({ request }) => {
+        asked = request.signal;
+        return new Promise<never>(() => {});
+      }),
+    );
+    const filter = { predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[1] === path };
+    act(() => void queryClient.refetchQueries(filter));
+    await waitFor(() => expect(asked).toBeDefined());
+    await act(() => queryClient.cancelQueries(filter));
+    await waitFor(() => expect(asked?.aborted).toBe(true));
+  });
+
+  it("moves the keyboard from Cancel to the link of the card", async () => {
+    resetDb("updating");
+    await renderApp("/updates");
+    const card = await screen.findByRole("region", { name: "Your reading update" });
+    within(card).getByRole("button", { name: "Cancel update" }).focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(within(card).getByRole("link", { name: /See every series/ })).toHaveFocus());
+  });
+
+  it("keeps the keyboard at the progress on the run's page", async () => {
+    await runPage();
+    screen.getByRole("button", { name: "Cancel update" }).focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getByRole("region", { name: "Progress" })).toHaveFocus());
+  });
+
+  it("reads only the first page of a filter that is opened again", async () => {
+    resetDb("big-update");
+    const asked: string[] = [];
+    server.events.on("request:start", ({ request }) => {
+      if (request.url.includes("/items")) asked.push(new URL(request.url).search);
+    });
+    const { router } = await renderApp(`/updates/runs/${run(0).id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Show more series" }));
+    await waitFor(() => expect(asked).toHaveLength(2));
+    const show = async (name: RegExp, search: object) => {
+      await userEvent.click(screen.getByRole("button", { name }));
+      await waitFor(() => expect(router.state.location.search).toEqual(search));
+    };
+    await show(/^Done/, { state: "done" });
+    await waitFor(() => expect(asked).toHaveLength(3));
+    asked.length = 0;
+    await show(/^All/, {});
+    await waitFor(() => expect(asked.length).toBeGreaterThan(0));
+    // Time for a second page, were one read.
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 200)));
+    expect(asked).toEqual(["?page_size=200"]);
+    server.events.removeAllListeners("request:start");
+    // 10,000 lines and three visits: on a busy machine more than the usual 20 s.
+  }, 60_000);
+});
+
 describe("the Updates page while your update runs", () => {
   it("shows a short card and leaves the count of all checks out", async () => {
     resetDb("updating");
@@ -477,6 +593,34 @@ describe("why series couldn't be checked", () => {
     expect(within(list).getByRole("link", { name: /^Admin → Plugins/ })).toHaveAttribute("href", "/admin/plugins");
   });
 
+  it("gives a skipped line with an error but no code no advice, and keeps the error", async () => {
+    resetDb("updating");
+    const own = run(0);
+    Object.assign(own, { total: 20, processed: 20, failEvery: 0, waitEvery: 0, state: "finished" });
+    server.use(
+      http.get(mockUrl("/updates/runs/:id/items"), () =>
+        HttpResponse.json({
+          items: [
+            {
+              series_id: "0c9e1b52-7a41-4d0e-9f6a-000000000001",
+              work_id: "0c9e1b52-7a41-4d0e-9f6a-000000000002",
+              work_title: "Sample Work",
+              state: "skipped",
+              new_chapters: 0,
+              error: "source unavailable",
+            },
+          ],
+          next_page_token: "",
+        }),
+      ),
+    );
+    await renderApp(`/updates/runs/${own.id}?state=skipped`);
+    const list = await screen.findByRole("list", { name: "Series in this update" });
+    expect(within(list).getByText("There was nothing to check.")).toBeInTheDocument();
+    expect(within(list).getByText("source unavailable")).not.toBeVisible();
+    expect(within(list).queryByRole("link", { name: /^Admin/ })).not.toBeInTheDocument();
+  });
+
   it("says a condition doesn't work, with the way to the settings for an admin", async () => {
     resetDb("updating");
     const skipped = runs().find((r) => r.expressionError);
@@ -622,12 +766,12 @@ describe("the words", () => {
       },
     },
     source_off: {
-      what: "The source or its plugin is turned off, or the source is no longer installed.",
+      what: "The source, its language or its plugin is turned off, or the source is no longer installed.",
       failed: "Updates check the series there again once the source is back.",
       waiting: "Panelarr checks it again later by itself, which works once the source is back.",
       todo: adminOnly(
         [
-          "Turn the source on in Admin → Sources. If its plugin is off or the source isn't installed, see to that in Admin → Plugins.",
+          "Turn the source on in Admin → Sources. If it isn't listed there (its language is off, or it isn't installed), or its plugin is off, see to that in Admin → Plugins.",
           "sources",
           "plugins",
         ],
