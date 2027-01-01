@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { useRouter } from "@tanstack/react-router";
 import {
-  ArrowLeft,
   Bookmark,
   EllipsisVertical,
+  LibraryBig,
   List,
   Maximize,
   Minimize,
@@ -24,9 +25,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { chapterLabel } from "@/features/works/chapters";
+import { DownloadNote } from "@/features/works/source-order-lazy";
 import { useIsDesktop } from "@/hooks/use-media-query";
 import { cn } from "@/lib/utils";
+import { BackButton } from "./back-button";
 import { LeaveReaderLink } from "./leave";
+import { goToLibrary } from "./library-place";
 
 type Chapter = components["schemas"]["UnifiedChapter"];
 
@@ -181,7 +185,10 @@ export function ReaderOverlay({
   onKeepAwake,
   bookmarked = false,
   onBookmark,
+  fromFile = false,
 }: {
+  /** The pages come from the downloaded file. */
+  fromFile?: boolean;
   visible: boolean;
   workId: string;
   workTitle: string;
@@ -207,6 +214,7 @@ export function ReaderOverlay({
   bookmarked?: boolean;
   onBookmark?: () => void;
 }) {
+  const router = useRouter();
   const page = Math.min(total, Math.max(1, index + 1));
   const bar = "pointer-events-auto bg-background/90 backdrop-blur transition-transform duration-200 ease-out";
   const tab = visible ? 0 : -1;
@@ -228,11 +236,7 @@ export function ReaderOverlay({
     >
       <header className={cn(bar, "border-b pt-safe", !visible && "-translate-y-full")}>
         <div className="flex h-12 items-center gap-1 px-1 pl-safe pr-safe">
-          <Button variant="ghost" size="icon" asChild tabIndex={tab}>
-            <LeaveReaderLink workId={workId} aria-label="Close the reader">
-              <ArrowLeft aria-hidden />
-            </LeaveReaderLink>
-          </Button>
+          <BackButton workId={workId} tabIndex={tab} />
           <div className="min-w-0 flex-1 leading-tight">
             <p className="truncate text-sm font-medium">{workTitle}</p>
             <p className="truncate text-xs text-muted-foreground">
@@ -279,9 +283,19 @@ export function ReaderOverlay({
               <DropdownMenuItem asChild>
                 <LeaveReaderLink workId={workId}>The series page</LeaveReaderLink>
               </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => goToLibrary(router)}>
+                <LibraryBig aria-hidden />
+                Library
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+        {fromFile && chapter.pinned ? (
+          // Only takes room when it has something to say.
+          <div className="flex px-3 pl-safe pr-safe [&>*]:pb-2">
+            <DownloadNote workId={workId} chapterId={chapter.id} />
+          </div>
+        ) : null}
       </header>
       <footer className={cn(bar, "border-t pb-safe", !visible && "translate-y-full")}>
         <div className="flex h-11 items-center gap-1 px-1 pl-safe pr-safe">

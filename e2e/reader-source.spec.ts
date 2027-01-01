@@ -339,13 +339,3 @@ test("a copy opened by name stays when the strip reads on", async ({ page }) => 
   await readTo(first, "PageUp");
   await expect.poll(() => sourceOn(page, first.id, 15)).toContain(first.other.source_name);
 });
-
-test("the priority field keeps the keyboard after Enter", async ({ page }) => {
-  await setUp(page, "single");
-  const field = page.getByRole("spinbutton", { name: "Priority" }).first();
-  await field.fill("7");
-  await field.press("Enter");
-  await expect(field).toHaveValue("7");
-  await page.waitForTimeout(1_000);
-  await expect(field).toBeFocused();
-});

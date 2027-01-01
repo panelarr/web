@@ -12,6 +12,8 @@ export interface ChaptersState {
   matching: Record<string, S["WorkSourceState"][]>;
   /** Pinned copies: work → chapter → variant. */
   pins: Record<string, Record<string, string>>;
+  /** The copy a downloaded chapter's file holds, when a later pin chose another. */
+  fileCopies?: Record<string, string>;
   /** Reading progress: user → chapter → progress. */
   progress: Record<string, Record<string, S["ChapterProgress"]>>;
   /** Chapters found since each user last marked a work seen: user → work → chapter IDs. */

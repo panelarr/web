@@ -124,6 +124,8 @@ export interface MockDb extends JobsState, NetworkState, JoinsState, EntryMatchS
   /** Per work: its matching state on each source. */
   matching: Record<string, S["WorkSourceState"][]>;
   pins: Record<string, Record<string, string>>;
+  /** The copy a downloaded chapter's file holds, when a later pin chose another. */
+  fileCopies?: Record<string, string>;
   progress: Record<string, Record<string, S["ChapterProgress"]>>;
   /** Per user: what was taken out of their history (read before these times); read marks stay. */
   historyHidden: Record<string, { all?: string; works: Record<string, string> }>;
