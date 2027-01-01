@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, createEvent, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { unifiedChapters } from "@/mocks/chapters";
@@ -38,6 +38,11 @@ const hold = async (element: HTMLElement) => {
   fireEvent.pointerUp(element, { pointerType: "touch" });
   fireEvent.click(element);
 };
+/** Keeps the page's thread busy: no timer runs meanwhile. */
+const busy = (ms: number) => {
+  const end = performance.now() + ms;
+  while (performance.now() < end);
+};
 const series = () => `/works/${ctx.work.id}`;
 const reader = () => `/read/${ctx.chapter.id}`;
 
@@ -66,6 +71,29 @@ describe("the reader's back arrow", () => {
     await at(app, "/?q=lantern");
     // Its own entry, not a new one.
     expect(app.router.history.location.state.__TSR_index).toBe(0);
+  });
+
+  it("counts a hold whose release is handled before the late timer", async () => {
+    const app = await readFromLibrary();
+    const element = await arrow();
+    fireEvent.pointerDown(element, { button: 0, pointerType: "touch" });
+    busy(HOLD_MS + 50);
+    fireEvent.pointerUp(element, { pointerType: "touch" });
+    fireEvent.click(element);
+    await at(app, "/?q=lantern");
+  });
+
+  it("keeps a tap a tap when the late timer runs before its release", async () => {
+    const app = await readFromLibrary();
+    const element = await arrow();
+    fireEvent.pointerDown(element, { button: 0, pointerType: "touch" });
+    // The finger lifts now, but the page gets to it only after being busy.
+    const up = createEvent.pointerUp(element, { pointerType: "touch" });
+    busy(HOLD_MS + 50);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    fireEvent(element, up);
+    fireEvent.click(element);
+    await at(app, series());
   });
 
   it("still knows where the library is after a reload", async () => {
