@@ -9,6 +9,9 @@
 //
 // A save that failed waits in this tab, and `askPlaces` is its only way out: it is sent once the
 // server has said whose session this is and where the chapter stands now, or not at all.
+//
+// One save of a chapter is on its way at a time, so an older page can't arrive after a newer one.
+// Only a tab about to be gone sends past that.
 import type { QueryClient } from "@tanstack/react-query";
 import { $api, api, CSRF_COOKIE, CSRF_HEADER, readCookie } from "./client";
 import { isApiError } from "./errors";
@@ -34,11 +37,20 @@ interface Account {
   places: Map<string, Place>;
   /** The CSRF token of the session known to be this user's. */
   session: string | undefined;
+  /** The save on its way, by chapter: settles when it's answered or given up. */
+  sending: Map<string, Promise<void>>;
+  /**
+   * Pages sent whose answer hasn't come, by chapter: the server may have them all the same. Each
+   * with when it was given up, by this device's clock; `Infinity` while it's on its way.
+   */
+  unheard: Map<string, Map<number, number>>;
 }
 const accounts = new WeakMap<QueryClient, Map<string, Account>>();
 
 /** For this long a page counts as being read right now, and an answer as what the server says now. */
 const MOMENT_MS = 30_000;
+/** An answer that takes longer is given up, or the saves after it would wait on it. */
+const ANSWER_MS = MOMENT_MS;
 /** A save waits this long at most, and only the newest so many do. */
 const WAIT_MS = 7 * 86_400_000;
 const WAITING = 50;
@@ -59,9 +71,25 @@ function account(client: QueryClient): Account {
   const userId = me?.user.id ?? "";
   const all = accounts.get(client) ?? new Map<string, Account>();
   accounts.set(client, all);
-  const mine = all.get(userId) ?? { userId, places: new Map<string, Place>(), session: readCookie(CSRF_COOKIE) };
+  const mine = all.get(userId) ?? {
+    userId,
+    places: new Map<string, Place>(),
+    session: readCookie(CSRF_COOKIE),
+    sending: new Map<string, Promise<void>>(),
+    unheard: new Map<string, Map<number, number>>(),
+  };
   all.set(userId, mine);
   return mine;
+}
+
+/**
+ * The server has just said who the user is: this session is theirs. Noted now, not at the first
+ * save, by when someone else may have signed in from another tab. If someone did while it was
+ * being asked (`askedIn` is the token then), whose session this is isn't known.
+ */
+export function signedIn(client: QueryClient, askedIn: string | undefined): void {
+  const token = readCookie(CSRF_COOKIE);
+  account(client).session = token === askedIn ? token : undefined;
 }
 
 /** The server understood and said no: asking again won't change it. Not a proxy's error page, nor a session's end. */
@@ -112,15 +140,39 @@ export function notePlace(client: QueryClient, list: ChapterPages, page: number)
  * Saves a chapter's place, if it isn't saved. The page being read right now goes out directly. Any
  * other may be out of date, so the server is asked first; with no time for that (`closing`: the
  * tab may be gone in a moment), it goes on waiting.
+ *
+ * While a save of the chapter is on its way this one waits for it, unless the tab is closing.
  */
 export async function savePlace(client: QueryClient, chapterId: string, closing = false): Promise<void> {
   const mine = account(client);
   const place = mine.places.get(chapterId);
   if (!place || !isUnsent(place)) return;
+  const before = mine.sending.get(chapterId);
+  if (before && !closing) {
+    const gone = await unlessClosing(before);
+    return savePlace(client, chapterId, gone);
+  }
   const reading = place.unsaved === "fresh" && Date.now() - (place.readAt ?? 0) < MOMENT_MS;
   // Another token: someone signed in since, in another tab. Who it is has to be asked, too.
   if (reading && readCookie(CSRF_COOKIE) === mine.session) await send(client, mine, place, true);
   else if (!closing) await askPlaces(client, place.workId);
+}
+
+/** Waits for a save; true if the tab may be gone before it's answered. */
+async function unlessClosing(save: Promise<void>): Promise<boolean> {
+  const listening = new AbortController();
+  const closing = new Promise<boolean>((resolve) => {
+    const { signal } = listening;
+    window.addEventListener("pagehide", () => resolve(true), { signal });
+    document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && resolve(true), {
+      signal,
+    });
+  });
+  try {
+    return await Promise.race([save.then(() => false), closing]);
+  } finally {
+    listening.abort();
+  }
 }
 
 /** Sends a place, in its user's session only. One that doesn't get through waits. */
@@ -131,15 +183,30 @@ async function send(client: QueryClient, mine: Account, place: Place, keepalive 
   mine.places.set(chapterId, sent);
   const echo = `${chapterId}:${page}`;
   echoes.push(echo);
+  let answered = () => {};
+  const save = new Promise<void>((resolve) => {
+    answered = resolve;
+  });
+  mine.sending.set(chapterId, save);
+  // Before anything else is awaited: the next save goes out once this one's answer is taken in.
+  const done = () => {
+    if (mine.sending.get(chapterId) === save) mine.sending.delete(chapterId);
+    answered();
+  };
+  const unheard = mine.unheard.get(chapterId) ?? new Map<number, number>();
+  mine.unheard.set(chapterId, unheard.set(page, Number.POSITIVE_INFINITY));
+  const sentAt = Date.now();
   try {
     const { data } = await api.PUT("/chapters/{chapter_id}/progress", {
       params: { path: { chapter_id: chapterId } },
       body: { page, pages },
       keepalive,
+      signal: AbortSignal.timeout(ANSWER_MS),
       // The server takes a token in its own session only, so this can't land in another's, even if
       // someone signs in while it's on its way.
       ...(mine.session ? { headers: { [CSRF_HEADER]: mine.session } } : {}),
     });
+    mine.unheard.delete(chapterId);
     const now = mine.places.get(chapterId);
     // Under the ID it was read by: a chapter joined with another answers with its new one.
     if (data && now === sent)
@@ -152,16 +219,23 @@ async function send(client: QueryClient, mine: Account, place: Place, keepalive 
       if (now.unsaved === "sending") Object.assign(now, later);
       else mine.places.set(chapterId, { ...now, ...later });
     }
+    done();
     await client.invalidateQueries({
       predicate: (q) => q.queryKey[1] === "/works/{work_id}/progress" || q.queryKey[1] === "/me/history",
     });
   } catch (error) {
     const at = echoes.indexOf(echo);
     if (at >= 0) echoes.splice(at, 1);
-    if (mine.places.get(chapterId) !== sent) return;
-    if (isFinal(error)) mine.places.delete(chapterId);
-    else mine.places.set(chapterId, { ...sent, unsaved: "waiting" });
-    dropOld(mine);
+    // The server's own refusal: it didn't take the page.
+    if (isApiError(error) && error.problem && error.status < 500) unheard.delete(page);
+    // Not later than the limit, also where a sleeping device gave up long after it.
+    else unheard.set(page, Math.min(Date.now(), sentAt + ANSWER_MS));
+    if (mine.places.get(chapterId) === sent) {
+      if (isFinal(error)) mine.places.delete(chapterId);
+      else mine.places.set(chapterId, { ...sent, unsaved: "waiting" });
+      dropOld(mine);
+    }
+    done();
   }
 }
 
@@ -176,10 +250,10 @@ function dropOld({ places }: Account): void {
 }
 
 /** What a request answered, or why it didn't. */
-const outcome = <T>(request: Promise<{ data?: T }>) =>
+const outcome = <T>(request: Promise<{ data?: T; response: Response }>) =>
   request.then(
-    ({ data }) => ({ data, error: undefined }),
-    (error: unknown) => ({ data: undefined, error }),
+    ({ data, response }) => ({ data, response, error: undefined }),
+    (error: unknown) => ({ data: undefined, response: undefined, error }),
   );
 
 /**
@@ -200,6 +274,10 @@ export async function askPlaces(client: QueryClient, workId: string): Promise<vo
     if (list.work_id === workId) known.set(list.chapter.id, mine.places.get(list.chapter.id));
   for (const place of mine.places.values()) if (place.workId === workId) known.set(place.chapter_id, place);
   const unsent = [...known.values()].filter((place) => place !== undefined && isUnsent(place)) as Place[];
+  // Saved as far as is known. If the server doesn't name such a chapter, it may only have a new ID.
+  const saved = [...known].filter(
+    ([id, place]) => !place?.unsaved && place?.onServer !== false && lastPlace(client, id),
+  );
 
   // Read before asking: if it's still the same after the answers, they are all of one session.
   const session = readCookie(CSRF_COOKIE);
@@ -207,6 +285,9 @@ export async function askPlaces(client: QueryClient, workId: string): Promise<vo
     outcome(api.GET("/works/{work_id}/progress", { params: { path: { work_id: workId } } })),
     unsent.length > 0 ? outcome(api.GET("/me")) : undefined,
   ]);
+  // When the places were answered, by this device's clock and by the server's.
+  const answeredAt = Date.now();
+  const serverNow = Date.parse(answer.response?.headers.get("date") ?? "");
   if (me && me.data?.user.id !== mine.userId) return;
   const theirs = new Map((answer.data?.chapters ?? []).map((progress) => [progress.chapter_id, progress]));
   // A chapter the server doesn't name was marked unread, or never read there, or joined with another
@@ -214,9 +295,9 @@ export async function askPlaces(client: QueryClient, workId: string): Promise<vo
   const found = new Map<string, Awaited<ReturnType<typeof findChapter>>>();
   if (answer.data)
     await Promise.all(
-      unsent
-        .filter((place) => !theirs.has(place.chapter_id))
-        .map(async ({ chapter_id: id }) => found.set(id, await findChapter(workId, id))),
+      [...unsent.map((place) => place.chapter_id), ...saved.map(([id]) => id)]
+        .filter((id) => !theirs.has(id))
+        .map(async (id) => found.set(id, await findChapter(workId, id))),
     );
   if (account(client) !== mine || asked.get(workId) !== turn || Date.now() - began > MOMENT_MS) return;
   if (me) {
@@ -239,6 +320,13 @@ export async function askPlaces(client: QueryClient, workId: string): Promise<vo
       if (isFinal(now.error)) mine.places.delete(oldId);
       continue;
     }
+    if (now?.data && now.data !== oldId && !isUnsent(before)) {
+      // Kept under the ID it was read by, which an old address still opens.
+      const moved = theirs.get(now.data);
+      if (moved) mine.places.set(oldId, { ...moved, chapter_id: oldId, workId, onServer: true });
+      else setMark(client, workId, oldId, false);
+      continue;
+    }
     if (before && now?.data && now.data !== oldId) {
       chapterId = now.data;
       mine.places.delete(oldId);
@@ -248,9 +336,22 @@ export async function askPlaces(client: QueryClient, workId: string): Promise<vo
       mine.places.set(chapterId, place);
     }
     const server = theirs.get(chapterId);
-    const newer = server ? time(server) > time(place ?? server) : place?.onServer;
-    if (place && isUnsent(place) && !newer) void send(client, mine, place);
-    else if (server) mine.places.set(chapterId, { ...server, workId, onServer: true });
+    // A page sent from here, not answered for: the server dates it when it takes it, which may be
+    // after the user read on. It is no news. But it was taken before the save was given up, or
+    // just after, so a place saved later is another device's. The two clocks may differ, so they
+    // aren't compared: how long ago the server saved it (its clock only) must be no less than how
+    // long ago the save was given up (this device's only). Without the server's date, it isn't ours.
+    const givenUp = server && mine.unheard.get(chapterId)?.get(server.page);
+    const ours =
+      !!server &&
+      server.page !== place?.page &&
+      givenUp !== undefined &&
+      serverNow - time(server) >= answeredAt - givenUp - MOMENT_MS;
+    const newer = server ? !ours && time(server) > time(place ?? server) : place?.onServer;
+    if (place && isUnsent(place) && !newer) {
+      if (mine.sending.has(chapterId)) void savePlace(client, chapterId);
+      else void send(client, mine, place);
+    } else if (server) mine.places.set(chapterId, { ...server, workId, onServer: true });
     // The server has none (any more): it was marked unread.
     else if (lastPlace(client, chapterId)) setMark(client, workId, chapterId, false);
   }
