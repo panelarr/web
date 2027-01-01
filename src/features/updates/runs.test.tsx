@@ -11,8 +11,9 @@ import { mockUrl, problem } from "@/mocks/op";
 import { DEFAULT_UPDATE_SETTINGS, runCounts } from "@/mocks/update-runs";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
+import { itemNote, type Reader } from "./reasons";
 import { applyRunEvent, keepEnd } from "./run-events";
-import { itemNote, LIST_REFRESH } from "./run-items";
+import { LIST_REFRESH } from "./run-items";
 import { conditionsText, countsText, percent, type UpdateRun } from "./runs";
 import { ANSWER_LIMIT } from "./use-run";
 
@@ -429,6 +430,55 @@ describe("the schedule, changed by another admin", () => {
   });
 });
 
+describe("why series couldn't be checked", () => {
+  /** The user's own run, every other line failed: each code in turn. */
+  function failures() {
+    resetDb("updating");
+    const own = run(0);
+    Object.assign(own, { total: 20, processed: 20, failEvery: 2, waitEvery: 0, state: "finished" });
+    return own.id;
+  }
+
+  it("counts the reasons and gives an admin the places to go", async () => {
+    await renderApp(`/updates/runs/${failures()}?state=failed`);
+    const reasons = await screen.findByRole("list", { name: "Why they failed" });
+    // "other" and the code the app doesn't know are the same to a person.
+    expect(within(reasons).getByText("Its chapters couldn't be fetched.", { exact: false })).toHaveTextContent(
+      "3 series:",
+    );
+    const list = await screen.findByRole("list", { name: "Series in this update" });
+    expect(within(list).getAllByRole("link", { name: /^Solvers/ })[0]).toHaveAttribute(
+      "href",
+      "/admin/network?tab=solvers",
+    );
+    expect(within(list).getAllByRole("link", { name: /^Admin → Sources/ }).length).toBeGreaterThan(0);
+  });
+
+  it("sends nobody else to an admin's pages", async () => {
+    const id = failures();
+    const user = db().users[0];
+    if (!user) throw new Error("no user");
+    user.role = "user";
+    user.grants.may_manage_matches = false;
+    await renderApp(`/updates/runs/${id}?state=failed`);
+    const list = await screen.findByRole("list", { name: "Series in this update" });
+    expect(within(list).getByText(/Only an admin can turn it on again/)).toBeInTheDocument();
+    expect(within(list).queryByRole("link", { name: /^(Admin|Solvers)/ })).not.toBeInTheDocument();
+  });
+
+  it("says a condition doesn't work, with the way to the settings for an admin", async () => {
+    resetDb("updating");
+    const skipped = runs().find((r) => r.expressionError);
+    await renderApp(`/updates/runs/${skipped?.id}`);
+    expect(await screen.findByText(/This update didn't start/)).toBeInTheDocument();
+    expect(screen.getByText(/What is wrong: unread is a number.*at character 1/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Correct it in Admin → Library updates" })).toHaveAttribute(
+      "href",
+      "/admin/schedule",
+    );
+  });
+});
+
 describe("the words", () => {
   const base = { match: "all", started: true, not_completed: true, auto_download: false } as const;
   const counts = {
@@ -480,10 +530,62 @@ describe("the words", () => {
     );
   });
 
-  it("explains a line", () => {
-    expect(itemNote({ state: "waiting" })).toMatch(/nothing you need to do/);
-    expect(itemNote({ state: "skipped", error: "source unavailable" })).toMatch(/turned off/);
-    expect(itemNote({ state: "queued" })).toBeUndefined();
+  const admin: Reader = { admin: true, fixer: true };
+  const person: Reader = { admin: false, fixer: false };
+
+  it.each([
+    ["rate_limited", /slow down.*later update.*nothing you need to do/, undefined, /slow down.*nothing you need/],
+    ["unreachable", /down or didn't answer.*choose another source/, "series", /an admin can add another source/],
+    ["challenge", /proof that a person.*tries again by itself.*Network/, "solvers", /by itself.*an admin can set up/],
+    ["refused", /asks for a login.*tries again by itself.*Admin → Sources/, "sources", /by itself.*an admin can check/],
+    [
+      "gone",
+      /or the source itself was removed.*choose another/,
+      "series",
+      /source itself was removed.*an admin can add/,
+    ],
+    ["unsupported", /set up.*Change its settings/, "sources", /set up.*an admin can add another source/],
+    ["source_off", /turned off or no longer installed.*Turn it on/, "sources", /Only an admin can turn it on/],
+    ["other", /couldn't be fetched.*later update.*check its sources/, "series", /check its sources/],
+    ["added_later", /couldn't be fetched.*later update.*check its sources/, "series", /check its sources/],
+  ] as const)("says what to do about a failed line: %s", (code, forAdmin, link, forOthers) => {
+    const item = { state: "failed", error: "x", error_code: code } as const;
+    expect(itemNote(item, admin)?.text).toMatch(forAdmin);
+    expect(itemNote(item, admin)?.link).toBe(link);
+    expect(itemNote(item, person)?.text).toMatch(forOthers);
+    // Nobody else is sent to an admin's pages.
+    expect([undefined, "series"]).toContain(itemNote(item, person)?.link);
+  });
+
+  it("lets who may change sources choose another one", () => {
+    const item = { state: "failed", error: "x", error_code: "gone" } as const;
+    expect(itemNote(item, { admin: false, fixer: true })).toEqual(
+      expect.objectContaining({ text: expect.stringMatching(/choose another source/), link: "series" }),
+    );
+  });
+
+  it("explains a line that hasn't failed", () => {
+    const line = (state: "queued" | "waiting" | "skipped", error_code?: string) =>
+      itemNote({ state, ...(error_code ? { error: "x", error_code } : {}) }, person)?.text;
+    expect(line("waiting")).toMatch(/nothing you need to do/);
+    expect(line("waiting", "unreachable")).toMatch(/didn't answer.*checked later by itself/);
+    expect(line("queued")).toBeUndefined();
+    expect(line("queued", "challenge")).toMatch(/person is visiting\. Panelarr tries again by itself\.$/);
+    expect(line("skipped")).toBe("There was nothing to check.");
+    expect(line("skipped", "source_off")).toMatch(/turned off.*once the source is back on.*Only an admin/);
+    expect(line("skipped", "not_attached")).toMatch(/taken off the series.*nothing you need to do/);
+    expect(line("skipped", "not_attached")).not.toMatch(/tries again/);
+  });
+
+  it("says why a skipped run checked nothing", () => {
+    const value: UpdateRun = {
+      ...running,
+      state: "skipped",
+      started_at: "2026-12-31T10:00:00Z",
+      counts,
+      expression_error: { message: "no such value" },
+    };
+    expect(countsText(value)).toMatch(/condition .* can't be used/);
   });
 
   it("keeps a run's end", () => {

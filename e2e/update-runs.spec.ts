@@ -73,3 +73,46 @@ test("10,000 series: failures are found, the rest loads as asked for", async ({ 
   await expect(list.getByText(/^source_failed:/).first()).toBeVisible();
   await accessible(page);
 });
+
+/** One screenful of each reason: what an admin and what somebody else is told. */
+test("each reason a check failed for says what to do", async ({ page }, info) => {
+  const shot = (name: string) => page.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
+  await page.goto("/updates/runs?mock=updating");
+  await page.getByRole("link", { name: /Your reading update/ }).click();
+  await expect(page.getByRole("list", { name: "Series in this update" })).toBeVisible();
+  // Every other line failed, each code in turn.
+  const url = new URL(page.url());
+  const show = async (admin: boolean) => {
+    await page.evaluate((admin) => {
+      const key = "panelarr.mock.db";
+      const db = JSON.parse(sessionStorage.getItem(key) ?? "{}");
+      Object.assign(db.updates.runs[0], { total: 20, processed: 20, failEvery: 2, waitEvery: 0, state: "finished" });
+      db.users[0].role = admin ? "admin" : "user";
+      db.users[0].grants.may_manage_matches = admin;
+      sessionStorage.setItem(key, JSON.stringify(db));
+    }, admin);
+    await page.goto(`${url.pathname}?state=failed`);
+    await expect(page.getByRole("list", { name: "Why they failed" })).toBeVisible();
+    await accessible(page);
+  };
+  const list = page.getByRole("list", { name: "Series in this update" });
+
+  await show(true);
+  await expect(list.getByRole("link", { name: /^Admin → Sources/ }).first()).toBeVisible();
+  await shot("admin");
+
+  await show(false);
+  await expect(list.getByText(/an admin can/).first()).toBeVisible();
+  await expect(list.getByRole("link", { name: /^(Admin|Solvers)/ })).toHaveCount(0);
+  await shot("user");
+});
+
+test("a scheduled update whose condition doesn't work leads to the settings", async ({ page }, info) => {
+  await page.goto("/updates/runs?mock=updating");
+  await page.getByRole("link", { name: /condition .* can't be used/ }).click();
+  await expect(page.getByText(/This update didn't start/)).toBeVisible();
+  await accessible(page);
+  await page.screenshot({ path: info.outputPath("condition.png"), fullPage: true });
+  await page.getByRole("link", { name: "Correct it in Admin → Library updates" }).click();
+  await expect(page.getByRole("button", { name: "Save" })).toBeVisible();
+});

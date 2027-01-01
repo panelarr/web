@@ -54,6 +54,9 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${formatNum
 /** "12 of 80 series checked · 3 new chapters · 1 failed · 2 waiting". */
 export function countsText(run: UpdateRun): string {
   const { counts: c, state } = run;
+  if (state === "skipped" && run.expression_error) {
+    return "Nothing was checked: the condition for what's being read can't be used.";
+  }
   if (state === "skipped") return "Nothing was checked: another update for everyone was going on.";
   if (c.total === 0) return "There was nothing to check.";
   return [
