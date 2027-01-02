@@ -73,6 +73,12 @@ describe("the reader's back arrow", () => {
     expect(app.router.history.location.state.__TSR_index).toBe(0);
   });
 
+  it("opens the library while the finger is still down", async () => {
+    const app = await readFromLibrary();
+    fireEvent.pointerDown(await arrow(), { button: 0, pointerType: "touch" });
+    await at(app, "/?q=lantern");
+  });
+
   it("counts a hold whose release is handled before the late timer", async () => {
     const app = await readFromLibrary();
     const element = await arrow();
