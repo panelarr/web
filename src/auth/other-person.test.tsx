@@ -5,13 +5,15 @@
 
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/api/client";
 import { forgetPage, page } from "@/api/person";
 import { createQueryClient } from "@/api/query-client";
 import { AnswerStore, answersKey } from "@/features/imports/answers";
-import { type adminUser, readerUser } from "@/mocks/data";
+import { type adminUser, me, readerUser } from "@/mocks/data";
 import { db, syncSessionCookie } from "@/mocks/db";
+import { mockUrl } from "@/mocks/op";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
 import { themeStore } from "@/theme/theme";
@@ -62,6 +64,41 @@ describe("another person signs in in a second tab", () => {
     // Their answer to who it is never reached this page.
     expect(queryClient.getQueryData(["get", "/me", undefined])).not.toMatchObject({ user: { id: readerUser.id } });
     expect(name).toHaveValue("Typed by the first");
+  });
+
+  // The other tab signs in while this one asks who the session is: the answer is the first person's.
+  const signInWhileAsked = () =>
+    server.use(
+      http.get(
+        mockUrl("/me"),
+        () => {
+          signIn(readerUser);
+          return HttpResponse.json(me);
+        },
+        { once: true },
+      ),
+    );
+
+  it("while a save asks who it is: it doesn't go out in their session", async () => {
+    await profile();
+    cookie("a-new-session");
+    signInWhileAsked();
+    await save();
+    await waitFor(() => expect(page.reload).toHaveBeenCalled());
+    await settled();
+    expect(sent).toEqual(["PATCH /me null"]);
+  });
+
+  it("while the tab looks who it is: the session isn't taken for the first person's", async () => {
+    await profile();
+    cookie("a-new-session");
+    signInWhileAsked();
+    window.dispatchEvent(new Event("focus"));
+    await settled();
+    await save();
+    await waitFor(() => expect(page.reload).toHaveBeenCalled());
+    await settled();
+    expect(sent).toEqual([]);
   });
 
   it("none of their data reaches the page with the next answer", async () => {

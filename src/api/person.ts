@@ -34,7 +34,9 @@ function handOver(storage: () => Storage, keys: string[], id: string, before?: s
   let last = before;
   try {
     last ??= storage().getItem(LAST) ?? undefined;
-    if (last !== undefined && last !== id) for (const key of keys) storage().removeItem(key);
+    // The old ID goes before the new one is written: storage that refuses the write then holds
+    // nobody, and the next page isn't built anew for the same change again.
+    if (last !== undefined && last !== id) for (const key of [...keys, LAST]) storage().removeItem(key);
     storage().setItem(LAST, id);
   } catch {
     // Storage blocked: nothing is kept there either.
