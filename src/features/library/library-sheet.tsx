@@ -75,6 +75,7 @@ export function LibrarySheet({
     open: boolean;
     onOpenChange: (open: boolean) => void;
     onDraft: (text: string | undefined) => void;
+    reveal: boolean;
   };
 }) {
   const desktop = useIsDesktop();

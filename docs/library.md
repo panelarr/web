@@ -30,6 +30,14 @@ events don't ask for it one by one:
 A read is one `GET /library` for each 200 works, and one `POST /library/matches` for a view
 with a condition.
 
+A **condition** (an expression the server works out, see `docs/expressions.md` there) counts as
+one of the view's filters: the filter button is coloured and says so, and the sheet's Advanced
+part edits and removes it. While it works, nothing else on the page mentions it. A notice above
+the works names it only when something is wrong: it can't be used, or it couldn't be worked out,
+so the view shows without it or the result may be out of date. A failure that the next tries
+put right is waited out without a notice. A view with no works in it says when a condition is
+applied, and leads to it.
+
 ## Saved views
 
 What the page shows is a **saved view**: a name and a definition (`LibraryViewDefinition` in

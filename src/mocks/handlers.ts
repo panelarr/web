@@ -2077,6 +2077,15 @@ export const operations: MockOperation[] = [
     const user = requireUser();
     if (user instanceof Response) return user;
     const { expression } = (await request.json()) as S["LibraryMatchRequest"];
+    // A browser test makes counting fail with this status, for as long as the flag is there.
+    if (typeof sessionStorage !== "undefined") {
+      const status = Number(sessionStorage.getItem("panelarr-mock-failing-matches"));
+      if (status) {
+        const refused = problem(status, status === 429 ? "busy" : "internal", "Counting failed");
+        if (status === 429) refused.headers.set("Retry-After", "1");
+        return refused;
+      }
+    }
     const fault = expression ? expressionFault(expression) : new ExpressionError("is required");
     if (fault) return expressionRefused("expression", fault);
     const test = compile(expression);
