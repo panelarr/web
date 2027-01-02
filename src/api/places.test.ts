@@ -606,6 +606,127 @@ describe("a save that failed", () => {
       expect(asked).toEqual([]);
     });
 
+    describe("after a sleep, when the save on its way gives up long after the newest page was read", () => {
+      /** Four pages read behind a hanging save, which is answered with a failure after 40 s. */
+      const sleep = async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        hold();
+        const client = open();
+        const saves = [save(client, 4)];
+        await arrived(1);
+        saves.push(save(client, 5), save(client, 6), save(client, 7));
+        vi.setSystemTime(Date.now() + 40_000);
+        return { client, saves };
+      };
+      /** The server's word on its places doesn't come until asked for. */
+      const holdPlaces = () => {
+        let answer = () => {};
+        const held = new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+        server.use(
+          http.get(mockUrl("/works/{work_id}/progress"), async () => {
+            asked.push("places");
+            await held;
+            return HttpResponse.json(
+              { chapters: theirs ? [theirs] : [] },
+              { headers: { date: new Date().toUTCString() } },
+            );
+          }),
+        );
+        return () => answer();
+      };
+
+      it("asks the server once for all that waited, then sends the newest page", async () => {
+        const { saves } = await sleep();
+        held[0]?.answer(HttpResponse.error());
+        await arrived(2);
+        held[1]?.answer();
+        await Promise.all(saves);
+        expect([sent(), asked.sort()]).toEqual([
+          [4, 7],
+          ["me", "places"],
+        ]);
+      });
+
+      it.each([
+        ["the page is hidden", "while the server is asked"],
+        ["the tab closes", "while the server is asked"],
+        ["the page is hidden", "before the save gives up"],
+        ["the tab closes", "before the save gives up"],
+      ])("sends the newest page when %s %s", async (how, when) => {
+        const answer = holdPlaces();
+        const { client, saves } = await sleep();
+        if (when === "while the server is asked") {
+          held[0]?.answer(HttpResponse.error());
+          await waitFor(() => expect(asked).toContain("places"));
+        }
+        if (how === "the page is hidden") hidden();
+        else window.dispatchEvent(new Event("pagehide"));
+        // As the reader does on both.
+        const closed = savePlace(client, C, true);
+        await arrived(2);
+        expect(sent()).toEqual([4, 7]);
+        held[0]?.answer(HttpResponse.error());
+        held[1]?.answer();
+        answer();
+        await Promise.all([...saves, closed]);
+        await settled();
+        expect(sent()).toEqual([4, 7]);
+      });
+
+      it.each([
+        ["just under two minutes ago", 119_000, [4, 7]],
+        ["two minutes ago", 120_000, [4]],
+        ["hours ago", 8 * HOUR, [4]],
+        ["later than now, by a clock set back", -1_000, [4]],
+      ])("a closing tab, with the newest page read %s", async (_, age, expected) => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        hold();
+        const client = open();
+        const saves = [save(client, 4)];
+        await arrived(1);
+        saves.push(save(client, 7));
+        vi.setSystemTime(Date.now() + age);
+        const closed = savePlace(client, C, true);
+        await settled();
+        expect(sent()).toEqual(expected);
+        window.dispatchEvent(new Event("pagehide"));
+        for (const one of held) one.answer();
+        await Promise.all([...saves, closed]);
+        await settled();
+        expect(sent()).toEqual(expected);
+      });
+
+      it("but not once the server couldn't be asked", async () => {
+        const { client, saves } = await sleep();
+        online = false;
+        held[0]?.answer(HttpResponse.error());
+        await Promise.all(saves);
+        online = true;
+        await savePlace(client, C, true);
+        await settled();
+        expect(sent()).toEqual([4]);
+        expect(at(client)).toBe(7);
+      });
+
+      it("nor over another device's save heard of meanwhile", async () => {
+        const answer = holdPlaces();
+        const { client, saves } = await sleep();
+        theirs = place(12, Date.now());
+        syncedPlace(client, elsewhere(12));
+        void savePlace(client, C, true);
+        await settled();
+        expect(sent()).toEqual([4]);
+        held[0]?.answer(HttpResponse.error());
+        answer();
+        await Promise.all(saves);
+        await settled();
+        expect(sent()).toEqual([4]);
+        await waitFor(() => expect(at(client)).toBe(12));
+      });
+    });
+
     it("gives up an answer that is too long in coming, and the next goes out", async () => {
       const limit = new AbortController();
       const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(limit.signal);

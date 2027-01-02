@@ -27,6 +27,8 @@ interface Place extends Progress {
   unsaved?: "fresh" | "sending" | "waiting" | undefined;
   /** When it was read here. */
   readAt?: number | undefined;
+  /** Read while a save was on its way: a closing tab sends it a while longer (`HELD_MS`). */
+  held?: boolean | undefined;
   /** The server had a place here when last heard of. If it has none now, the chapter was marked unread since. */
   onServer?: boolean | undefined;
 }
@@ -39,6 +41,8 @@ interface Account {
   session: string | undefined;
   /** The save on its way, by chapter: settles when it's answered or given up. */
   sending: Map<string, Promise<void>>;
+  /** What waits for that save, by chapter. One is enough: it takes the newest page. */
+  waiters: Map<string, Promise<void>>;
   /**
    * Pages sent whose answer hasn't come, by chapter: the server may have them all the same. Each
    * with when it was given up, by this device's clock; `Infinity` while it's on its way.
@@ -51,6 +55,8 @@ const accounts = new WeakMap<QueryClient, Map<string, Account>>();
 const MOMENT_MS = 30_000;
 /** An answer that takes longer is given up, or the saves after it would wait on it. */
 const ANSWER_MS = MOMENT_MS;
+/** A page held behind another save still goes out with a closing tab for this long after it was read. */
+const HELD_MS = 120_000;
 /** A save waits this long at most, and only the newest so many do. */
 const WAIT_MS = 7 * 86_400_000;
 const WAITING = 50;
@@ -76,6 +82,7 @@ function account(client: QueryClient): Account {
     places: new Map<string, Place>(),
     session: readCookie(CSRF_COOKIE),
     sending: new Map<string, Promise<void>>(),
+    waiters: new Map<string, Promise<void>>(),
     unheard: new Map<string, Map<number, number>>(),
   };
   all.set(userId, mine);
@@ -115,7 +122,7 @@ export function lastPlace(client: QueryClient, chapterId: string): Progress | un
 
 /** The user moved to this page. It counts from now on; `savePlace` saves it. */
 export function notePlace(client: QueryClient, list: ChapterPages, page: number): void {
-  const { places } = account(client);
+  const { places, sending } = account(client);
   const pages = list.pages.length;
   const before = lastPlace(client, list.chapter.id);
   const here = places.get(list.chapter.id);
@@ -131,6 +138,7 @@ export function notePlace(client: QueryClient, list: ChapterPages, page: number)
     updated_at: new Date(Math.max(Date.now(), before ? time(before) + 1 : 0)).toISOString(),
     unsaved: "fresh",
     readAt: Date.now(),
+    held: sending.has(list.chapter.id),
     // What's known from a page list came from the server.
     onServer: before === here ? here?.onServer : true,
   });
@@ -139,7 +147,9 @@ export function notePlace(client: QueryClient, list: ChapterPages, page: number)
 /**
  * Saves a chapter's place, if it isn't saved. The page being read right now goes out directly. Any
  * other may be out of date, so the server is asked first; with no time for that (`closing`: the
- * tab may be gone in a moment), it goes on waiting.
+ * tab may be gone in a moment), it goes on waiting. A page only held back behind another save
+ * goes out then all the same for a short while, as it would be lost with the tab; not much longer,
+ * as the server takes it over whatever another device saved meanwhile.
  *
  * While a save of the chapter is on its way this one waits for it, unless the tab is closing.
  */
@@ -149,12 +159,22 @@ export async function savePlace(client: QueryClient, chapterId: string, closing 
   if (!place || !isUnsent(place)) return;
   const before = mine.sending.get(chapterId);
   if (before && !closing) {
-    const gone = await unlessClosing(before);
-    return savePlace(client, chapterId, gone);
+    let waiter = mine.waiters.get(chapterId);
+    if (!waiter) {
+      waiter = unlessClosing(before).then((gone) => {
+        mine.waiters.delete(chapterId);
+        return savePlace(client, chapterId, gone);
+      });
+      mine.waiters.set(chapterId, waiter);
+    }
+    return waiter;
   }
-  const reading = place.unsaved === "fresh" && Date.now() - (place.readAt ?? 0) < MOMENT_MS;
+  // By the clock that goes on while the device sleeps. One set back says nothing of a held page's age.
+  const age = Date.now() - (place.readAt ?? 0);
+  const reading = place.unsaved === "fresh" && age < MOMENT_MS && !(place.held && age < 0);
+  const held = closing && place.held && age >= 0 && age < HELD_MS;
   // Another token: someone signed in since, in another tab. Who it is has to be asked, too.
-  if (reading && readCookie(CSRF_COOKIE) === mine.session) await send(client, mine, place, true);
+  if ((reading || held) && readCookie(CSRF_COOKIE) === mine.session) await send(client, mine, place, true);
   else if (!closing) await askPlaces(client, place.workId);
 }
 
@@ -179,7 +199,7 @@ async function unlessClosing(save: Promise<void>): Promise<boolean> {
 async function send(client: QueryClient, mine: Account, place: Place, keepalive = false): Promise<void> {
   const { chapter_id: chapterId, page, pages } = place;
   if (pages === undefined) return;
-  const sent: Place = { ...place, unsaved: "sending" };
+  const sent: Place = { ...place, unsaved: "sending", held: false };
   mine.places.set(chapterId, sent);
   const echo = `${chapterId}:${page}`;
   echoes.push(echo);
@@ -288,6 +308,8 @@ export async function askPlaces(client: QueryClient, workId: string): Promise<vo
   // When the places were answered, by this device's clock and by the server's.
   const answeredAt = Date.now();
   const serverNow = Date.parse(answer.response?.headers.get("date") ?? "");
+  // No answer: a held page is from now on like any that waits. One that is answered is settled below.
+  if (!answer.data || (me && !me.data)) for (const place of unsent) place.held = false;
   if (me && me.data?.user.id !== mine.userId) return;
   const theirs = new Map((answer.data?.chapters ?? []).map((progress) => [progress.chapter_id, progress]));
   // A chapter the server doesn't name was marked unread, or never read there, or joined with another
@@ -404,6 +426,9 @@ export function syncedPlace(
       echoes.splice(echo, 1);
       return;
     }
+    // Another device saved here: a page held back must not go over that unasked.
+    const here = places.get(chapterId);
+    if (here) here.held = false;
     const last = lastPlace(client, chapterId);
     if (last?.page === page && last.completed === !!event.completed) return;
     // Known at once, for a chapter opened again before the answer. What was read here and isn't saved
