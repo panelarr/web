@@ -97,6 +97,9 @@ test("matching goes on across a reload, and the list shows it", async ({ page })
   await page.getByLabel("Backup file").setInputFiles(backup(`two ${test.info().project.name}`));
   await expect(page).toHaveURL(/\/settings\/imports\//);
   const url = page.url();
+  // The import's screen has code of its own, still loading when the address changes. A reload then
+  // makes WebKit fail that load, and the router answers with a reload of its own, over this one.
+  await expect(page.getByTestId("import-state")).toBeVisible();
   await page.reload();
   await expect(page.getByTestId("import-state")).toHaveText("Ready to review", { timeout: 20_000 });
   expect(page.url()).toBe(url);
