@@ -94,7 +94,7 @@ function UserDetails({ user }: { user: User }) {
       <div className="grid gap-6 lg:grid-cols-2">
         <div className="grid content-start gap-6">
           <AccountCard user={user} self={self} />
-          <PasswordCard user={user} />
+          <PasswordCard user={user} self={self} />
           {sso ? <IdentitiesCard user={user} /> : null}
         </div>
         <GrantsCard user={user} />
@@ -196,11 +196,13 @@ function GrantsCard({ user }: { user: User }) {
   );
 }
 
-function PasswordCard({ user }: { user: User }) {
+function PasswordCard({ user, self }: { user: User; self: boolean }) {
   const [mismatch, setMismatch] = useState(false);
   const update = useUserMutation(user, "Password reset. They were signed out everywhere.");
   // Users created by single sign-on have no password until someone sets one.
   const none = user.has_password === false;
+  // A disabled account's keys don't work, and admins can't disable their own.
+  const keys = user.disabled ? "" : ` Their API keys keep working${self ? "" : " until the account is disabled"}.`;
   return (
     <Card>
       <CardHeader>
@@ -209,6 +211,7 @@ function PasswordCard({ user }: { user: User }) {
           {none
             ? "They sign in with single sign-on and have no password. Setting one signs them out everywhere."
             : "Sets a new password and signs them out everywhere."}
+          {keys}
         </CardDescription>
       </CardHeader>
       <CardContent>
