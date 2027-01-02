@@ -16,7 +16,7 @@ import type {
   WorkJoinedEvent,
 } from "./event-types";
 import { LibraryRefresh } from "./library-refresh";
-import { refreshPageLists } from "./page-lists";
+import { refreshFileList, refreshPageLists } from "./page-lists";
 import { joinedPlaces, sendWaiting, syncedPlace } from "./places";
 
 /**
@@ -119,6 +119,8 @@ export const PATCHES: Partial<Record<EventType, (client: QueryClient, data: neve
   "updates.run": (client, event: UpdateRunEvent) => applyRunEvent(client, event),
   // The server says this after it chose a work's copies again, whoever changed what and where.
   "work.updated": (client, event: WorkEvent) => refreshPageLists(client, event.work_id),
+  // A chapter's file may have been replaced: the server says no more than this then.
+  "chapter.downloaded": (client, event: WorkEvent) => refreshFileList(client, event.chapter_id),
   // A kept page list says where the chapter was read up to when it was asked for.
   "progress.synced": (client, event: WorkEvent & { chapter_id?: string; page?: number; completed?: boolean }) =>
     syncedPlace(client, event),
