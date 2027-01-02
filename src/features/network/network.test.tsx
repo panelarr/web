@@ -116,7 +116,8 @@ describe("Admin → Network", () => {
       }),
     );
     await renderApp("/admin/metadata?tab=network");
-    expect(await screen.findByText("Connect the metadata service to choose its network.")).toBeInTheDocument();
+    expect(await screen.findByText("Can't reach the metadata service.")).toBeInTheDocument();
+    expect(screen.queryByText(/Connect the metadata service/)).not.toBeInTheDocument();
     expect(asked).toBe(1);
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(asked).toBe(2));

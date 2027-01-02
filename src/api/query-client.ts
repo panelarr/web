@@ -7,17 +7,35 @@ import { markPlaces, signedIn } from "./places";
 
 /**
  * Server errors that won't fix themselves in the next few seconds: retrying only keeps people
- * waiting for the same answer (a source that failed, a key the metadata service rejected, a
- * metadata service that didn't answer in time or isn't connected). They're shown at once, with Retry.
+ * waiting for the same answer (a source that failed, a key the metadata service rejected).
+ * They're shown at once, with Retry.
  */
-const FINAL = new Set(["source_failed", "meta_key_rejected", "meta_unavailable"]);
+const FINAL = new Set(["source_failed", "meta_key_rejected"]);
+
+/**
+ * `meta_unavailable` that took this long means the metadata service is too slow (the server waits
+ * 30 s for it), and repeating it only triples the wait. One that fails sooner may be a short
+ * outage. 5 s leaves room for a slow connection failure and keeps all three tries under 20 s.
+ */
+const SLOW_MS = 5_000;
 
 /** Retries only what may succeed on its own: network failures and 5xx, at most twice. */
 export function shouldRetry(failureCount: number, error: unknown): boolean {
   if (failureCount >= 2) return false;
   if (!(error instanceof ApiError)) return false;
   if (FINAL.has(error.code)) return false;
+  if (error.code === "meta_unavailable" && (error.tookMs ?? 0) >= SLOW_MS) return false;
   return error.status === NETWORK_ERROR || error.status >= 500;
+}
+
+/**
+ * For extras from the metadata service that a page shows only when they're there (a series'
+ * description): `meta_unavailable` usually means no metadata service is connected, which asking
+ * again won't change, so those queries fail at once and the page goes on without them.
+ */
+export function shouldRetryOptionalMeta(failureCount: number, error: unknown): boolean {
+  if (error instanceof ApiError && error.code === "meta_unavailable") return false;
+  return shouldRetry(failureCount, error);
 }
 
 export interface QueryClientOptions {

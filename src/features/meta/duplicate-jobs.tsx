@@ -406,7 +406,8 @@ function MergeRated({ job, other }: { job: Job; other: Job | undefined }) {
 
   // Kept apart from the run shown: a later check or another run mustn't lose the refresh.
   const toRefresh = useMergeToRefresh(job, run);
-  const refresh = useWorksRefresh(toRefresh.data ?? undefined, toRefresh.error, runId);
+  const lookAgain = () => void toRefresh.refetch();
+  const refresh = useWorksRefresh(toRefresh.data ?? undefined, toRefresh.error, lookAgain, runId);
   const real = run && !isDryRun(run) ? run : undefined;
 
   // Merging goes only on a check that nothing has happened since.
@@ -772,7 +773,12 @@ function useMergeToRefresh(job: Job, run: Run | undefined) {
  * Library works still point at entries a merge retired: the server's own job moves them. It's
  * started once a merge that merged something ends, also when the page was closed meanwhile.
  */
-function useWorksRefresh(merge: Run | undefined, lookError: unknown, shownRunId: string | undefined): ReactNode {
+function useWorksRefresh(
+  merge: Run | undefined,
+  lookError: unknown,
+  lookAgain: () => void,
+  shownRunId: string | undefined,
+): ReactNode {
   const queryClient = useQueryClient();
   const finished = merge?.summary.finished_at;
   const due = !!merge;
@@ -816,9 +822,11 @@ function useWorksRefresh(merge: Run | undefined, lookError: unknown, shownRunId:
 
   if (lookError) {
     return (
-      <p role="alert" className="text-destructive">
-        Couldn't look for a merge whose library works still need moving: {errorMessage(lookError)}
-      </p>
+      <ErrorAlert
+        error={lookError}
+        title="Couldn't look for a merge whose library works still need moving"
+        onRetry={lookAgain}
+      />
     );
   }
   // Once done, it's only worth saying next to the merge it followed.

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { POLL } from "@/features/jobs/use-jobs";
 import { db } from "@/mocks/db";
 import { finishRun, startRun, tickJobs } from "@/mocks/jobs";
+import { problem } from "@/mocks/op";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
 
@@ -272,6 +273,20 @@ describe("merging rated pairs", () => {
     finishRun(db(), inTheWay, "succeeded", "Done");
     await waitFor(() => expect(refreshes()).toHaveLength(2));
     expect(refreshes()[0]?.params).toEqual({ limit: "1000000" });
+  });
+
+  it("offers Retry when it couldn't look for a merge to catch up on", async () => {
+    server.use(
+      http.get(
+        "*/system/meta/jobs/merge_duplicates/runs",
+        () => problem(503, "meta_unavailable", "Metadata service unavailable", "Can't reach the metadata service."),
+        { once: true },
+      ),
+    );
+    await renderApp(tab);
+    const note = await screen.findByText("Couldn't look for a merge whose library works still need moving");
+    await userEvent.click(within(note.closest('[role="alert"]') as HTMLElement).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(note).not.toBeInTheDocument());
   });
 
   it("waits for a search for duplicates to finish", async () => {

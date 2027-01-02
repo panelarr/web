@@ -23,6 +23,8 @@ export class ApiError extends Error {
   /** Seconds to wait, from Retry-After, when rate limited. */
   readonly retryAfter: number | undefined;
   readonly problem: Problem | undefined;
+  /** How long the request took to fail, in ms; set by the API client. */
+  tookMs: number | undefined;
 
   constructor(init: {
     status: number;

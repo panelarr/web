@@ -78,7 +78,9 @@ fails the test. Fixtures use invented names only: never real sites, extensions o
 Every failed call becomes an `ApiError` (`src/api/errors.ts`): the server's RFC 9457 problem
 (stable `code`, per-field `errors`, `request_id`), a response that isn't one (a proxy's page,
 shown only as a status), or status `0` when there was no response. TanStack Query retries
-network failures and 5xx responses twice, never 4xx, never mutations. `ErrorAlert` shows the
+network failures and 5xx responses twice, never 4xx, never mutations. A few 5xx that won't fix
+themselves are shown at once; `meta_unavailable` is one of them only when the request took long,
+since a quick one may be a short outage. `ErrorAlert` shows the
 message, the code and a copyable request ID.
 
 ## Live events
