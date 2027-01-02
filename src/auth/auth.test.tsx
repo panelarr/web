@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 import { apiBaseUrl } from "@/api/client";
 import { invite } from "@/mocks/data";
 import { db, MOCK_SETUP_CODE, resetDb } from "@/mocks/db";
+import { authMethods } from "@/mocks/oidc";
+import { problem } from "@/mocks/op";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
 
@@ -33,6 +35,23 @@ describe("asking who the user is", () => {
     await renderApp("/");
     expect(await screen.findByRole("heading", { name: "Create the admin account" })).toBeInTheDocument();
     expect(seen).toEqual([]);
+  });
+});
+
+describe("the sign-in page with a session hint", () => {
+  const hint = () => document.cookie.includes("panelarr_csrf=");
+
+  it.each([
+    { what: "the session is over", status: 401, code: "unauthenticated", kept: false },
+    { what: "the server failed", status: 500, code: "internal", kept: true },
+    { what: "a proxy is down", status: 502, code: "bad_gateway", kept: true },
+  ])("keeps the hint unless $what says the session is gone", async ({ status, code, kept }) => {
+    resetDb("ready");
+    expect(hint()).toBe(true);
+    server.use(http.get(`${apiBaseUrl()}/me`, () => problem(status, code, "No")));
+    await renderApp("/login");
+    expect(await screen.findByRole("heading", { name: "Sign in to Panelarr" })).toBeInTheDocument();
+    expect(hint()).toBe(kept);
   });
 });
 
@@ -264,5 +283,70 @@ describe("invites", () => {
     window.location.hash = "#token=used-up";
     await renderApp("/invite");
     expect(await screen.findByRole("heading", { name: "This invite doesn't work" })).toBeInTheDocument();
+  });
+
+  function inviteFor(role: "user" | "admin") {
+    db().invites.push({ ...invite, role, token: "invite-token" });
+    window.location.hash = "#token=invite-token";
+  }
+
+  it("offers a user's invite only single sign-on while passwords are for admins", async () => {
+    resetDb("sso-admins");
+    inviteFor("user");
+    await renderApp("/invite");
+    expect(await screen.findByRole("link", { name: "Accept with SSO" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Username")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create account" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the form for an admin's invite while passwords are for admins", async () => {
+    resetDb("sso-admins");
+    inviteFor("admin");
+    await renderApp("/invite");
+    expect(await screen.findByRole("link", { name: "Accept with SSO" })).toBeInTheDocument();
+    expect(await screen.findByLabelText("Username")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create account" })).toBeInTheDocument();
+  });
+
+  it("keeps the form for a user's invite while passwords are for everybody", async () => {
+    resetDb("sso");
+    inviteFor("user");
+    await renderApp("/invite");
+    expect(await screen.findByRole("link", { name: "Accept with SSO" })).toBeInTheDocument();
+    expect(await screen.findByLabelText("Username")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create account" })).toBeInTheDocument();
+  });
+
+  it("holds the form until it knows how people sign in", async () => {
+    resetDb("sso-admins");
+    inviteFor("user");
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    // The invite check has been answered once the mock server has finished it.
+    const checked = new Promise<void>((resolve) => {
+      server.events.on("request:end", ({ request }) => {
+        if (new URL(request.url).pathname.endsWith("/auth/invites/check")) resolve();
+      });
+    });
+    server.use(
+      http.get(`${apiBaseUrl()}/auth/methods`, async () => {
+        await held;
+        return HttpResponse.json(authMethods(db()));
+      }),
+    );
+    try {
+      await renderApp("/invite");
+      expect(await screen.findByText("Checking your invite…")).toBeInTheDocument();
+      await checked;
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(screen.queryByLabelText("Username")).not.toBeInTheDocument();
+      answer();
+      expect(await screen.findByRole("link", { name: "Accept with SSO" })).toBeInTheDocument();
+      expect(screen.queryByLabelText("Username")).not.toBeInTheDocument();
+    } finally {
+      answer();
+    }
   });
 });

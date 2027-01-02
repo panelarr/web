@@ -716,6 +716,14 @@ export const operations: MockOperation[] = [
     const invite = d.invites.find((i) => i.token === body.token && Date.parse(i.expires_at) > Date.now());
     if (!invite)
       return problem(404, "invite_invalid", "Invite not valid", "This invite link is unknown, used or expired.");
+    if (invite.role !== "admin" && d.oidc?.password === "admins") {
+      return problem(
+        403,
+        "password_admins_only",
+        "Forbidden",
+        "password sign-in is for admins only: accept this invite with single sign-on",
+      );
+    }
     if (d.users.some((u) => u.username.toLowerCase() === body.username.toLowerCase())) {
       return HttpResponse.json(
         {
