@@ -15,7 +15,8 @@ const FINAL = new Set(["source_failed", "meta_key_rejected"]);
 /**
  * `meta_unavailable` that took this long means the metadata service is too slow (the server waits
  * 30 s for it), and repeating it only triples the wait. One that fails sooner may be a short
- * outage. 5 s leaves room for a slow connection failure and keeps all three tries under 20 s.
+ * outage, so it is repeated. A connection the server gives up on at its own 5 s limit takes just
+ * over this, so it counts as slow.
  */
 const SLOW_MS = 5_000;
 

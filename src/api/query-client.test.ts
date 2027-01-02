@@ -24,9 +24,10 @@ describe("shouldRetry", () => {
     expect(shouldRetry(0, failed("http_502"))).toBe(true);
   });
 
-  it("never repeats meta_unavailable for the extras a page can do without", () => {
+  it("never repeats meta_unavailable for the extras a page can do without, but repeats other 5xx", () => {
     const failed = new ApiError({ status: 503, code: "meta_unavailable", title: "x" });
     expect(shouldRetryOptionalMeta(0, failed)).toBe(false);
+    expect(shouldRetryOptionalMeta(0, err(503))).toBe(true);
   });
 
   it.each([
