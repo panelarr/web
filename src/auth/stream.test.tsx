@@ -66,6 +66,10 @@ describe("a refused event stream", () => {
     ["the server is restarting", () => problem(503, "unavailable", "Unavailable")],
     ["there are too many requests", () => problem(429, "rate_limited", "Too many requests")],
     ["there is no network", () => HttpResponse.error()],
+    [
+      "a proxy wants its own sign-in",
+      () => new HttpResponse("<html>Sign in</html>", { status: 401, headers: { "Content-Type": "text/html" } }),
+    ],
   ])("keeps the page and what was typed when %s", async (_, answer) => {
     const { router } = await renderApp("/settings?tab=profile");
     const name = await screen.findByLabelText("Display name");
@@ -88,6 +92,43 @@ describe("a refused event stream", () => {
     expect(name).toHaveValue(typed);
     expect(document.cookie).toContain("panelarr_csrf");
     expect(asked.length).toBeLessThanOrEqual(1);
+  });
+
+  it("doesn't end a session begun while it was asking who the user is", async () => {
+    const { router } = await renderApp("/settings?tab=profile");
+    await screen.findByRole("heading", { name: "Settings" });
+    await connected();
+
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    let asked = false;
+    server.use(
+      http.get(
+        mockUrl("/me"),
+        async () => {
+          asked = true;
+          await held;
+          return problem(401, "unauthenticated", "Unauthenticated");
+        },
+        { once: true },
+      ),
+    );
+    await refuse();
+    await waitFor(() => expect(asked).toBe(true));
+
+    // Another tab signs in before the old session's answer is there.
+    // biome-ignore lint/suspicious/noDocumentCookie: the server sets this cookie; the test plays the server
+    document.cookie = "panelarr_csrf=token-of-a-new-session; path=/";
+    const answered = countMe();
+    await act(async () => answer());
+    await waitFor(() => expect(answered).toContain(401));
+    // Time for the handler to have left the page, were it going to.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+    expect(router.state.location.pathname).toBe("/settings");
+    expect(document.cookie).toContain("panelarr_csrf=token-of-a-new-session");
   });
 
   it("is not the same as a dropped connection, which the browser restores by itself", async () => {

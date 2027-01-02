@@ -43,6 +43,25 @@ describe("api client", () => {
     expect(seen).toBe("token-of-before");
   });
 
+  it("says signed out only of the session the request was asked in", async () => {
+    const signIn = (token: string) => {
+      // biome-ignore lint/suspicious/noDocumentCookie: the server sets this cookie; the test plays the server
+      document.cookie = `panelarr_csrf=${token}; path=/`;
+    };
+    const code = async (meanwhile?: () => void) => {
+      server.use(
+        http.get(mockUrl("/me"), () => {
+          meanwhile?.();
+          return problem(401, "unauthenticated", "Unauthenticated");
+        }),
+      );
+      return ((await api.GET("/me").catch((error: unknown) => error)) as ApiError).code;
+    };
+    signIn("token-of-before");
+    expect(await code()).toBe("unauthenticated");
+    expect(await code(() => signIn("token-of-now"))).toBe("session_replaced");
+  });
+
   it("throws an ApiError for problem responses", async () => {
     server.use(http.get(mockUrl("/me"), () => problem(401, "unauthenticated", "Unauthenticated")));
     const failure = await api.GET("/me").catch((error: unknown) => error);
