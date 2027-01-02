@@ -820,6 +820,13 @@ describe("a save that failed", () => {
         await Promise.all(saves);
         await close(client);
       });
+
+      it("a page list naming a later place of another device drops the held page", async () => {
+        const { client } = await hang();
+        client.setQueryData(["get", PAGE_LIST, { params: { path: { chapter_id: C } } }], list(place(12, Date.now())));
+        await close(client);
+        expect(at(client)).toBe(12);
+      });
     });
 
     it("gives up an answer that is too long in coming, and the next goes out", async () => {

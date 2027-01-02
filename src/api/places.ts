@@ -172,7 +172,7 @@ export async function savePlace(client: QueryClient, chapterId: string, closing 
   // By the clock that goes on while the device sleeps. One set back says nothing of a held page's age.
   const age = Date.now() - (place.readAt ?? 0);
   const reading = place.unsaved === "fresh" && age < MOMENT_MS && !(place.held && age < 0);
-  const held = closing && place.held && age >= 0 && age < HELD_MS;
+  const held = closing && place.held && age >= 0 && age < HELD_MS && lastPlace(client, chapterId) === place;
   // Another token: someone signed in since, in another tab. Who it is has to be asked, too.
   if ((reading || held) && readCookie(CSRF_COOKIE) === mine.session) await send(client, mine, place, true);
   else if (!closing) await askPlaces(client, place.workId);
