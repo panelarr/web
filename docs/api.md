@@ -101,8 +101,13 @@ message, the code and a copyable request ID.
   progress (`useRun`).
 - **Reconnects.** The server doesn't replay events, so after a reconnect every active query
   refetches, except those marked `meta: MANUAL` (a store's package list, about a megabyte),
-  which reload only when asked or when what they show changed. A refused stream (signed out)
-  is retried with back-off.
+  which reload only when asked or when what they show changed.
+- **Ended sessions and changed rights.** The server ends a stream when its session or rights
+  do; the browser connects again by itself. With new rights the reconnect above reads `/me`
+  anew, and the route guards run again, so a page the user may no longer open is left. Without
+  a session the stream is refused, which an `EventSource` reports without the status: the app
+  retries with back-off and asks `/me` once for each refusal. A `401` there goes to sign-in
+  as any other does; any other answer, or none, changes nothing.
 - **Page lists and the chosen copy.** A chapter's page list is `MANUAL`, but it names one copy,
   and a pin, a priority or a source attached, detached or turned off chooses another. The server
   says so with `work.updated`: `page-lists.ts` then drops that work's lists nobody shows and asks

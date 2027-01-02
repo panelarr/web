@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { delay, HttpResponse, sse } from "msw";
+import { delay, HttpResponse, http, sse } from "msw";
 import type { EventType } from "@/api/event-types";
 import type { components } from "@/api/schema.gen";
 import { CATALOG, coverSvg, summary, withinCeiling, withinLimit } from "./catalog";
@@ -20,7 +20,7 @@ import {
   takeBack,
   waitingMatches,
 } from "./entry-matches";
-import { emit, onMockEvent } from "./events";
+import { emit, endStreams, onMockEvent, onStreamsEnd } from "./events";
 import { compile, ExpressionError, expressionFault, expressionRefused } from "./expressions";
 import { packageKey, packageRetries, sourceKey, sourceRetries, validDelays } from "./image-retries";
 import { importOperations } from "./imports";
@@ -692,6 +692,7 @@ export const operations: MockOperation[] = [
     d.sessionMethod = undefined;
     syncSessionCookie();
     commit();
+    endStreams();
     if (atProvider) {
       const loginPage = new URL("login", document.baseURI).href;
       return json<S["LogoutResult"]>({
@@ -3428,7 +3429,12 @@ type MockEventMap = { message: string; ready: string } & { [K in EventType]: str
 
 /** The event stream, for the browser (tests use a fake EventSource fed by the same events). */
 export function createEventsHandler() {
-  return sse<MockEventMap>(mockUrl("/events"), ({ client, request }) => {
+  // Refused without a session; anyone else falls through to the stream.
+  const refused = http.get(mockUrl("/events"), () => {
+    const user = requireUser();
+    return user instanceof Response ? user : undefined;
+  });
+  const stream = sse<MockEventMap>(mockUrl("/events"), ({ client, request }) => {
     client.send({ event: "ready", data: "{}" });
     const off = onMockEvent((type, data) => {
       if (request.signal.aborted) {
@@ -3441,6 +3447,15 @@ export function createEventsHandler() {
         off(); // the page went away without closing the stream
       }
     });
-    request.signal.addEventListener("abort", () => off());
+    const offEnd = onStreamsEnd(() => {
+      off();
+      offEnd();
+      client.close();
+    });
+    request.signal.addEventListener("abort", () => {
+      off();
+      offEnd();
+    });
   });
+  return [refused, stream];
 }

@@ -26,7 +26,7 @@ export async function startMockWorker(mode: "all" | "drafts"): Promise<void> {
   // of starting the app; the page then moves on by itself.
   if (mode === "all" && answerSsoNavigation()) return new Promise(() => {});
   const handlers = picked.map((operation) => operation.handler);
-  const worker = setupWorker(...(mode === "all" ? [...handlers, createEventsHandler()] : handlers));
+  const worker = setupWorker(...(mode === "all" ? [...handlers, ...createEventsHandler()] : handlers));
   if (mode === "all") {
     // Running jobs move on every second, with live events, as on a real server.
     setInterval(() => {

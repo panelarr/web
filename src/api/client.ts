@@ -2,7 +2,7 @@
 
 import createFetchClient, { type Middleware } from "openapi-fetch";
 import createQueryHooks from "openapi-react-query";
-import { errorFromResponse, networkError } from "./errors";
+import { ApiError, errorFromResponse, networkError } from "./errors";
 import type { paths } from "./schema.gen";
 
 /** The API's base URL, relative to the app's <base href> so a URL base needs no rebuild. */
@@ -37,11 +37,27 @@ export const csrfMiddleware: Middleware = {
   },
 };
 
-/** Turns every failure into an ApiError, so callers and TanStack Query see one shape. */
+/** The session each request was asked in. */
+const askedIn = new WeakMap<Request, string | undefined>();
+
+/**
+ * Turns every failure into an ApiError, so callers and TanStack Query see one shape.
+ * "Signed out" that arrives after somebody has signed in again, in another tab, is about the
+ * session before: it gets another code, so nobody ends the new one over it.
+ */
 export const errorMiddleware: Middleware = {
-  async onResponse({ response }) {
-    if (!response.ok) throw await errorFromResponse(response);
+  onRequest({ request }) {
+    askedIn.set(request, readCookie(CSRF_COOKIE));
     return undefined;
+  },
+  async onResponse({ request, response }) {
+    if (response.ok) return undefined;
+    const error = await errorFromResponse(response);
+    const session = readCookie(CSRF_COOKIE);
+    if (error.code === "unauthenticated" && session !== undefined && session !== askedIn.get(request)) {
+      throw new ApiError({ status: error.status, code: "session_replaced", title: "You've signed in again since" });
+    }
+    throw error;
   },
   onError({ error }) {
     throw networkError(error);
