@@ -5,6 +5,7 @@ import { cleanup, configure } from "@testing-library/react";
 import { toast } from "sonner";
 import { afterAll, afterEach, beforeAll, beforeEach } from "vitest";
 import { apiBaseUrl } from "@/api/client";
+import { forgetPage } from "@/api/person";
 import { resetDb } from "@/mocks/db";
 import { DEFAULT_PREFS, themeStore } from "@/theme/theme";
 import { FakeEventSource } from "./fake-event-source";
@@ -47,6 +48,7 @@ beforeAll(async () => {
 beforeEach(() => {
   resetDb("ready");
   themeStore.setState(() => DEFAULT_PREFS); // module state, shared by every test in a file
+  forgetPage(); // whose the page is, too
 });
 
 afterEach(() => {
