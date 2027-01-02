@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { apiBaseUrl } from "@/api/client";
 import { invite } from "@/mocks/data";
 import { db, MOCK_SETUP_CODE, resetDb } from "@/mocks/db";
+import { problem } from "@/mocks/op";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
 
@@ -33,6 +34,23 @@ describe("asking who the user is", () => {
     await renderApp("/");
     expect(await screen.findByRole("heading", { name: "Create the admin account" })).toBeInTheDocument();
     expect(seen).toEqual([]);
+  });
+});
+
+describe("the sign-in page with a session hint", () => {
+  const hint = () => document.cookie.includes("panelarr_csrf=");
+
+  it.each([
+    { what: "the session is over", status: 401, code: "unauthenticated", kept: false },
+    { what: "the server failed", status: 500, code: "internal", kept: true },
+    { what: "a proxy is down", status: 502, code: "bad_gateway", kept: true },
+  ])("keeps the hint unless $what says the session is gone", async ({ status, code, kept }) => {
+    resetDb("ready");
+    expect(hint()).toBe(true);
+    server.use(http.get(`${apiBaseUrl()}/me`, () => problem(status, code, "No")));
+    await renderApp("/login");
+    expect(await screen.findByRole("heading", { name: "Sign in to Panelarr" })).toBeInTheDocument();
+    expect(hint()).toBe(kept);
   });
 });
 

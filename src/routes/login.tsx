@@ -34,8 +34,9 @@ export const Route = createFileRoute("/login")({
     await context.queryClient.ensureQueryData(authMethodsQuery()).catch(() => undefined);
     // Already signed in: carry on where they were going (only asked when a session is likely).
     if (!hasSessionHint()) return;
-    const me = await context.queryClient.fetchQuery(meQuery()).catch(() => {
-      clearSessionHint();
+    const me = await context.queryClient.fetchQuery(meQuery()).catch((error: unknown) => {
+      // Only when the session is really over: a server fault says nothing about it.
+      if (isApiError(error, "unauthenticated")) clearSessionHint();
       return undefined;
     });
     if (me) throw redirect({ href: safeRedirect(search.redirect) });
