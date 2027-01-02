@@ -44,6 +44,32 @@ describe("settings", () => {
     await waitFor(() => expect(db().passwords.admin).toBe("another-password"));
   });
 
+  const passwordNote = () =>
+    screen.getByText(/Changing it signs out every other session/, { selector: "[data-slot=card-description]" });
+
+  it("says the API keys keep working, with a link to them", async () => {
+    const { router } = await renderApp("/settings?tab=security");
+    await screen.findByRole("heading", { name: "Password" });
+    expect(passwordNote()).toHaveTextContent(
+      "Changing it signs out every other session, but your API keys keep working.",
+    );
+    await userEvent.click(within(passwordNote()).getByRole("link", { name: "API keys" }));
+    await waitFor(() => expect(router.state.location.search).toEqual({ tab: "api-keys" }));
+  });
+
+  it.each([
+    { has: "no keys", expiresAt: null },
+    { has: "only expired keys", expiresAt: "2020-01-01T00:00:00Z" },
+  ])("leaves the keys out once it knows there are $has", async ({ expiresAt }) => {
+    const [key] = db().apiKeys;
+    db().apiKeys = key && expiresAt ? [{ ...key, expires_at: expiresAt }] : [];
+    await renderApp("/settings?tab=api-keys");
+    await screen.findByText(expiresAt ? "expired" : "No API keys");
+    await userEvent.click(screen.getByRole("tab", { name: "Security" }));
+    await screen.findByRole("heading", { name: "Password" });
+    expect(passwordNote()).toHaveTextContent(/^Changing it signs out every other session\.$/);
+  });
+
   it("signs out another session", async () => {
     await renderApp("/settings?tab=security");
     expect(await screen.findByText("This device")).toBeInTheDocument();

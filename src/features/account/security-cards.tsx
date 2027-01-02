@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Loader2, Monitor, Smartphone } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -19,6 +20,9 @@ export function PasswordCard() {
   const queryClient = useQueryClient();
   // Users created by single sign-on have no password until they set a first one.
   const first = useMe().user.has_password === false;
+  // Only what is already loaded (the API keys tab): until then, assume there are keys.
+  const keys = $api.useQuery("get", "/me/api-keys", undefined, { enabled: false }).data?.api_keys;
+  const hasKeys = keys?.some((key) => !key.expires_at || Date.parse(key.expires_at) > Date.now()) ?? true;
   const [mismatch, setMismatch] = useState(false);
   const change = $api.useMutation("post", "/me/password", {
     onSuccess: (_data, _vars) => {
@@ -34,9 +38,19 @@ export function PasswordCard() {
       <CardHeader>
         <CardTitle>Password</CardTitle>
         <CardDescription>
-          {first
-            ? "You sign in with single sign-on and have no password yet. Set one to sign in with it too."
-            : "Changing it signs out every other session."}
+          {first ? (
+            "You sign in with single sign-on and have no password yet. Set one to sign in with it too."
+          ) : hasKeys ? (
+            <>
+              Changing it signs out every other session, but your{" "}
+              <Link to="/settings" search={{ tab: "api-keys" }} className="underline underline-offset-4">
+                API keys
+              </Link>{" "}
+              keep working.
+            </>
+          ) : (
+            "Changing it signs out every other session."
+          )}
         </CardDescription>
       </CardHeader>
       <CardContent>
