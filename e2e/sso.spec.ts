@@ -141,7 +141,7 @@ test.describe("signing in with SSO", () => {
 test.describe("passwords for admins only", () => {
   const noPassword = "Password sign-in is for admins, so this person can't sign in with a password now.";
   const noWayIn =
-    "Password sign-in is for admins, so this person can then no longer sign in until they have a linked login.";
+    "Password sign-in is for admins, so this person can't sign in after this. They need to link a login first.";
 
   test("offers a non-admin's invite only SSO, and says a session ended", async ({ page }) => {
     await page.goto("/invite?mock=sso-admins#token=open-invite-token");

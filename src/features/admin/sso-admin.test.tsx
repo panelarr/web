@@ -3,11 +3,14 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
-import { systemAuthQuery } from "@/auth/sso";
+import { apiBaseUrl } from "@/api/client";
+import { authMethodsQuery } from "@/auth/sso";
 import { db, resetDb } from "@/mocks/db";
-import { ssoUser } from "@/mocks/oidc";
+import { ssoUser, systemAuth } from "@/mocks/oidc";
 import { renderApp } from "@/test/render";
+import { server } from "@/test/server";
 
 const reader = () => db().users.find((u) => u.username === "reader");
 const linkedCard = () =>
@@ -80,14 +83,14 @@ describe("single sign-on in the admin area", () => {
 
   const noPassword = "Password sign-in is for admins, so this person can't sign in with a password now.";
   const noWayIn =
-    "Password sign-in is for admins, so this person can then no longer sign in until they have a linked login.";
+    "Password sign-in is for admins, so this person can't sign in after this. They need to link a login first.";
   const adminsOnly = () => {
     resetDb("sso");
     const oidc = db().oidc;
     if (oidc) oidc.password = "admins";
   };
-  /** The note needs the answer about sign-in: only once it's there does its absence say something. */
-  const signInKnown = (queryClient: QueryClient) => act(() => queryClient.ensureQueryData(systemAuthQuery()));
+  /** The notes need the answer about sign-in: only once it's there does their absence say something. */
+  const signInKnown = (queryClient: QueryClient) => act(() => queryClient.ensureQueryData(authMethodsQuery()));
 
   it("says by a new user's password that it won't sign a non-admin in", async () => {
     adminsOnly();
@@ -104,8 +107,9 @@ describe("single sign-on in the admin area", () => {
     db().identities = [];
     const user = reader();
     if (user) user.role = "admin";
-    await renderApp(`/admin/users/${user?.id}`);
+    const { queryClient } = await renderApp(`/admin/users/${user?.id}`);
     const role = await screen.findByLabelText("Role");
+    await signInKnown(queryClient);
     expect(screen.queryByText(noPassword)).not.toBeInTheDocument();
     expect(screen.queryByText(noWayIn)).not.toBeInTheDocument();
 
@@ -115,6 +119,17 @@ describe("single sign-on in the admin area", () => {
     // Saved: a user now, so the password card says it too.
     expect(await screen.findByText(noPassword)).toBeInTheDocument();
     expect(screen.queryByText(noWayIn)).not.toBeInTheDocument();
+  });
+
+  it("says nothing by an admin's password, since an admin can still sign in with one", async () => {
+    adminsOnly();
+    db().identities = [];
+    const user = reader();
+    if (user) user.role = "admin";
+    const { queryClient } = await renderApp(`/admin/users/${user?.id}`);
+    await screen.findByRole("heading", { name: "Permissions" });
+    await signInKnown(queryClient);
+    expect(screen.queryByText(noPassword)).not.toBeInTheDocument();
   });
 
   it("says neither for somebody with a linked login", async () => {
@@ -129,6 +144,28 @@ describe("single sign-on in the admin area", () => {
     await waitFor(() => expect(reader()?.role).toBe("user"));
     await screen.findByText("Account saved.");
     expect(screen.queryByText(noPassword)).not.toBeInTheDocument();
+  });
+
+  it("doesn't wait for the identity provider before it says so", async () => {
+    adminsOnly();
+    let answer!: () => void;
+    const silent = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    server.use(
+      http.get(`${apiBaseUrl()}/system/auth`, async () => {
+        await silent;
+        return HttpResponse.json(systemAuth(db()));
+      }),
+    );
+    try {
+      await renderApp("/admin/users");
+      await userEvent.click(await screen.findByRole("button", { name: "Add user" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(await within(dialog).findByText(noPassword)).toBeInTheDocument();
+    } finally {
+      answer();
+    }
   });
 
   it.each(["sso", "ready"] as const)("says nothing with passwords for everybody (%s)", async (scenario) => {

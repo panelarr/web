@@ -149,7 +149,7 @@ function AccountCard({ user, self }: { user: User; self: boolean }) {
           </Field>
           {user.role === "admin" && role !== "admin" && user.sso === false ? (
             <AdminsOnlyPasswordNote>
-              Password sign-in is for admins, so this person can then no longer sign in until they have a linked login.
+              Password sign-in is for admins, so this person can't sign in after this. They need to link a login first.
             </AdminsOnlyPasswordNote>
           ) : null}
           <div className="flex items-start justify-between gap-4">

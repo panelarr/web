@@ -47,10 +47,11 @@ an admin, so such an invite page offers only **Accept with SSO**.
 
 ## Passwords for admins only, in the admin area
 
-While `GET /system/auth` says `password: admins`, one sentence by the action tells an admin when
+While `GET /auth/methods` says `password: admins`, one sentence by the action tells an admin when
 it leaves somebody without a way in: under the role of a new user who isn't an admin, by the
 password of a user who isn't an admin and has no linked login, and when taking the admin role
-from a user without one.
+from a user without one. That last sentence asks the admin to have the person link a login first,
+because once they aren't an admin they can't link one.
 
 ## Linked logins
 
