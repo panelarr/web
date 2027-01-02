@@ -4,6 +4,7 @@ import type { Query, QueryClient } from "@tanstack/react-query";
 import type { LibraryEntry } from "@/features/catalog/library-index";
 import { LIBRARY_INDEX_KEY } from "@/features/catalog/library-index";
 import { applyRunEvent } from "@/features/updates/run-events";
+import { api } from "./client";
 import type {
   EventMap,
   EventType,
@@ -195,6 +196,7 @@ const MIN_RETRY_MS = 1_000;
 const MAX_RETRY_MS = 60_000;
 /** Invalidations are batched: a burst of events refetches once. */
 const BATCH_MS = 500;
+const SESSION_CHECK = ["session-check"] as const;
 
 /**
  * Queries that only reload when asked (`meta: { manual: true }`): big lists such as a store's
@@ -259,8 +261,10 @@ export class EventStream {
     for (const type of types) this.register(type);
     source.onerror = () => {
       // The browser reconnects by itself unless the server refused the stream (an HTTP
-      // error, e.g. signed out): then back off and try again.
-      if (source.readyState === EventSource.CLOSED) this.scheduleRetry();
+      // error, e.g. signed out): then find out why, back off and try again.
+      if (source.readyState !== EventSource.CLOSED) return;
+      this.scheduleRetry();
+      this.checkSession();
     };
   }
 
@@ -388,6 +392,23 @@ export class EventStream {
     if (this.registered.has(type) || !this.source) return;
     this.registered.add(type);
     this.source.addEventListener(type, (event) => this.dispatch(type, (event as MessageEvent<string>).data));
+  }
+
+  /**
+   * An `EventSource` doesn't say why it was refused, and the session may be over. Asks who the
+   * user is, as a query so that "signed out" is handled as for any other (under its own key:
+   * the handler leaves `/me` to the routes). Every other answer, or none, changes nothing.
+   */
+  private checkSession(): void {
+    void this.queryClient
+      .fetchQuery({
+        queryKey: SESSION_CHECK,
+        queryFn: async ({ signal }) => (await api.GET("/me", { signal })).data ?? null,
+        retry: false,
+        staleTime: 0,
+        gcTime: 0,
+      })
+      .catch(() => {});
   }
 
   private scheduleRetry(): void {

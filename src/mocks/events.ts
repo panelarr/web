@@ -15,3 +15,15 @@ export function onMockEvent(listener: Listener): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
+
+const streams = new Set<() => void>();
+
+/** Ends every open mock event stream, as the server does when a session ends. */
+export function endStreams(): void {
+  for (const end of streams) end();
+}
+
+export function onStreamsEnd(end: () => void): () => void {
+  streams.add(end);
+  return () => streams.delete(end);
+}

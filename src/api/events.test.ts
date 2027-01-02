@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { QueryClient } from "@tanstack/react-query";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it, vi } from "vitest";
+import { mockUrl } from "@/mocks/op";
+import { FakeEventSource } from "@/test/fake-event-source";
+import { server } from "@/test/server";
 import { EventStream } from "./events";
 
 function setup() {
@@ -178,5 +182,40 @@ describe("EventStream", () => {
     stream.dispatch("something.else", "{}");
     stream.flush();
     expect(stale()).toEqual([]);
+  });
+});
+
+describe("EventStream, refused while the server is away", () => {
+  it("asks once for each refusal, and refusals come ever further apart", async () => {
+    let asked = 0;
+    server.use(http.get(mockUrl("/me"), () => new HttpResponse(null, { status: 503 })));
+    server.events.on("response:mocked", () => asked++);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { stream } = setup();
+    FakeEventSource.open.clear(); // left open by the tests above
+    try {
+      stream.start();
+      const refuse = () => {
+        const [source] = FakeEventSource.open;
+        expect(source).toBeDefined();
+        source?.refuse();
+      };
+      let refusals = 0;
+      for (const pause of [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000]) {
+        refuse();
+        refusals++;
+        // Not `vi.waitFor`: it moves the faked clock on while it waits.
+        while (asked < refusals) await new Promise((resolve) => setImmediate(resolve));
+        // Without awaiting, so the next stream is refused before it ever gets ready.
+        vi.advanceTimersByTime(pause - 100);
+        expect(FakeEventSource.open.size).toBe(0);
+        vi.advanceTimersByTime(100);
+        expect(FakeEventSource.open.size).toBe(1);
+        expect(asked).toBe(refusals);
+      }
+    } finally {
+      stream.stop();
+      vi.useRealTimers();
+    }
   });
 });
