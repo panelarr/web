@@ -138,6 +138,62 @@ test.describe("signing in with SSO", () => {
   });
 });
 
+test.describe("passwords for admins only", () => {
+  const noPassword = "Password sign-in is for admins, so this person can't sign in with a password now.";
+  const noWayIn =
+    "Password sign-in is for admins, so this person can't sign in after this. They need to link a login first.";
+
+  test("offers a non-admin's invite only SSO, and says a session ended", async ({ page }) => {
+    await page.goto("/invite?mock=sso-admins#token=open-invite-token");
+    await expect(page.getByRole("link", { name: "Accept with SSO" })).toBeVisible();
+    await expect(page.getByLabel("Username")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Create account" })).toHaveCount(0);
+    await noSidewaysScroll(page, "the SSO-only invite page");
+
+    await page.goto("/login?expired=true");
+    await expect(page.getByText("Your session ended. Sign in again to continue.")).toBeVisible();
+    await expect(page.getByLabel("Username")).toHaveCount(0);
+    await noSidewaysScroll(page, "the folded login page after a session ended");
+  });
+
+  test("tells an admin when a password won't let somebody in", async ({ page }) => {
+    await page.goto("/login?mock=sso-admins");
+    await page.getByRole("button", { name: "Use a password" }).click();
+    await page.getByLabel("Username").fill("admin");
+    await page.getByLabel("Password").fill("password123");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
+
+    await page.goto("/admin/users");
+    const dialog = page.getByRole("dialog");
+    const add = async (username: string, role: "user" | "admin") => {
+      await page.getByRole("button", { name: "Add user" }).click();
+      await dialog.getByLabel("Username").fill(username);
+      await dialog.getByLabel("Password", { exact: true }).fill("a-good-password");
+      await dialog.getByLabel("Repeat the password").fill("a-good-password");
+      await dialog.getByLabel("Role").selectOption(role);
+      await expect(dialog.getByText(noPassword)).toHaveCount(role === "user" ? 1 : 0);
+      await noSidewaysScroll(page, "the Add user dialog");
+      await dialog.getByRole("button", { name: "Add user" }).click();
+      await expect(dialog).toHaveCount(0);
+    };
+    await add("sam", "user");
+    await add("alex", "admin");
+
+    await page.getByRole("link", { name: / sam / }).click();
+    await expect(page.getByText(noPassword)).toBeVisible();
+    await noSidewaysScroll(page, "a user's page with the password note");
+
+    await page.goto("/admin/users");
+    await page.getByRole("link", { name: / alex / }).click();
+    await expect(page.getByRole("heading", { name: "Permissions" })).toBeVisible();
+    await expect(page.getByText(noPassword)).toHaveCount(0);
+    await page.getByLabel("Role").selectOption("user");
+    await expect(page.getByText(noWayIn)).toBeVisible();
+    await noSidewaysScroll(page, "a user's page with the demotion note");
+  });
+});
+
 test.describe("linked logins", () => {
   test("link a login, sign in with it, sign out at the provider, and unlink it", async ({ page, isMobile }) => {
     await page.goto("/settings?tab=security&mock=sso");

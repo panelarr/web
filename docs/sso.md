@@ -13,6 +13,10 @@ The login page is built from `GET /auth/methods`, asked before the page shows:
 - `password: admins`: the password form is behind **Use a password**, which says that password
   sign-in is for admins.
 
+When the session ended, the page says so, whether the form shows or is folded away. The app
+forgets its session hint only when the server answers that the session is gone, not when it
+fails.
+
 The button is a plain link to `GET /api/v1/auth/oidc/start?return_to=<page>`: a browser
 navigation, not an API call, because the server sends the browser on to the provider.
 `return_to` is the page the visitor was going to, as a path on the server (under the URL base
@@ -37,6 +41,17 @@ navigates to `start?invite=<token>`; the server creates the account with the inv
 permissions and links the login. With admin groups configured, the provider's groups decide the
 role at every sign-in, so an admin invite accepted by someone outside them creates a user. The
 invite dialog warns about that when the admin role is picked (from `GET /system/auth`).
+
+With `password: admins`, the server refuses a username and password on an invite for anyone but
+an admin, so such an invite page offers only **Accept with SSO**.
+
+## Passwords for admins only, in the admin area
+
+While `GET /auth/methods` says `password: admins`, one sentence by the action tells an admin when
+it leaves somebody without a way in: under the role of a new user who isn't an admin, by the
+password of a user who isn't an admin and has no linked login, and when taking the admin role
+from a user without one. That last sentence asks the admin to have the person link a login first,
+because once they aren't an admin they can't link one.
 
 ## Linked logins
 

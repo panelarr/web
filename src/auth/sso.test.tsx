@@ -2,10 +2,13 @@
 
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { invite } from "@/mocks/data";
 import { db, resetDb } from "@/mocks/db";
+import { mockUrl, problem } from "@/mocks/op";
 import { renderApp } from "@/test/render";
+import { server } from "@/test/server";
 import { browser, ssoErrorMessage, ssoErrorParam } from "./sso";
 
 afterEach(() => {
@@ -112,6 +115,35 @@ describe("the login page", () => {
   });
 });
 
+describe("a session that ended", () => {
+  const ended = "Your session ended. Sign in again to continue.";
+
+  it("is said while the password form is folded away, and once it's open", async () => {
+    resetDb("sso-admins");
+    await renderApp("/login?expired=true");
+    expect(await screen.findByText(ended)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Username")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Use a password" }));
+    expect(screen.getByLabelText("Username")).toBeInTheDocument();
+    expect(screen.getAllByText(ended)).toHaveLength(1);
+  });
+
+  it.each(["signed-out", "sso-signed-out"] as const)("is said once with the form showing (%s)", async (scenario) => {
+    resetDb(scenario);
+    await renderApp("/login?expired=true");
+    expect(await screen.findByLabelText("Username")).toBeInTheDocument();
+    expect(screen.getAllByText(ended)).toHaveLength(1);
+  });
+
+  it("isn't said to a visitor whose session didn't end", async () => {
+    resetDb("sso-admins");
+    await renderApp("/login");
+    expect(await screen.findByRole("button", { name: "Use a password" })).toBeInTheDocument();
+    expect(screen.queryByText(ended)).not.toBeInTheDocument();
+  });
+});
+
 describe("invites with single sign-on", () => {
   it("offer Accept with SSO next to choosing a password", async () => {
     resetDb("sso-signed-out");
@@ -133,6 +165,42 @@ describe("invites with single sign-on", () => {
     await renderApp("/invite");
     expect(await screen.findByRole("button", { name: "Create account" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Accept with SSO" })).not.toBeInTheDocument();
+  });
+
+  it("offer only Accept with SSO to a non-admin when passwords are for admins", async () => {
+    resetDb("sso-admins");
+    db().invites.push({ ...invite, token: "sso-invite-token" });
+    window.location.hash = "#token=sso-invite-token";
+    await renderApp("/invite");
+    expect(await screen.findByRole("link", { name: "Accept with SSO" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Username")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create account" })).not.toBeInTheDocument();
+    expect(screen.queryByText("or choose a username and password")).not.toBeInTheDocument();
+  });
+
+  it("still offer an admin a password when passwords are for admins", async () => {
+    resetDb("sso-admins");
+    db().invites.push({ ...invite, role: "admin", token: "admin-invite-token" });
+    window.location.hash = "#token=admin-invite-token";
+    await renderApp("/invite");
+    expect(await screen.findByRole("link", { name: "Accept with SSO" })).toBeInTheDocument();
+    expect(screen.getByText("or choose a username and password")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create account" })).toBeInTheDocument();
+  });
+
+  it("show the server's refusal when the app couldn't tell that passwords are for admins", async () => {
+    resetDb("sso-admins");
+    server.use(http.get(mockUrl("/auth/methods"), () => problem(500, "internal", "Server error")));
+    db().invites.push({ ...invite, token: "sso-invite-token" });
+    window.location.hash = "#token=sso-invite-token";
+    await renderApp("/invite");
+    await userEvent.type(await screen.findByLabelText("Username"), "newcomer");
+    await userEvent.type(screen.getByLabelText("Password"), "a-good-password");
+    await userEvent.type(screen.getByLabelText("Repeat the password"), "a-good-password");
+    await userEvent.click(screen.getByRole("button", { name: "Create account" }));
+    expect(
+      await screen.findByText("password sign-in is for admins only: accept this invite with single sign-on"),
+    ).toBeInTheDocument();
   });
 });
 

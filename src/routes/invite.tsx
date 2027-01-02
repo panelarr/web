@@ -22,6 +22,7 @@ function InvitePage() {
   // Read once: the fragment isn't part of the router's state.
   const [token] = useState(() => tokenFromHash(window.location.hash));
   const check = $api.useQuery("post", "/auth/invites/check", { body: { token: token ?? "" } }, { enabled: !!token });
+  const methods = useQuery(authMethodsQuery());
 
   if (!token || isApiError(check.error, "invite_invalid")) {
     return (
@@ -43,21 +44,26 @@ function InvitePage() {
       </AuthLayout>
     );
   }
-  if (!check.data) {
+  // How people sign in is waited for too, so that the form doesn't show and then go.
+  if (!check.data || methods.isPending) {
     return (
       <AuthLayout title="Join Panelarr">
         <Loading label="Checking your invite…" />
       </AuthLayout>
     );
   }
+  const sso = !!methods.data?.oidc;
+  // The server refuses a username and password here: only single sign-on can make this account.
+  const ssoOnly = sso && methods.data?.password === "admins" && check.data.role !== "admin";
   return (
     <AuthLayout
       title="Join Panelarr"
       description={`You're invited${check.data.role === "admin" ? " as an admin" : ""}. The invite is valid until ${formatDateTime(check.data.expires_at)}.`}
     >
       <div className="grid gap-6">
-        <AcceptWithSso token={token} />
-        <AcceptForm token={token} />
+        {sso ? <AcceptWithSso token={token} /> : null}
+        {sso && !ssoOnly ? <OrChooseDivider /> : null}
+        {ssoOnly ? null : <AcceptForm token={token} />}
       </div>
     </AuthLayout>
   );
@@ -68,23 +74,24 @@ function InvitePage() {
  * server creates the account with the invite's role and permissions and links that login.
  */
 function AcceptWithSso({ token }: { token: string }) {
-  const methods = useQuery(authMethodsQuery());
-  if (!methods.data?.oidc) return null;
   return (
-    <>
-      <Button asChild size="lg">
-        {/* A navigation: the server sends the browser on to the identity provider. */}
-        <a href={ssoStartUrl({ invite: token })}>
-          <KeyRound aria-hidden />
-          Accept with SSO
-        </a>
-      </Button>
-      <div className="flex items-center gap-3 text-xs text-muted-foreground">
-        <span className="h-px flex-1 bg-border" aria-hidden />
-        or choose a username and password
-        <span className="h-px flex-1 bg-border" aria-hidden />
-      </div>
-    </>
+    <Button asChild size="lg">
+      {/* A navigation: the server sends the browser on to the identity provider. */}
+      <a href={ssoStartUrl({ invite: token })}>
+        <KeyRound aria-hidden />
+        Accept with SSO
+      </a>
+    </Button>
+  );
+}
+
+function OrChooseDivider() {
+  return (
+    <div className="flex items-center gap-3 text-xs text-muted-foreground">
+      <span className="h-px flex-1 bg-border" aria-hidden />
+      or choose a username and password
+      <span className="h-px flex-1 bg-border" aria-hidden />
+    </div>
   );
 }
 
