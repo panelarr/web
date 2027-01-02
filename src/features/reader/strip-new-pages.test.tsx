@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // A downloaded chapter's file can be replaced by one with as many pages: the copy and the page
-// count stay, only the page addresses say so. The long strip has to follow them.
+// count stay, only the page addresses say so. The long strip has to follow them, but not when a
+// chapter read from its source is downloaded for the first time.
 import { act, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { chapterPagesOptions } from "@/features/reader/strip-viewer";
 import { unifiedChapters } from "@/mocks/chapters";
 import { db } from "@/mocks/db";
 import { emit } from "@/mocks/events";
@@ -56,6 +58,8 @@ const replaceFile = (chapterId: string, fileId: string) => {
 };
 const address = (chapterId: string, page: number, fileId: string) =>
   expect.stringMatching(new RegExp(`/chapters/${chapterId}/pages/${page}\\?file=${fileId}$`));
+const fromSource = (chapterId: string, page: number) =>
+  expect.stringMatching(new RegExp(`/chapters/${chapterId}/pages/${page}\\?copy=`));
 const firstPage = () => screen.getByRole("img", { name: "Page 1" }).getAttribute("src");
 
 describe("a long strip whose chapter's file was replaced", () => {
@@ -72,13 +76,32 @@ describe("a long strip whose chapter's file was replaced", () => {
     expect(loaded).toContainEqual(address(first.id, 0, "replaced"));
   });
 
-  it("takes the new pages of a chapter loaded below", async () => {
+  it.each(["opened", "loaded below"])("takes the new pages of the chapter %s", async (which) => {
     const { work, first, second } = ctx;
-    await renderApp(`/read/${first.id}?page=last`);
+    const { queryClient } = await renderApp(`/read/${first.id}?page=last`);
     await waitFor(() => expect(loaded).toContainEqual(address(second.id, 0, second.id)));
+    const { id } = which === "opened" ? first : second;
+    // The page on screen: the opened chapter's last, or the first of the one below it.
+    const list = queryClient.getQueryData<{ pages: unknown[] }>(chapterPagesOptions(first.id).queryKey);
+    const page = which === "opened" ? (list?.pages.length ?? 0) - 1 : 0;
+    replaceFile(id, "replaced");
+    // All the server says of a replaced file.
+    act(() => emit("chapter.downloaded", { work_id: work.id, chapter_id: id }));
+    await waitFor(() => expect(loaded).toContainEqual(address(id, page, "replaced")));
+  });
+
+  it("asks again for a chapter below whose file was replaced after it was left", async () => {
+    const { work, first, second } = ctx;
+    const { router } = await renderApp(`/read/${first.id}?page=last`);
+    await waitFor(() => expect(loaded).toContainEqual(address(second.id, 0, second.id)));
+    await act(async () => router.history.push("/"));
+    await waitFor(() => expect(screen.queryByTestId("strip-viewer")).not.toBeInTheDocument());
     replaceFile(second.id, "replaced");
-    act(() => emit("work.updated", { work_id: work.id }));
+    act(() => emit("chapter.downloaded", { work_id: work.id, chapter_id: second.id }));
+    loaded = [];
+    await act(async () => router.history.push(`/read/${first.id}?page=last`));
     await waitFor(() => expect(loaded).toContainEqual(address(second.id, 0, "replaced")));
+    expect(loaded).not.toContainEqual(address(second.id, 0, second.id));
   });
 
   it("loads nothing again when the lists come back with the same addresses", async () => {
@@ -94,5 +117,28 @@ describe("a long strip whose chapter's file was replaced", () => {
     await waitFor(() => expect(asked()).toEqual(before.asked.map((count) => count + 1)));
     expect(screen.getByTestId("strip-viewer")).toBe(strip);
     expect(loaded).toEqual(before.loaded);
+  });
+});
+
+describe("a long strip whose chapter is downloaded for the first time", () => {
+  it.each(["opened", "loaded below"])("keeps the pages of the chapter %s", async (which) => {
+    const { work, first, second } = ctx;
+    db().downloaded = [];
+    const { queryClient } = await renderApp(`/read/${first.id}?page=last`);
+    await waitFor(() => expect(loaded).toContainEqual(fromSource(second.id, 0)));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    const strip = screen.getByTestId("strip-viewer");
+    const before = [...loaded];
+    const { id } = which === "opened" ? first : second;
+    db().downloaded.push(id);
+    act(() => emit("chapter.downloaded", { work_id: work.id, chapter_id: id }));
+    // Anything that has the lists asked for again then brings the file's addresses.
+    act(() => emit("work.updated", { work_id: work.id }));
+    await waitFor(() =>
+      expect(queryClient.getQueryData<{ origin: string }>(chapterPagesOptions(id).queryKey)?.origin).toBe("file"),
+    );
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(screen.getByTestId("strip-viewer")).toBe(strip);
+    expect(loaded).toEqual(before);
   });
 });

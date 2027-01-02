@@ -14,12 +14,28 @@ export const PAGE_LIST = "/chapters/{chapter_id}/pages";
  * the new copy where it is.
  */
 export function refreshPageLists(client: QueryClient, workId?: string): void {
-  const affected = (query: Query) => {
+  refresh(client, (query) => {
     if (query.queryKey[1] !== PAGE_LIST) return false;
     // One still on its way may be of any work.
     const data = query.state.data as { work_id: string } | undefined;
     return !workId || !data || data.work_id === workId;
-  };
+  });
+}
+
+/**
+ * The same for the lists of one chapter that show its downloaded file, which was downloaded again:
+ * a new file has new addresses. Lists read from a source stay: a first download holds the same
+ * pages, and asking would only change the addresses of what is being read.
+ */
+export function refreshFileList(client: QueryClient, chapterId: string | undefined): void {
+  refresh(client, (query) => {
+    if (query.queryKey[1] !== PAGE_LIST) return false;
+    const data = query.state.data as components["schemas"]["ChapterPages"] | undefined;
+    return data?.origin === "file" && data.chapter.id === chapterId;
+  });
+}
+
+function refresh(client: QueryClient, affected: (query: Query) => boolean): void {
   client.removeQueries({ predicate: (query) => affected(query) && query.getObserversCount() === 0 });
   void client.invalidateQueries({ type: "active", predicate: affected });
 }
@@ -40,15 +56,18 @@ export function pageUrls(list: components["schemas"]["ChapterPages"]): string[] 
 }
 
 /**
- * Whether two lists of a chapter show the same images: the same copy, at the same addresses. A
- * replaced file can have as many pages as the one before it, and only its addresses say so.
+ * Whether a newer list of a chapter shows the same images as the one on screen: the same copy, as
+ * many pages, at the same addresses. A replaced file can have as many pages as the one before it,
+ * and only its addresses say so. A first download changes them too, from the source's to the
+ * file's, but the file holds the pages that were being read, so they count as the same.
  */
-export function samePages(a: components["schemas"]["ChapterPages"], b: components["schemas"]["ChapterPages"]): boolean {
-  return (
-    a.variant.id === b.variant.id &&
-    a.pages.length === b.pages.length &&
-    a.pages.every((page, i) => page.url === b.pages[i]?.url)
-  );
+export function samePages(
+  shown: components["schemas"]["ChapterPages"],
+  newer: components["schemas"]["ChapterPages"],
+): boolean {
+  if (shown.variant.id !== newer.variant.id || shown.pages.length !== newer.pages.length) return false;
+  if (shown.origin === "source" && newer.origin === "file") return true;
+  return shown.pages.every((page, i) => page.url === newer.pages[i]?.url);
 }
 
 /** The same place in a copy with another number of pages: as far through it, or the start or end screen. */

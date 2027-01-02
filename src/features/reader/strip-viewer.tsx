@@ -106,7 +106,10 @@ export function StripViewer({
     if (!shown) return;
     if (!samePages(shown, first)) onStale();
     else if (shown.work_id !== first.work_id)
-      setSegments((prev) => prev.map((s) => (s.chapter.id === first.chapter.id ? first : s)));
+      setSegments((prev) =>
+        // The pages stay those on screen: after a first download the newer list has other addresses.
+        prev.map((s) => (s.chapter.id === first.chapter.id ? { ...first, origin: s.origin, pages: s.pages } : s)),
+      );
   }, [first, segments, onStale]);
   // The other chapters' lists stay watched, as the route watches the one being read: a changed
   // source reaches them too.
@@ -117,7 +120,7 @@ export function StripViewer({
   });
   const stale = lists.some(({ data }, i) => {
     const shown = others[i];
-    return !!data && !!shown && !samePages(data, shown);
+    return !!data && !!shown && !samePages(shown, data);
   });
   useEffect(() => {
     if (stale) onStale();
