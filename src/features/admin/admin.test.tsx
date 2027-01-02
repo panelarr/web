@@ -162,6 +162,28 @@ describe("a user's page", () => {
     await waitFor(() => expect(db().passwords.reader).toBe("fresh-password"));
   });
 
+  it.each([
+    {
+      who: "another user",
+      index: 1,
+      disabled: false,
+      says: "Sets a new password and signs them out everywhere. Their API keys keep working until the account is disabled.",
+    },
+    {
+      who: "yourself",
+      index: 0,
+      disabled: false,
+      says: "Sets a new password and signs them out everywhere. Their API keys keep working.",
+    },
+    { who: "a disabled user", index: 1, disabled: true, says: "Sets a new password and signs them out everywhere." },
+  ])("says what a password reset leaves working for $who", async ({ index, disabled, says }) => {
+    const user = db().users[index];
+    if (user) user.disabled = disabled;
+    await renderApp(`/admin/users/${user?.id}`);
+    await screen.findByLabelText("New password");
+    expect(screen.getByText(/signs them out everywhere/)).toHaveTextContent(says);
+  });
+
   it("deletes a user after confirming", async () => {
     const { router } = await renderApp(`/admin/users/${reader()?.id}`);
     await userEvent.click(await screen.findByRole("button", { name: "Delete" }));
