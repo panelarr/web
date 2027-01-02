@@ -2501,10 +2501,13 @@ export const operations: MockOperation[] = [
     const wanted = variantId ?? held;
     const variant = variants.find((v) => v.id === wanted) ?? chapter.chosen ?? variants[0];
     if (!variant) return problem(404, "no_copy", "No copy", "No source you may use has this chapter.");
-    // As the server does: the copy read is given as the chosen one, and page addresses name it when
-    // it was asked for by name or isn't the chosen one. A named copy is read from its source.
+    // As the server does: the copy read is given as the chosen one, and page addresses name what
+    // they show: the file, a copy asked for by name (read from its source), or the copy picked.
     const origin = chapter.downloaded && !variantId ? "file" : "source";
-    const named = origin === "source" && (variantId !== null || chapter.chosen?.id !== variant.id);
+    const shown =
+      origin === "file"
+        ? `file=${db().fileIds?.[chapter.id] ?? chapter.id}`
+        : `${variantId ? "variant_id" : "copy"}=${variant.id}`;
     const progress = db().progress[user.id]?.[chapter.id];
     const prev = list[index - 1]?.chapter.id;
     const next = list[index + 1]?.chapter.id;
@@ -2515,7 +2518,7 @@ export const operations: MockOperation[] = [
       origin,
       pages: Array.from({ length: pageCount(chapter, variant.source_id) }, (_, i) => ({
         index: i,
-        url: `/api/v1/chapters/${chapter.id}/pages/${i}${named ? `?variant_id=${variant.id}` : ""}`,
+        url: `/api/v1/chapters/${chapter.id}/pages/${i}?${shown}`,
       })),
       ...(prev ? { prev_chapter_id: prev } : {}),
       ...(next ? { next_chapter_id: next } : {}),
@@ -2545,7 +2548,9 @@ export const operations: MockOperation[] = [
     }
     const slow = db().slowPages === true;
     if (slow) await delay(100 + Math.floor(Math.random() * 1400));
-    const asked = new URL(request.url).searchParams.get("variant_id");
+    const query = new URL(request.url).searchParams;
+    const held = query.has("file") ? db().fileCopies?.[chapter.id] : undefined;
+    const asked = query.get("variant_id") ?? query.get("copy") ?? held;
     const source =
       found.list[found.index]?.variants.find((v) => v.id === asked)?.source_name ?? chapter.chosen?.source_name;
     return new HttpResponse(pageSvg(chapter, Number(params.index), strip, slow, source), {

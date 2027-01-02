@@ -25,15 +25,29 @@ export function refreshPageLists(client: QueryClient, workId?: string): void {
 }
 
 /**
- * The page image addresses of a list, naming the copy they are of. The server leaves the chosen
- * copy out, so its addresses stay the same when another is chosen, and the browser would go on
- * showing the old images it kept. A downloaded file is served whichever copy is named, as long as
- * the name isn't `variant_id`, which asks for the source's.
+ * The page image addresses of a list, naming the copy they are of. The server's say what they show
+ * (`file`, `copy` or `variant_id`) and are left as given: a `copy` may be replaced once it has
+ * gone, which a `variant_id` added to it would forbid. A bare address, as an older server gave
+ * for the chosen copy, stays the same when another is chosen, and the browser would go on showing
+ * the old images it kept: it gets the name. A downloaded file is served whichever copy is named,
+ * as long as the name isn't `variant_id`, which asks for the source's.
  */
 export function pageUrls(list: components["schemas"]["ChapterPages"]): string[] {
   const name = list.origin === "source" ? "variant_id" : "copy";
   return list.pages.map(({ url }) =>
-    url.includes("variant_id=") ? url : `${url}${url.includes("?") ? "&" : "?"}${name}=${list.variant.id}`,
+    /[?&](variant_id|copy|file)=/.test(url) ? url : `${url}${url.includes("?") ? "&" : "?"}${name}=${list.variant.id}`,
+  );
+}
+
+/**
+ * Whether two lists of a chapter show the same images: the same copy, at the same addresses. A
+ * replaced file can have as many pages as the one before it, and only its addresses say so.
+ */
+export function samePages(a: components["schemas"]["ChapterPages"], b: components["schemas"]["ChapterPages"]): boolean {
+  return (
+    a.variant.id === b.variant.id &&
+    a.pages.length === b.pages.length &&
+    a.pages.every((page, i) => page.url === b.pages[i]?.url)
   );
 }
 

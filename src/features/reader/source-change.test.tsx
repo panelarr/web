@@ -152,7 +152,7 @@ describe("a changed source is used at once", () => {
     // Halfway stays halfway in a copy of twice the pages.
     await shows("Page 11 of 24");
     const image = screen.getByRole("img", { name: "Page 11" });
-    expect(image.getAttribute("src")).toContain(`variant_id=${ctx.other.id}`);
+    expect(image.getAttribute("src")).toContain(`copy=${ctx.other.id}`);
     delete db().pins[ctx.work.id];
     emit("work.updated", { work_id: ctx.work.id });
     await shows("Page 6 of 12");

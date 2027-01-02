@@ -5,7 +5,7 @@ import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { $api } from "@/api/client";
 import { MANUAL } from "@/api/events";
-import { pageUrls } from "@/api/page-lists";
+import { pageUrls, samePages } from "@/api/page-lists";
 import type { components } from "@/api/schema.gen";
 import { serverUrl } from "@/lib/server-url";
 import { PageImage } from "./page-image";
@@ -83,7 +83,7 @@ export function StripViewer({
   onPageSize?: (chapterId: string, page: number, size: Size) => void;
   /** A scroll asked for from outside: a page of the current chapter, or a screen forward or back. */
   scroll?: { to: number | "forward" | "back"; id: number } | undefined;
-  /** Another chapter in the strip is read from another copy now: it has to be built again. */
+  /** A chapter in the strip has other page images now: it has to be built again. */
   onStale: () => void;
   /** The first chapter's copy was asked for by name: it stays, whatever is chosen. */
   named?: boolean;
@@ -98,14 +98,16 @@ export function StripViewer({
   }, [takeFocus]);
   const gap = settings.mode === "webtoon" ? 0 : settings.pageGap;
   const [segments, setSegments] = useState<ChapterPages[]>([first]);
-  // Its work was joined with another while open: the chapter has a new work and neighbours.
+  // A newer list of the chapter being read. With other page images (a replaced file) the strip is
+  // built again. With the same ones and another work (joined while open), the chapter only learns
+  // its work and neighbours, in place.
   useEffect(() => {
-    setSegments((prev) =>
-      prev.some((s) => s.chapter.id === first.chapter.id && s.work_id !== first.work_id)
-        ? prev.map((s) => (s.chapter.id === first.chapter.id ? first : s))
-        : prev,
-    );
-  }, [first]);
+    const shown = segments.find((s) => s.chapter.id === first.chapter.id);
+    if (!shown) return;
+    if (!samePages(shown, first)) onStale();
+    else if (shown.work_id !== first.work_id)
+      setSegments((prev) => prev.map((s) => (s.chapter.id === first.chapter.id ? first : s)));
+  }, [first, segments, onStale]);
   // The other chapters' lists stay watched, as the route watches the one being read: a changed
   // source reaches them too.
   const [kept] = useState(() => (named ? first.chapter.id : undefined));
@@ -115,7 +117,7 @@ export function StripViewer({
   });
   const stale = lists.some(({ data }, i) => {
     const shown = others[i];
-    return !!data && !!shown && (data.variant.id !== shown.variant.id || data.pages.length !== shown.pages.length);
+    return !!data && !!shown && !samePages(data, shown);
   });
   useEffect(() => {
     if (stale) onStale();

@@ -11,14 +11,22 @@ const list = (origin: List["origin"], url: string) =>
   ({ origin, variant: { id: "v1" }, pages: [{ index: 0, url }] }) as unknown as List;
 
 describe("page image addresses", () => {
+  it("are left as the server gave them when they say what they show", () => {
+    for (const [origin, query] of [
+      ["source", "copy=v2"],
+      ["source", "variant_id=v2"],
+      ["file", "file=f1"],
+    ] as const) {
+      const url = `/api/v1/chapters/c/pages/0?${query}`;
+      expect(pageUrls(list(origin, url))).toEqual([url]);
+    }
+  });
+
   it("name the copy the list is of, without losing a downloaded file", () => {
     expect(pageUrls(list("source", "/api/v1/chapters/c/pages/0"))).toEqual([
       "/api/v1/chapters/c/pages/0?variant_id=v1",
     ]);
     expect(pageUrls(list("file", "/api/v1/chapters/c/pages/0"))).toEqual(["/api/v1/chapters/c/pages/0?copy=v1"]);
-    expect(pageUrls(list("source", "/api/v1/chapters/c/pages/0?variant_id=v2"))).toEqual([
-      "/api/v1/chapters/c/pages/0?variant_id=v2",
-    ]);
   });
 });
 
