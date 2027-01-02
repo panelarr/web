@@ -2,19 +2,13 @@
 
 import { Link } from "@tanstack/react-router";
 import { $api } from "@/api/client";
-import { shouldRetryOptionalMeta } from "@/api/query-client";
 import { Cover } from "@/features/catalog/cover";
 import { label, TYPE_LABELS } from "@/features/catalog/labels";
 import type { ImportItem } from "./imports";
 
 /** The work a title goes to, so a wrong match can be seen before (and after) it's imported. */
 export function Match({ row, entryId, lead }: { row: ImportItem; entryId: string; lead: string }) {
-  const entry = $api.useQuery(
-    "get",
-    "/catalog/entries/{entry_id}",
-    { params: { path: { entry_id: entryId } } },
-    { retry: shouldRetryOptionalMeta },
-  );
+  const entry = $api.useQuery("get", "/catalog/entries/{entry_id}", { params: { path: { entry_id: entryId } } });
   // While the catalogue doesn't answer, what the preview knew of it.
   const known = row.candidates.find((c) => c.entry_id === entryId);
   const title = entry.data?.title ?? known?.title;

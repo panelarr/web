@@ -3,6 +3,7 @@
 import { $api } from "@/api/client";
 import { isApiError } from "@/api/errors";
 import { ErrorAlert, Loading } from "@/components/states";
+import { Button } from "@/components/ui/button";
 import { ProfilePicker } from "./profile-picker";
 
 const APPLIED: Record<string, string> = {
@@ -18,7 +19,14 @@ const APPLIED: Record<string, string> = {
 export function MetaNetwork() {
   const network = $api.useQuery("get", "/system/meta/network");
   if (isApiError(network.error, "meta_unavailable")) {
-    return <p className="text-sm text-muted-foreground">Connect the metadata service to choose its network.</p>;
+    return (
+      <div className="grid justify-items-start gap-2">
+        <p className="text-sm text-muted-foreground">Connect the metadata service to choose its network.</p>
+        <Button variant="outline" size="sm" onClick={() => void network.refetch()}>
+          Retry
+        </Button>
+      </div>
+    );
   }
   if (network.error) return <ErrorAlert error={network.error} onRetry={() => void network.refetch()} />;
   if (network.isPending) return <Loading />;

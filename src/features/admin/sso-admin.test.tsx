@@ -8,7 +8,8 @@ import { describe, expect, it } from "vitest";
 import { apiBaseUrl } from "@/api/client";
 import { authMethodsQuery } from "@/auth/sso";
 import { db, resetDb } from "@/mocks/db";
-import { ssoUser, systemAuth } from "@/mocks/oidc";
+import { authMethods, ssoUser, systemAuth } from "@/mocks/oidc";
+import { mockUrl } from "@/mocks/op";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
 
@@ -100,6 +101,27 @@ describe("single sign-on in the admin area", () => {
     expect(await within(dialog).findByText(noPassword)).toBeInTheDocument();
     await userEvent.selectOptions(within(dialog).getByLabelText("Role"), "admin");
     expect(within(dialog).queryByText(noPassword)).not.toBeInTheDocument();
+  });
+
+  it("says nothing by a new user's password until the sign-in methods have answered", async () => {
+    adminsOnly();
+    let answer: () => void = () => {};
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    server.use(
+      http.get(mockUrl("/auth/methods"), async () => {
+        await answered;
+        return HttpResponse.json(authMethods(db()));
+      }),
+    );
+    await renderApp("/admin/users");
+    await userEvent.click(await screen.findByRole("button", { name: "Add user" }));
+    const dialog = await screen.findByRole("dialog");
+    // Asked but not answered: the note waits, so its absence says nothing yet.
+    expect(within(dialog).queryByText(noPassword)).not.toBeInTheDocument();
+    answer();
+    expect(await within(dialog).findByText(noPassword)).toBeInTheDocument();
   });
 
   it("says by a password reset and a demotion that a user without a linked login is shut out", async () => {

@@ -7,10 +7,10 @@ import { markPlaces, signedIn } from "./places";
 
 /**
  * Server errors that won't fix themselves in the next few seconds: retrying only keeps people
- * waiting for the same answer (a source that failed, a key the metadata service rejected).
- * They're shown at once, with Retry.
+ * waiting for the same answer (a source that failed, a key the metadata service rejected, a
+ * metadata service that didn't answer in time or isn't connected). They're shown at once, with Retry.
  */
-const FINAL = new Set(["source_failed", "meta_key_rejected"]);
+const FINAL = new Set(["source_failed", "meta_key_rejected", "meta_unavailable"]);
 
 /** Retries only what may succeed on its own: network failures and 5xx, at most twice. */
 export function shouldRetry(failureCount: number, error: unknown): boolean {
@@ -18,16 +18,6 @@ export function shouldRetry(failureCount: number, error: unknown): boolean {
   if (!(error instanceof ApiError)) return false;
   if (FINAL.has(error.code)) return false;
   return error.status === NETWORK_ERROR || error.status >= 500;
-}
-
-/**
- * For extras from the metadata service that a page shows only when they're there (a series'
- * description): `meta_unavailable` usually means no metadata service is connected, which asking
- * again won't change, so those queries fail at once and the page goes on without them.
- */
-export function shouldRetryOptionalMeta(failureCount: number, error: unknown): boolean {
-  if (error instanceof ApiError && error.code === "meta_unavailable") return false;
-  return shouldRetry(failureCount, error);
 }
 
 export interface QueryClientOptions {

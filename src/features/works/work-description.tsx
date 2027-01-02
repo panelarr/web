@@ -3,7 +3,6 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { $api } from "@/api/client";
-import { shouldRetryOptionalMeta } from "@/api/query-client";
 import type { components } from "@/api/schema.gen";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,12 +20,7 @@ const LONG = 240;
  * asked again and again either.
  */
 export function WorkDescription({ entryId }: { entryId: string }) {
-  const entry = $api.useQuery(
-    "get",
-    "/catalog/entries/{entry_id}",
-    { params: { path: { entry_id: entryId } } },
-    { retry: shouldRetryOptionalMeta },
-  );
+  const entry = $api.useQuery("get", "/catalog/entries/{entry_id}", { params: { path: { entry_id: entryId } } });
   const paragraphs = useMemo(() => {
     const description = entry.data ? pickDescription(entry.data.descriptions) : undefined;
     return description ? descriptionParagraphs(description) : [];

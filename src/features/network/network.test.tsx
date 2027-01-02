@@ -2,9 +2,12 @@
 
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http } from "msw";
 import { describe, expect, it } from "vitest";
 import { db } from "@/mocks/db";
+import { mockUrl, problem } from "@/mocks/op";
 import { renderApp } from "@/test/render";
+import { server } from "@/test/server";
 
 /** A listed item's row (names also show as options in pickers). */
 const row = (name: string) =>
@@ -102,6 +105,21 @@ describe("Admin → Network", () => {
     await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
     expect(await screen.findByText(/Used by Through the VPN/)).toBeInTheDocument();
     expect(db().proxies.some((p) => p.id === "vpn-nl")).toBe(true);
+  });
+
+  it("says the metadata service didn't answer for its network, and asks again on Retry", async () => {
+    let asked = 0;
+    server.use(
+      http.get(mockUrl("/system/meta/network"), () => {
+        asked++;
+        return problem(503, "meta_unavailable", "Metadata service unavailable", "Can't reach the metadata service.");
+      }),
+    );
+    await renderApp("/admin/metadata?tab=network");
+    expect(await screen.findByText("Connect the metadata service to choose its network.")).toBeInTheDocument();
+    expect(asked).toBe(1);
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(asked).toBe(2));
   });
 
   it("shows custom ones only when asked", async () => {
