@@ -60,6 +60,8 @@ describe("api client", () => {
     signIn("token-of-before");
     expect(await code()).toBe("unauthenticated");
     expect(await code(() => signIn("token-of-now"))).toBe("session_replaced");
+    // Signed out in another tab meanwhile: with no token cookie, nobody has signed in since.
+    expect(await code(() => signIn("; Max-Age=0"))).toBe("unauthenticated");
   });
 
   it("throws an ApiError for problem responses", async () => {

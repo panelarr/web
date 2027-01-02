@@ -414,7 +414,9 @@ export function loadBrowserDb(): Scenario {
     const saved = sessionStorage.getItem(STORAGE_KEY);
     if (saved) current = JSON.parse(saved) as MockDb;
     else resetDb("ready");
-    syncSessionCookie();
+    // A page load changes no cookie: a session another tab signed in to since stays the browser's.
+    const cookie = readCookie(CSRF_COOKIE);
+    if (!current.users.some((user) => cookie === csrfToken(user.id))) syncSessionCookie();
     return (sessionStorage.getItem(SCENARIO_KEY) as Scenario | null) ?? "ready";
   } catch {
     return "ready";

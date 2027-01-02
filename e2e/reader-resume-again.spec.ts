@@ -168,6 +168,15 @@ test("webtoon: a save still waiting never goes to the account another tab signed
   const saved = await setUp(page, "webtoon");
   const reached = await readUnsaved(page);
   const chapter = new URL(page.url()).pathname;
+  /** The session each save was sent in. */
+  const sentIn: (string | undefined)[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT" && request.url().endsWith("/progress"))
+      sentIn.push(request.headers()["x-csrf-token"]);
+  });
+  const token = async () => (await context.cookies()).find((cookie) => cookie.name === "panelarr_csrf")?.value;
+  const setAside = () =>
+    page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("panelarr-waiting:")).length);
 
   const other = await context.newPage();
   await other.goto("/");
@@ -180,9 +189,14 @@ test("webtoon: a save still waiting never goes to the account another tab signed
     async (id) => (await fetch(`/api/v1/chapters/${id}/pages`)).json(),
     chapter.split("/").pop(),
   );
+  const builtAnew = page.waitForEvent("load");
   await call(page, `/works/${work_id}/progress`, "POST", { chapter_ids: [next_chapter_id], read: true });
+  // The event makes the tab ask, learn that it's somebody else's now, and start afresh.
+  await builtAnew;
+  await expect(page.getByRole("application")).toBeVisible();
   await page.waitForTimeout(1500);
   expect(saved).toEqual([]);
+  expect(await setAside()).toBe(1);
   // The other ways a waiting save goes out: leaving, opening, and the page being hidden.
   await page.goBack();
   await expect(page.getByRole("application")).toBeHidden();
@@ -196,7 +210,8 @@ test("webtoon: a save still waiting never goes to the account another tab signed
 
   // The one who read it is back.
   await signIn("admin");
-  // This tab may have taken itself for the other's meanwhile: it learns better as its pages ask again.
+  const theirs = await token();
+  // The tab is the other's until its pages ask again.
   await expect(async () => {
     await page.goBack();
     await expect(page.getByRole("application")).toBeHidden();
@@ -207,6 +222,11 @@ test("webtoon: a save still waiting never goes to the account another tab signed
   }).toPass({ timeout: 45_000 });
   await expect(page).toHaveURL(new RegExp(chapter));
   await expect.poll(() => at(page)).toBe(reached);
+  await page.waitForTimeout(2500);
+  // Once, in its owner's session, and nothing of it stays behind.
+  expect(saved).toEqual([reached - 1]);
+  expect(sentIn).toEqual([theirs]);
+  expect(await setAside()).toBe(0);
 });
 
 for (const mode of ["vertical", "webtoon"] as const) {

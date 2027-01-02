@@ -46,6 +46,15 @@ CSRF token from the readable `panelarr_csrf` cookie with every change.
 - **Mid-session.** When any request answers `unauthenticated`, the app forgets everything
   cached and goes to sign-in with `expired`, then back to where the user was. `redirect` only
   ever leads to a path inside the app.
+- **A page is one person's** (`src/api/person.ts`). Someone else can sign in under an open page:
+  in another tab, or in this one after signing out. The API client compares the person of every
+  `/me` answer with the page's, and when the CSRF cookie is no longer the page's session it asks
+  `/me` before sending a change or handing over an answer; coming back to the tab asks too. For
+  another person the page is reloaded, and nothing more of the old one is sent: what was typed or
+  picked and not saved is dropped. Reading places not yet saved are set aside for the one they
+  belong to (see below). What the browser keeps of one person's choices (the
+  appearance cache, the sources last searched, the library's place in the tab) goes too. The same
+  person signing in again keeps everything.
 - **First run.** `/setup` creates the admin, connects the metadata service (explaining what
   to do until a provider has entries), optionally adds a source plugin, and finishes. Once
   finished, it redirects away. When the server says `setup_code_required`, the first step
@@ -85,7 +94,10 @@ replaces both bars. No page may scroll sideways at 360 px; a Playwright test che
   Forward can't bring an old place back.
 - **Saves that don't get through** wait in the open tab, and have one way out (`askPlaces`),
   whoever asks for it: a chapter opening, the reader closing, an event, the connection coming back.
-  - *Only to their own account.* Another tab may have signed in as someone else. The server is asked
+  - *Only to their own account.* Another tab may have signed in as someone else: the page is then
+    built anew, and what waited is set aside in the tab's storage (session storage) under its
+    user's ID, as chapter and work IDs with page numbers. It is taken back, and removed from there,
+    when that user is here again in this tab, and goes with the tab otherwise. The server is asked
     who this session belongs to, and the save names that session's CSRF token, which the server
     accepts in no other.
   - *Never over something newer.* The server's place in the chapter is asked for first. Without an
@@ -96,9 +108,9 @@ replaces both bars. No page may scroll sideways at 360 px; a Playwright test che
   - *Not for good.* It is dropped when the work or chapter is gone, when the server refuses it, after
     a week, and when fifty newer ones wait.
 
-  The page being read right now is saved directly, without asking. Nothing that waits is written to
-  the browser's storage: a reload or a closed tab forgets it, and the chapter then opens at the last
-  place the server has.
+  The page being read right now is saved directly, without asking. Apart from that handover,
+  nothing that waits is written to the browser's storage: a reload or a closed tab forgets it, and
+  the chapter then opens at the last place the server has.
 - **Opening saves nothing.** A long strip knows where it last put itself (`own` in
   `strip-viewer.tsx`); found anywhere else, it was moved by the reader, with or without a wheel,
   touch or key (screen readers, switch and voice control), and only then does it report.

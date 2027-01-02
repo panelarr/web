@@ -40,7 +40,7 @@ export interface BootCache {
 }
 
 export const STORAGE_KEY = "panelarr.theme";
-const PREFS_KEY = "panelarr.theme.prefs";
+export const PREFS_KEY = "panelarr.theme.prefs";
 
 export function resolve(preset: ThemePreset, prefs: ThemePrefs): ResolvedTheme {
   const accent = parseHex(prefs.accent) ? prefs.accent : DEFAULT_ACCENT;
