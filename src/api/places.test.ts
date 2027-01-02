@@ -123,6 +123,8 @@ const read = async (client: Client, page: number) => {
   await savePlace(client, C);
 };
 const elsewhere = (page: number) => ({ work_id: W, chapter_id: C, page, completed: false });
+/** Long enough for what was started without being awaited. */
+const settled = () => new Promise((resolve) => setTimeout(resolve, 150));
 
 describe("the newest place wins", () => {
   it("the one read here, over a page list asked for before, also turning back", async () => {
@@ -243,7 +245,6 @@ describe("a save that failed", () => {
   };
   const ways = Object.entries(WAYS);
   /** Long enough for whatever would be sent. */
-  const settled = () => new Promise((resolve) => setTimeout(resolve, 150));
 
   afterEach(() => vi.useRealTimers());
 
@@ -1255,6 +1256,53 @@ describe("somebody else at the same tab", () => {
     expect(aside()).toBeNull();
     sendWaiting(admin);
     await waitFor(() => expect(puts).toEqual([10]));
+  });
+
+  it("what is taken back is asked about first, however soon its owner is back", async () => {
+    await readUnsavedThenLeave();
+    theirs = place(3, Date.now() + 1000);
+    const admin = handOver(adminUser);
+    // The reader saves what it hasn't, moments after it was read.
+    await savePlace(admin, C);
+    await waitFor(() => expect(at(admin)).toBe(3));
+    expect(puts).toEqual([]);
+  });
+
+  it("only what isn't saved is set aside", async () => {
+    const client = open();
+    await read(client, 5);
+    handOver(readerUser);
+    expect(aside()).toBeNull();
+
+    const admin = handOver(adminUser);
+    sendWaiting(admin);
+    await settled();
+    expect(puts).toEqual([5]);
+  });
+
+  /** The tab's storage fails for what is set aside, and works for the rest. */
+  function refuse(method: "getItem" | "setItem") {
+    const real = Storage.prototype[method] as (this: Storage, ...args: string[]) => string | null;
+    return vi.spyOn(Storage.prototype, method).mockImplementation(function (this: Storage, ...args: string[]) {
+      if (args[0]?.startsWith("panelarr-waiting:")) throw new DOMException("refused", "SecurityError");
+      return real.apply(this, args) as never;
+    });
+  }
+
+  it("storage that refuses the write doesn't stop the new page", async () => {
+    refuse("setItem");
+    const reader = await readUnsavedThenLeave();
+    expect(thisPage.reload).toHaveBeenCalledTimes(1);
+    expect(at(reader)).toBeUndefined();
+  });
+
+  it("storage that can't be read leaves the place out, and reading goes on", async () => {
+    await readUnsavedThenLeave();
+    refuse("getItem");
+    const admin = handOver(adminUser);
+    expect(at(admin)).toBeUndefined();
+    await read(admin, 4);
+    expect(puts).toEqual([4]);
   });
 
   it("what was set aside doesn't go over a place saved since", async () => {
