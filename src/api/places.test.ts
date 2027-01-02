@@ -8,6 +8,7 @@ import { mockUrl, problem } from "@/mocks/op";
 import { server } from "@/test/server";
 import { $api } from "./client";
 import { PAGE_LIST } from "./page-lists";
+import { forgetPage, meetPerson, page as thisPage } from "./person";
 import {
   askPlaces,
   joinedPlaces,
@@ -62,6 +63,7 @@ beforeEach(() => {
   asked = [];
   online = true;
   skew = 0;
+  vi.spyOn(thisPage, "reload").mockImplementation(() => {});
   signIn(adminUser);
   server.use(
     http.get(mockUrl("/me"), () => {
@@ -108,6 +110,7 @@ function chapterNow(id: string, now = id) {
 
 /** The app as opened by a user, with the chapter's page list kept from earlier. */
 function open(progress?: Progress) {
+  meetPerson(session.user.id, session.token);
   const client = createQueryClient();
   client.setQueryData($api.queryOptions("get", "/me").queryKey, { ...me, user: session.user } as never);
   client.setQueryData(["get", PAGE_LIST, { params: { path: { chapter_id: C } } }], list(progress));
@@ -261,6 +264,9 @@ describe("a save that failed", () => {
   describe("never goes to another account", () => {
     it.each(ways)("by %s", async (_, way) => {
       for (const known of [undefined, place(2, H(-1))]) {
+        // Each time a page of its own, as this user opens it.
+        forgetPage();
+        sessionStorage.clear();
         puts = [];
         signIn(adminUser);
         theirs = known;
@@ -269,21 +275,20 @@ describe("a save that failed", () => {
         // In another tab. The new user's own place is none of this one's business either.
         signIn(readerUser);
         for (theirs of [undefined, place(14, H(1))]) {
-          await way(client);
+          // Not awaited: the page is built anew, and nothing of it settles any more.
+          void way(client);
           await settled();
           expect(puts).toEqual([]);
           expect(at(client)).toBe(9);
         }
-        // Back again, with a new session.
-        signIn(adminUser);
-        theirs = known;
-        await way(client);
-        await waitFor(() => expect(puts).toEqual([9]));
+        expect(thisPage.reload).toHaveBeenCalled();
       }
     });
 
     it("also when they sign in after the question, or while it's asked", async () => {
       for (const at of ["/me", "/works/{work_id}/progress"] as const) {
+        forgetPage();
+        sessionStorage.clear();
         puts = [];
         signIn(adminUser);
         const client = open();
@@ -299,7 +304,7 @@ describe("a save that failed", () => {
             { once: true },
           ),
         );
-        await askPlaces(client, W);
+        void askPlaces(client, W);
         await settled();
         expect(puts, at).toEqual([]);
         expect(lastPlace(client, C)?.page).toBe(9);
@@ -329,12 +334,11 @@ describe("a save that failed", () => {
       const client = open();
       await read(client, 5);
       signIn(readerUser);
-      await read(client, 6);
-      await savePlace(client, C, true);
+      void read(client, 6);
+      void savePlace(client, C, true);
+      await settled();
       expect(puts).toEqual([5]);
-      signIn(adminUser);
-      await savePlace(client, C);
-      await waitFor(() => expect(puts).toEqual([5, 6]));
+      expect(thisPage.reload).toHaveBeenCalled();
     });
 
     it("nor is it dropped for a place of theirs", async () => {
@@ -357,7 +361,7 @@ describe("a save that failed", () => {
           return HttpResponse.json({ chapters: [place(14, H(1))] });
         }),
       );
-      await askPlaces(client, W);
+      void askPlaces(client, W);
       await settled();
       expect(at(client)).toBe(9);
       expect(puts).toEqual([]);
@@ -372,7 +376,8 @@ describe("a save that failed", () => {
         signIn(readerUser);
         return was;
       });
-      await savePlace(client, C);
+      void savePlace(client, C);
+      await settled();
       cookie.mockRestore();
       expect(puts).toEqual([5]);
       expect(at(client)).toBe(6);
@@ -392,7 +397,7 @@ describe("a save that failed", () => {
         ),
       );
       await client.fetchQuery($api.queryOptions("get", "/me"));
-      await read(client, 9);
+      void read(client, 9);
       await settled();
       expect(puts).toEqual([]);
     });
@@ -402,7 +407,7 @@ describe("a save that failed", () => {
       await client.fetchQuery($api.queryOptions("get", "/me"));
       await settled();
       signIn(readerUser);
-      await read(client, 5);
+      void read(client, 5);
       await settled();
       expect(puts).toEqual([]);
       expect(at(client)).toBe(5);

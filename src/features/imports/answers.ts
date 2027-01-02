@@ -6,6 +6,7 @@ import { useMemo, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { api } from "@/api/client";
 import { ApiError, errorMessage, isApiError, NETWORK_ERROR } from "@/api/errors";
+import { isLeaving } from "@/api/person";
 import { appliesAtOnce, type Import, type ImportItem, importQuery } from "./imports";
 
 // The answers to an import's titles that the server may not have yet. They live outside the
@@ -684,7 +685,8 @@ export class AnswerStore {
   }
 
   private readonly warn = (event: BeforeUnloadEvent) => {
-    if (this.live()) event.preventDefault();
+    // Not where the page is built anew for somebody else: these answers aren't theirs to save.
+    if (this.live() && !isLeaving()) event.preventDefault();
   };
 
   private put(entries: Array<[number, Pick]>) {
