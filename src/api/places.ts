@@ -269,6 +269,11 @@ function dropOld({ places }: Account): void {
     });
 }
 
+/** There is news of the work: no page held back in it goes over that unasked. */
+function unhold(mine: Account, workId: string): void {
+  for (const place of mine.places.values()) if (place.workId === workId) place.held = false;
+}
+
 /** What a request answered, or why it didn't. */
 const outcome = <T>(request: Promise<{ data?: T; response: Response }>) =>
   request.then(
@@ -302,14 +307,16 @@ export async function askPlaces(client: QueryClient, workId: string): Promise<vo
   // Read before asking: if it's still the same after the answers, they are all of one session.
   const session = readCookie(CSRF_COOKIE);
   const [answer, me] = await Promise.all([
-    outcome(api.GET("/works/{work_id}/progress", { params: { path: { work_id: workId } } })),
+    // Answered or not, that is news at once: a closing tab may not wait for the rest, nor is an
+    // answer that comes to nothing here any less true.
+    outcome(api.GET("/works/{work_id}/progress", { params: { path: { work_id: workId } } })).finally(() =>
+      unhold(mine, workId),
+    ),
     unsent.length > 0 ? outcome(api.GET("/me")) : undefined,
   ]);
   // When the places were answered, by this device's clock and by the server's.
   const answeredAt = Date.now();
   const serverNow = Date.parse(answer.response?.headers.get("date") ?? "");
-  // No answer: a held page is from now on like any that waits. One that is answered is settled below.
-  if (!answer.data || (me && !me.data)) for (const place of unsent) place.held = false;
   if (me && me.data?.user.id !== mine.userId) return;
   const theirs = new Map((answer.data?.chapters ?? []).map((progress) => [progress.chapter_id, progress]));
   // A chapter the server doesn't name was marked unread, or never read there, or joined with another
@@ -419,16 +426,18 @@ export function syncedPlace(
   event: { work_id: string; chapter_id?: string; page?: number; completed?: boolean },
 ): void {
   const { work_id: workId, chapter_id: chapterId, page } = event;
-  const { places } = account(client);
+  const mine = account(client);
+  const { places } = mine;
   if (chapterId && page !== undefined) {
     const echo = echoes.indexOf(`${chapterId}:${page}`);
     if (echo >= 0) {
       echoes.splice(echo, 1);
       return;
     }
-    // Another device saved here: a page held back must not go over that unasked.
-    const here = places.get(chapterId);
-    if (here) here.held = false;
+  }
+  // From elsewhere. Not only for the chapter named: a mark names none, and a joined chapter a new ID.
+  unhold(mine, workId);
+  if (chapterId && page !== undefined) {
     const last = lastPlace(client, chapterId);
     if (last?.page === page && last.completed === !!event.completed) return;
     // Known at once, for a chapter opened again before the answer. What was read here and isn't saved

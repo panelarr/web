@@ -620,21 +620,24 @@ describe("a save that failed", () => {
       };
       /** The server's word on its places doesn't come until asked for. */
       const holdPlaces = () => {
-        let answer = () => {};
-        const held = new Promise<void>((resolve) => {
-          answer = resolve;
-        });
+        const waiting: (() => void)[] = [];
+        let all = false;
         server.use(
           http.get(mockUrl("/works/{work_id}/progress"), async () => {
             asked.push("places");
-            await held;
+            if (!all) await new Promise<void>((resolve) => waiting.push(resolve));
             return HttpResponse.json(
               { chapters: theirs ? [theirs] : [] },
               { headers: { date: new Date().toUTCString() } },
             );
           }),
         );
-        return () => answer();
+        /** Answers one of the questions, by its turn, or all of them and any to come. */
+        return (turn?: number) => {
+          if (turn !== undefined) return waiting[turn]?.();
+          all = true;
+          for (const answer of waiting) answer();
+        };
       };
 
       it("asks the server once for all that waited, then sends the newest page", async () => {
@@ -724,6 +727,98 @@ describe("a save that failed", () => {
         await settled();
         expect(sent()).toEqual([4]);
         await waitFor(() => expect(at(client)).toBe(12));
+      });
+    });
+
+    describe("after such a sleep, once told of something newer, sends no held page", () => {
+      /** Page 4 hangs, and page 7, read behind it, is 40 s old. */
+      const hang = async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        hold();
+        const client = open();
+        const saves = [save(client, 4)];
+        await arrived(1);
+        saves.push(save(client, 7));
+        vi.setSystemTime(Date.now() + 40_000);
+        return { client, saves };
+      };
+      const close = async (client: Client) => {
+        void savePlace(client, C, true);
+        await settled();
+        expect(sent()).toEqual([4]);
+      };
+      /** The server's word on its places, each question answered when told to. */
+      const holdPlaces = () => {
+        const waiting: (() => void)[] = [];
+        server.use(
+          http.get(mockUrl("/works/{work_id}/progress"), async () => {
+            asked.push("places");
+            await new Promise<void>((resolve) => waiting.push(resolve));
+            return HttpResponse.json(
+              { chapters: theirs ? [theirs] : [] },
+              { headers: { date: new Date().toUTCString() } },
+            );
+          }),
+        );
+        return waiting;
+      };
+      const askedFor = (what: string) => waitFor(() => expect(asked).toContain(what));
+
+      it.each([
+        ["a mark made on another device", { work_id: W }],
+        [
+          "a save there under the chapter's new ID",
+          { work_id: W, chapter_id: "0d5f6a7e-0000-4000-8000-000000000003", page: 12, completed: false },
+        ],
+      ])("%s", async (_, event) => {
+        holdPlaces();
+        const { client } = await hang();
+        syncedPlace(client, event);
+        await close(client);
+      });
+
+      it("an answer that comes too late to be taken", async () => {
+        const waiting = holdPlaces();
+        const { client, saves } = await hang();
+        held[0]?.answer(HttpResponse.error());
+        await askedFor("places");
+        vi.setSystemTime(Date.now() + 31_000);
+        theirs = place(12, Date.now());
+        await waitFor(() => expect(waiting).toHaveLength(1));
+        waiting[0]?.();
+        await Promise.all(saves);
+        await close(client);
+      });
+
+      it("an answer passed over, as the save on its way was answered meanwhile", async () => {
+        const waiting = holdPlaces();
+        const { client } = await hang();
+        void askPlaces(client, W);
+        await waitFor(() => expect(waiting).toHaveLength(1));
+        held[0]?.answer();
+        await waitFor(() => expect(waiting).toHaveLength(2));
+        theirs = place(12, Date.now());
+        waiting[0]?.();
+        await settled();
+        await close(client);
+      });
+
+      it("an answer, while the user is still being asked for", async () => {
+        server.use(http.get(mockUrl("/me"), () => new Promise<never>(() => {})));
+        const { client } = await hang();
+        theirs = place(12, Date.now());
+        held[0]?.answer(HttpResponse.error());
+        await askedFor("places");
+        await settled();
+        await close(client);
+      });
+
+      it("that the chapter isn't named any more, though it can't be looked up", async () => {
+        server.use(http.get(mockUrl("/works/{work_id}/chapters/{chapter_id}"), () => HttpResponse.error()));
+        const { client, saves } = await hang();
+        held[0]?.answer(HttpResponse.error());
+        await Promise.all(saves);
+        await close(client);
       });
     });
 
