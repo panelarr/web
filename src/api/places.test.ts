@@ -1221,3 +1221,49 @@ describe("a save that failed", () => {
     });
   });
 });
+
+describe("somebody else at the same tab", () => {
+  /** The open page learns that `user` signed in, and the next one is built for them. */
+  function handOver(user: User) {
+    signIn(user);
+    expect(meetPerson(user.id, session.token)).toBe(false);
+    forgetPage();
+    return open();
+  }
+
+  /** The admin reads to page 10 with no save getting through; then the reader signs in. */
+  async function readUnsavedThenLeave() {
+    const client = open();
+    online = false;
+    await read(client, 10);
+    online = true;
+    return handOver(readerUser);
+  }
+
+  const aside = () => sessionStorage.getItem(`panelarr-waiting:${adminUser.id}`);
+
+  it("what isn't saved is set aside, never sent for them, and saved when its owner is back", async () => {
+    const reader = await readUnsavedThenLeave();
+    expect(at(reader)).toBeUndefined();
+    sendWaiting(reader);
+    await askPlaces(reader, W);
+    expect(puts).toEqual([]);
+    expect(aside()).not.toBeNull();
+
+    const admin = handOver(adminUser);
+    expect(at(admin)).toBe(10);
+    expect(aside()).toBeNull();
+    sendWaiting(admin);
+    await waitFor(() => expect(puts).toEqual([10]));
+  });
+
+  it("what was set aside doesn't go over a place saved since", async () => {
+    await readUnsavedThenLeave();
+    theirs = place(3, Date.now() + 1000);
+    const admin = handOver(adminUser);
+    expect(at(admin)).toBe(10);
+    await askPlaces(admin, W);
+    expect(at(admin)).toBe(3);
+    expect(puts).toEqual([]);
+  });
+});

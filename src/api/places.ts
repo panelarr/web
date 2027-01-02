@@ -10,12 +10,16 @@
 // A save that failed waits in this tab, and `askPlaces` is its only way out: it is sent once the
 // server has said whose session this is and where the chapter stands now, or not at all.
 //
+// When the page is built anew for another person (person.ts), what isn't saved is set aside in the
+// tab's storage, under its user's ID, and taken back when that user is here again.
+//
 // One save of a chapter is on its way at a time, so an older page can't arrive after a newer one.
 // Only a tab about to be gone sends past that.
 import type { QueryClient } from "@tanstack/react-query";
 import { $api, api, CSRF_COOKIE, CSRF_HEADER, readCookie } from "./client";
 import { isApiError } from "./errors";
 import { PAGE_LIST } from "./page-lists";
+import { beforeReload } from "./person";
 import type { components } from "./schema.gen";
 
 type Progress = components["schemas"]["ChapterProgress"];
@@ -50,6 +54,34 @@ interface Account {
   unheard: Map<string, Map<number, number>>;
 }
 const accounts = new WeakMap<QueryClient, Map<string, Account>>();
+/** Those of the app's one query client. */
+let open: Map<string, Account> | undefined;
+
+/** The tab's storage key for what a user hadn't saved when somebody else took over the page. */
+const ASIDE = "panelarr-waiting:";
+
+beforeReload.add(() => {
+  for (const { userId, places } of open?.values() ?? []) {
+    const unsaved = [...places.values()].filter((place) => place.unsaved);
+    if (!userId || unsaved.length === 0) continue;
+    try {
+      sessionStorage.setItem(ASIDE + userId, JSON.stringify(unsaved));
+    } catch {
+      // Storage blocked or full: the chapter then opens at the last place the server has.
+    }
+  }
+});
+
+/** What was set aside for a user, once. It all waits: the server is asked before any of it is sent. */
+function takeBack(userId: string): [string, Place][] {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(ASIDE + userId) ?? "[]") as Place[];
+    sessionStorage.removeItem(ASIDE + userId);
+    return kept.map((place) => [place.chapter_id, { ...place, unsaved: "waiting", held: false }]);
+  } catch {
+    return [];
+  }
+}
 
 /** For this long a page counts as being read right now, and an answer as what the server says now. */
 const MOMENT_MS = 30_000;
@@ -77,9 +109,10 @@ function account(client: QueryClient): Account {
   const userId = me?.user.id ?? "";
   const all = accounts.get(client) ?? new Map<string, Account>();
   accounts.set(client, all);
+  open = all;
   const mine = all.get(userId) ?? {
     userId,
-    places: new Map<string, Place>(),
+    places: new Map<string, Place>(userId ? takeBack(userId) : []),
     session: readCookie(CSRF_COOKIE),
     sending: new Map<string, Promise<void>>(),
     waiters: new Map<string, Promise<void>>(),

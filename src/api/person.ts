@@ -24,6 +24,9 @@ let userId: string | undefined;
 let session: string | undefined;
 let leaving = false;
 
+/** Run just before the page is built anew for another person: the last moment to set something aside. */
+export const beforeReload = new Set<() => void>();
+
 export const pagePerson = () => ({ userId, session });
 
 /** The page is being built anew: nothing more of it goes out. */
@@ -52,6 +55,7 @@ export function meetPerson(id: string, token: string | undefined): boolean {
   if (handOver(() => localStorage, BROWSER_KEPT, id)) themeStore.setState(() => DEFAULT_PREFS);
   if (handOver(() => sessionStorage, TAB_KEPT, id, userId)) {
     leaving = true;
+    for (const setAside of beforeReload) setAside();
     page.reload();
     return false;
   }
