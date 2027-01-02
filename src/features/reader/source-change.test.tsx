@@ -3,11 +3,11 @@
 // Which source a chapter is read from can change: a pin, a priority, a source attached, detached
 // or turned off, here or on another device. The mock gives each source's copies a page count of
 // their own, so the page count says which copy is shown.
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { unifiedChapters } from "@/mocks/chapters";
-import { db } from "@/mocks/db";
+import { db, resetDb } from "@/mocks/db";
 import { emit } from "@/mocks/events";
 import { addToLibrary } from "@/mocks/handlers";
 import { tickMatching } from "@/mocks/works";
@@ -75,6 +75,18 @@ async function readThenLeave() {
   await open(app, workPath());
   return app;
 }
+
+// The first app a test file renders also loads the code of every screen it opens, and that was
+// counted against the time limit of whichever test ran first. Open the chapter and its series
+// page once before the tests.
+beforeAll(async () => {
+  resetDb("ready");
+  ctx = seed();
+  await readThenLeave();
+  await screen.findByRole("list", { name: "Chapters" });
+  cleanup();
+  localStorage.clear();
+});
 
 describe("a changed source is used at once", () => {
   it("in the reader and the chapter list, after pinning and unpinning a copy", async () => {
