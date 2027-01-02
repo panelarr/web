@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { screen, waitFor, within } from "@testing-library/react";
+import type { QueryClient } from "@tanstack/react-query";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { systemAuthQuery } from "@/auth/sso";
 import { db, resetDb } from "@/mocks/db";
 import { ssoUser } from "@/mocks/oidc";
 import { renderApp } from "@/test/render";
@@ -74,6 +76,77 @@ describe("single sign-on in the admin area", () => {
     expect(within(settings).getByText("panelarr-admins")).toBeInTheDocument();
     expect(within(settings).getByText("Here and at the provider")).toBeInTheDocument();
     expect(within(card).getByText("Healthy")).toBeInTheDocument();
+  });
+
+  const noPassword = "Password sign-in is for admins, so this person can't sign in with a password now.";
+  const noWayIn =
+    "Password sign-in is for admins, so this person can then no longer sign in until they have a linked login.";
+  const adminsOnly = () => {
+    resetDb("sso");
+    const oidc = db().oidc;
+    if (oidc) oidc.password = "admins";
+  };
+  /** The note needs the answer about sign-in: only once it's there does its absence say something. */
+  const signInKnown = (queryClient: QueryClient) => act(() => queryClient.ensureQueryData(systemAuthQuery()));
+
+  it("says by a new user's password that it won't sign a non-admin in", async () => {
+    adminsOnly();
+    await renderApp("/admin/users");
+    await userEvent.click(await screen.findByRole("button", { name: "Add user" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText(noPassword)).toBeInTheDocument();
+    await userEvent.selectOptions(within(dialog).getByLabelText("Role"), "admin");
+    expect(within(dialog).queryByText(noPassword)).not.toBeInTheDocument();
+  });
+
+  it("says by a password reset and a demotion that a user without a linked login is shut out", async () => {
+    adminsOnly();
+    db().identities = [];
+    const user = reader();
+    if (user) user.role = "admin";
+    await renderApp(`/admin/users/${user?.id}`);
+    const role = await screen.findByLabelText("Role");
+    expect(screen.queryByText(noPassword)).not.toBeInTheDocument();
+    expect(screen.queryByText(noWayIn)).not.toBeInTheDocument();
+
+    await userEvent.selectOptions(role, "user");
+    expect(await screen.findByText(noWayIn)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    // Saved: a user now, so the password card says it too.
+    expect(await screen.findByText(noPassword)).toBeInTheDocument();
+    expect(screen.queryByText(noWayIn)).not.toBeInTheDocument();
+  });
+
+  it("says neither for somebody with a linked login", async () => {
+    adminsOnly();
+    const user = reader();
+    if (user) user.role = "admin";
+    const { queryClient } = await renderApp(`/admin/users/${user?.id}`);
+    await userEvent.selectOptions(await screen.findByLabelText("Role"), "user");
+    await signInKnown(queryClient);
+    expect(screen.queryByText(noWayIn)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(reader()?.role).toBe("user"));
+    await screen.findByText("Account saved.");
+    expect(screen.queryByText(noPassword)).not.toBeInTheDocument();
+  });
+
+  it.each(["sso", "ready"] as const)("says nothing with passwords for everybody (%s)", async (scenario) => {
+    resetDb(scenario);
+    db().identities = [];
+    const user = reader();
+    const { queryClient, router } = await renderApp("/admin/users");
+    await userEvent.click(await screen.findByRole("button", { name: "Add user" }));
+    await screen.findByRole("dialog");
+    await signInKnown(queryClient);
+    expect(screen.queryByText(noPassword)).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+
+    if (user) user.role = "admin";
+    await act(() => router.navigate({ to: "/admin/users/$userId", params: { userId: user?.id ?? "" } }));
+    await userEvent.selectOptions(await screen.findByLabelText("Role"), "user");
+    expect(screen.queryByText(noWayIn)).not.toBeInTheDocument();
+    expect(screen.queryByText(noPassword)).not.toBeInTheDocument();
   });
 
   it("warns that an admin invite follows the provider's admin groups", async () => {

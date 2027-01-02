@@ -108,12 +108,17 @@ function LoginPage() {
               autoFocus={!sso || passwordShown}
             />
           </>
-        ) : ssoError === undefined ? (
-          // With an error, its own Use a password stands in for this one.
-          <Button variant="ghost" onClick={usePassword}>
-            Use a password
-          </Button>
-        ) : null}
+        ) : (
+          <>
+            {search.expired ? <SessionEnded /> : null}
+            {/* With an error, its own Use a password stands in for this one. */}
+            {ssoError === undefined ? (
+              <Button variant="ghost" onClick={usePassword}>
+                Use a password
+              </Button>
+            ) : null}
+          </>
+        )}
       </div>
     </AuthLayout>
   );
@@ -126,6 +131,14 @@ function OrDivider() {
       or
       <span className="h-px flex-1 bg-border" />
     </div>
+  );
+}
+
+function SessionEnded() {
+  return (
+    <Alert>
+      <AlertDescription>Your session ended. Sign in again to continue.</AlertDescription>
+    </Alert>
   );
 }
 
@@ -160,11 +173,7 @@ function PasswordForm({
         login.mutate({ body: { username, password } });
       }}
     >
-      {expired && !error ? (
-        <Alert>
-          <AlertDescription>Your session ended. Sign in again to continue.</AlertDescription>
-        </Alert>
-      ) : null}
+      {expired && !error ? <SessionEnded /> : null}
       {wrong ? (
         <p role="alert" className="text-sm text-destructive">
           Wrong username or password.

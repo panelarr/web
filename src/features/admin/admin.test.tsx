@@ -181,7 +181,7 @@ describe("a user's page", () => {
     if (user) user.disabled = disabled;
     await renderApp(`/admin/users/${user?.id}`);
     await screen.findByLabelText("New password");
-    expect(screen.getByText(/signs them out everywhere/)).toHaveTextContent(says);
+    expect(screen.getByText(/signs them out everywhere/).textContent).toBe(says);
   });
 
   it("deletes a user after confirming", async () => {

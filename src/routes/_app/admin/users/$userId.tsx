@@ -31,6 +31,7 @@ import { Switch } from "@/components/ui/switch";
 import { IdentityRows, useSsoEnabled } from "@/features/account/linked-logins";
 import { type Grants, grantsPatch, type Role } from "@/features/admin/grants";
 import { GrantsEditor } from "@/features/admin/grants-editor";
+import { AdminsOnlyPasswordNote } from "@/features/admin/password-note";
 import { formatDateTime } from "@/lib/format";
 
 type User = components["schemas"]["User"];
@@ -146,6 +147,11 @@ function AccountCard({ user, self }: { user: User; self: boolean }) {
               </NativeSelect>
             )}
           </Field>
+          {user.role === "admin" && role !== "admin" && user.sso === false ? (
+            <AdminsOnlyPasswordNote>
+              Password sign-in is for admins, so this person can then no longer sign in until they have a linked login.
+            </AdminsOnlyPasswordNote>
+          ) : null}
           <div className="flex items-start justify-between gap-4">
             <div className="grid gap-1">
               <Label htmlFor={disabledId}>Disabled</Label>
@@ -238,6 +244,11 @@ function PasswordCard({ user, self }: { user: User; self: boolean }) {
             error={update.error}
           />
           <PasswordConfirm mismatch={mismatch} />
+          {user.role !== "admin" && user.sso === false ? (
+            <AdminsOnlyPasswordNote>
+              Password sign-in is for admins, so this person can't sign in with a password now.
+            </AdminsOnlyPasswordNote>
+          ) : null}
           <div>
             <Button type="submit" variant="outline" disabled={update.isPending}>
               {none ? "Set password" : "Reset password"}

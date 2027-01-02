@@ -25,6 +25,7 @@ import {
 import { formatDateTime } from "@/lib/format";
 import { DEFAULT_GRANTS, type Grants, type Role } from "./grants";
 import { GrantsEditor } from "./grants-editor";
+import { AdminsOnlyPasswordNote } from "./password-note";
 
 const dialogClass = "sm:max-w-lg";
 
@@ -115,6 +116,11 @@ export function AddUserDialog({ open, onOpenChange }: { open: boolean; onOpenCha
             <PasswordConfirm mismatch={mismatch} />
           </div>
           <RoleSelect value={role} onChange={setRole} />
+          {role === "admin" ? null : (
+            <AdminsOnlyPasswordNote>
+              Password sign-in is for admins, so this person can't sign in with a password now.
+            </AdminsOnlyPasswordNote>
+          )}
           <GrantsEditor value={grants} onChange={setGrants} isAdmin={role === "admin"} />
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => close(false)}>
