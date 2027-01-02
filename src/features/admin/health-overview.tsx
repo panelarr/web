@@ -107,6 +107,11 @@ function MetaHealthSection() {
             </span>
           </p>
         )}
+        {configured !== false && health.error && !health.isPending ? (
+          <Button variant="outline" size="sm" className="justify-self-start" onClick={() => void health.refetch()}>
+            Retry
+          </Button>
+        ) : null}
         <Button variant="outline" asChild className="justify-self-start">
           <Link to="/admin/metadata">
             {configured === false ? "Connect it" : "Its connection and settings"}

@@ -191,6 +191,9 @@ function RebuildButton() {
       } else toast.error(`Not started: ${errorMessage(error)}`);
     },
   });
+  if (isApiError(job.error, "meta_unavailable")) {
+    return <ErrorAlert error={job.error} title="Rebuild not checked" onRetry={() => void job.refetch()} />;
+  }
   // A service without the job has no rebuild to offer.
   if (job.error || !job.data) return null;
   if (job.data.disabled_reason) {

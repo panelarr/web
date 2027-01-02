@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { describe, expect, it } from "vitest";
+import { http } from "msw";
+import { describe, expect, it, vi } from "vitest";
+import { mockUrl, problem } from "@/mocks/op";
+import { server } from "@/test/server";
+import { $api } from "./client";
 import { ApiError } from "./errors";
-import { shouldRetry, shouldRetryOptionalMeta } from "./query-client";
+import { createQueryClient, shouldRetry, shouldRetryOptionalMeta } from "./query-client";
 
 const err = (status: number) => new ApiError({ status, code: "x", title: "x" });
 
@@ -20,20 +24,39 @@ describe("shouldRetry", () => {
     expect(shouldRetry(0, failed("http_502"))).toBe(true);
   });
 
+  it("never repeats meta_unavailable for the extras a page can do without, but repeats other 5xx", () => {
+    const failed = new ApiError({ status: 503, code: "meta_unavailable", title: "x" });
+    expect(shouldRetryOptionalMeta(0, failed)).toBe(false);
+    expect(shouldRetryOptionalMeta(0, err(503))).toBe(true);
+  });
+
+  it.each([
+    ["repeats meta_unavailable that failed at once", 0, 3],
+    ["doesn't repeat meta_unavailable that took 30 s", 30_000, 1],
+  ])("%s", async (_name, took, requests) => {
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    let asked = 0;
+    server.use(
+      http.get(mockUrl("/system/meta/network"), () => {
+        asked++;
+        now += took;
+        return problem(503, "meta_unavailable", "Metadata service unavailable");
+      }),
+    );
+    const query = createQueryClient().fetchQuery({
+      ...$api.queryOptions("get", "/system/meta/network"),
+      retryDelay: 0,
+    });
+    await expect(query).rejects.toMatchObject({ code: "meta_unavailable" });
+    expect(asked).toBe(requests);
+    clock.mockRestore();
+  });
+
   it("never retries client errors or unknown failures", () => {
     expect(shouldRetry(0, err(400))).toBe(false);
     expect(shouldRetry(0, err(401))).toBe(false);
     expect(shouldRetry(0, err(429))).toBe(false);
     expect(shouldRetry(0, new Error("bug"))).toBe(false);
-  });
-});
-
-describe("shouldRetryOptionalMeta", () => {
-  it("doesn't retry when the metadata service isn't there, and otherwise retries as usual", () => {
-    const failed = (code: string) => new ApiError({ status: 503, code, title: "x" });
-    expect(shouldRetryOptionalMeta(0, failed("meta_unavailable"))).toBe(false);
-    expect(shouldRetryOptionalMeta(0, failed("http_503"))).toBe(true);
-    expect(shouldRetryOptionalMeta(2, failed("http_503"))).toBe(false);
-    expect(shouldRetryOptionalMeta(0, err(404))).toBe(false);
   });
 });

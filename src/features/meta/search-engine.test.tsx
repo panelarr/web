@@ -2,11 +2,14 @@
 
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http } from "msw";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { POLL } from "@/features/jobs/use-jobs";
 import { db } from "@/mocks/db";
 import { tickJobs } from "@/mocks/jobs";
+import { mockUrl, problem } from "@/mocks/op";
 import { renderApp } from "@/test/render";
+import { server } from "@/test/server";
 import { searchHealth } from "./search-engine";
 
 const card = (name: string) => screen.getByRole("heading", { name }).closest("[data-slot=card]") as HTMLElement;
@@ -43,6 +46,22 @@ describe("the metadata service's search engine", () => {
     });
     expect(await screen.findByText("Nothing: up to date")).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Rebuild the index" })).toBeInTheDocument();
+  });
+
+  it("says the rebuild can't be checked when the metadata service doesn't answer, and asks again on Retry", async () => {
+    let asked = 0;
+    server.use(
+      http.get(mockUrl("/system/meta/jobs/{job_id}"), ({ params }) => {
+        if (params.job_id !== "search-rebuild") return undefined;
+        asked++;
+        return problem(503, "meta_unavailable", "Metadata service unavailable", "Can't reach the metadata service.");
+      }),
+    );
+    await renderApp("/admin/metadata?tab=search");
+    expect(await screen.findByText("Rebuild not checked")).toBeInTheDocument();
+    expect(asked).toBe(1);
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(asked).toBe(2));
   });
 
   it("tests settings without saving, saves them over the configuration, and resets", async () => {

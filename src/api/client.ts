@@ -63,6 +63,7 @@ export const csrfMiddleware: Middleware = {
 
 /** The session each request was asked in. */
 const askedIn = new WeakMap<Request, string | undefined>();
+const sentAt = new WeakMap<Request, number>();
 
 /**
  * Turns every failure into an ApiError, so callers and TanStack Query see one shape.
@@ -72,11 +73,13 @@ const askedIn = new WeakMap<Request, string | undefined>();
 export const errorMiddleware: Middleware = {
   onRequest({ request }) {
     askedIn.set(request, readCookie(CSRF_COOKIE));
+    sentAt.set(request, performance.now());
     return undefined;
   },
   async onResponse({ request, response }) {
     if (response.ok) return undefined;
     const error = await errorFromResponse(response);
+    error.tookMs = performance.now() - (sentAt.get(request) ?? Number.NaN);
     const session = readCookie(CSRF_COOKIE);
     if (error.code === "unauthenticated" && session !== undefined && session !== askedIn.get(request)) {
       throw new ApiError({ status: error.status, code: "session_replaced", title: "You've signed in again since" });

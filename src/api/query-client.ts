@@ -12,11 +12,20 @@ import { markPlaces, signedIn } from "./places";
  */
 const FINAL = new Set(["source_failed", "meta_key_rejected"]);
 
+/**
+ * `meta_unavailable` that took this long means the metadata service is too slow (the server waits
+ * 30 s for it), and repeating it only triples the wait. One that fails sooner may be a short
+ * outage, so it is repeated. A connection the server gives up on at its own 5 s limit takes just
+ * over this, so it counts as slow.
+ */
+const SLOW_MS = 5_000;
+
 /** Retries only what may succeed on its own: network failures and 5xx, at most twice. */
 export function shouldRetry(failureCount: number, error: unknown): boolean {
   if (failureCount >= 2) return false;
   if (!(error instanceof ApiError)) return false;
   if (FINAL.has(error.code)) return false;
+  if (error.code === "meta_unavailable" && (error.tookMs ?? 0) >= SLOW_MS) return false;
   return error.status === NETWORK_ERROR || error.status >= 500;
 }
 

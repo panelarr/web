@@ -66,6 +66,22 @@ describe("Admin → Health", () => {
     expect(await screen.findByRole("list", { name: "Source plugins" })).toBeInTheDocument();
   });
 
+  it("offers Retry for a metadata service that doesn't answer, and asks again", async () => {
+    let asked = 0;
+    server.use(
+      http.get(mockUrl("/system/meta/health"), () => {
+        asked++;
+        return problem(503, "meta_unavailable", "Metadata service unavailable", "Can't reach the metadata service.");
+      }),
+    );
+    await renderApp("/admin/health");
+    const meta = await waitFor(() => card("Metadata service"));
+    expect(await within(meta).findByText("Can't reach the metadata service.")).toBeInTheDocument();
+    expect(asked).toBe(1);
+    await userEvent.click(within(meta).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(asked).toBe(2));
+  });
+
   it("says when the metadata service isn't connected yet", async () => {
     db().meta.check = { ...db().meta.check, configured: false, ready: false };
     const asked: string[] = [];

@@ -245,6 +245,7 @@ export function CancelRunButton({ runId, label = "Cancel" }: { runId: string; la
   });
   return (
     <Button
+      type="button"
       size="sm"
       variant="outline"
       className="text-destructive"

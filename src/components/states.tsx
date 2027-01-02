@@ -55,7 +55,7 @@ export function ErrorAlert({ error, title, onRetry }: { error: unknown; title?: 
           </p>
         ) : null}
         {onRetry ? (
-          <Button variant="outline" size="sm" className="mt-2" onClick={onRetry}>
+          <Button type="button" variant="outline" size="sm" className="mt-2" onClick={onRetry}>
             Retry
           </Button>
         ) : null}
